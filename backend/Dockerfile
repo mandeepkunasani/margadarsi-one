@@ -13,7 +13,9 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./
 COPY --from=web /web/dist /app/frontend/dist
+COPY render-start.sh /app/render-start.sh
 RUN useradd -m app && mkdir -p /app/backend/storage && chown -R app /app
 USER app
 EXPOSE 8000
+ENTRYPOINT ["sh", "/app/render-start.sh"]
 CMD ["sh", "-c", "alembic upgrade head && python -m app.cli init && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
