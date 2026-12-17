@@ -644,7 +644,7 @@ def staff_template(p: Principal = Depends(require("staff:write"))):
 
 
 @hr.post("/staff/import", summary="Bulk import staff from CSV/Excel (all-or-nothing). Optionally creates logins and salary structures.")
-async def import_staff(request: Request, file: UploadFile = File(...), dry_run: bool = Form(False), create_logins: bool = Form(False),
+def import_staff(request: Request, file: UploadFile = File(...), dry_run: bool = Form(False), create_logins: bool = Form(False),
                        db: Session = Depends(get_db), p: Principal = Depends(require("staff:write"))):
     import csv as _csv
     import io as _io
@@ -655,7 +655,7 @@ async def import_staff(request: Request, file: UploadFile = File(...), dry_run: 
     from .students import _parse_date
     if create_logins and not p.can("users:write"):
         raise HTTPException(403, "Only the Admin can create login accounts in bulk")
-    raw = await file.read()
+    raw = file.file.read()
     if (file.filename or "").lower().endswith(".xlsx"):
         from openpyxl import load_workbook
         it = load_workbook(_io.BytesIO(raw), read_only=True).active.iter_rows(values_only=True)

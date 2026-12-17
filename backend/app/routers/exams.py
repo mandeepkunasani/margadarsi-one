@@ -121,9 +121,9 @@ def save_marks(body: MarksIn, request: Request, db: Session = Depends(get_db), p
 
 
 @router.post("/marks/import", summary="Bulk import marks from CSV: admission_number, marks_obtained, is_absent, remarks")
-async def import_marks(request: Request, assessment_id: int = Form(...), section_id: int = Form(...), subject_id: int = Form(...),
+def import_marks(request: Request, assessment_id: int = Form(...), section_id: int = Form(...), subject_id: int = Form(...),
                        file: UploadFile = File(...), db: Session = Depends(get_db), p: Principal = Depends(current)):
-    rows = list(csv.DictReader(io.StringIO((await file.read()).decode("utf-8-sig"))))
+    rows = list(csv.DictReader(io.StringIO(file.file.read().decode("utf-8-sig"))))
     by_adm = {s.admission_number: s.id for s in db.scalars(select(Student).where(Student.section_id == section_id))}
     entries, errors = [], []
     for i, r in enumerate(rows, 2):

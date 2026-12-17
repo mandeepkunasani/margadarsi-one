@@ -232,9 +232,9 @@ def _parse_date(v: str) -> date | None:
 
 
 @router.post("/import", summary="Bulk import students + guardians from CSV or Excel (all-or-nothing, with row errors)")
-async def import_students(request: Request, file: UploadFile = File(...), dry_run: bool = Form(False),
+def import_students(request: Request, file: UploadFile = File(...), dry_run: bool = Form(False),
                           db: Session = Depends(get_db), p: Principal = Depends(require("students:write"))):
-    raw = await file.read()
+    raw = file.file.read()
     name = (file.filename or "").lower()
     if name.endswith(".xlsx"):
         from openpyxl import load_workbook
