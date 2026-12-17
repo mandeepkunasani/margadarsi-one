@@ -1,0 +1,121 @@
+"""Margadarsi One — FastAPI application (modular monolith)."""
+import asyncio
+import json
+import logging
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import settings
+from .db import SessionLocal
+from .routers import academics, admin, attendance, auth, dashboards, exams, finance, misc, students, transport
+from .services.infra import ensure_storage, limiter
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger("margadarsi")
+
+
+async def background_jobs():
+    """GPS offline detection every 30 s; location-retention purge once a day."""
+    from .services.gps import check_offline, purge_old_locations
+    last_purge = 0.0
+    while True:
+        await asyncio.sleep(30)
+        try:
+            db = SessionLocal()
+            try:
+                loop = asyncio.get_running_loop()
+                await asyncio.to_thread(check_offline, db, loop)
+                if time.time() - last_purge > 86400:
+                    n = await asyncio.to_thread(purge_old_locations, db)
+                    last_purge = time.time()
+                    log.info(json.dumps({"event": "gps_purge", "deleted": n}))
+            finally:
+                db.close()
+        except Exception as e:  # keep the worker alive
+            log.error(json.dumps({"event": "background_error", "error": repr(e)}))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_storage()
+    app.state.loop = asyncio.get_running_loop()
+    task = asyncio.create_task(background_jobs()) if settings.ENV != "test" else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Margadarsi One API", version="1.0.0", lifespan=lifespan,
+              description="School ERP for Margadarsi High School, Bantumilli. Interactive docs at /docs, schema at /openapi.json.")
+
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    start = time.perf_counter()
+    ip = request.client.host if request.client else "-"
+    if request.url.path.startswith("/api/") and settings.ENV != "test":
+        if not limiter.check(f"api:{ip}", settings.RATE_LIMIT_PER_MINUTE * (4 if request.url.path.startswith("/api/transport/gps") else 1)):
+            return JSONResponse({"detail": "Too many requests"}, status_code=429)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(self)"
+    if settings.ENV == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/api/"):
+        log.info(json.dumps({"method": request.method, "path": request.url.path, "status": response.status_code,
+                             "ms": round((time.perf_counter() - start) * 1000, 1), "ip": ip}))
+    return response
+
+
+for r in [auth.router, admin.router, admin.roles_router, admin.settings_router,
+          academics.router, academics.years, academics.grades, academics.sections, academics.subjects, academics.assignments,
+          academics.periods, academics.timetable, academics.events,
+          students.router, students.students, students.guardians, students.links, students.admissions_router, students.applications,
+          attendance.router, attendance.staff_att, attendance.leave_router, attendance.discipline,
+          exams.router, exams.assessments, exams.schedules, exams.scales, exams.hw,
+          finance.router, finance.categories, finance.structures, finance.plans, finance.concessions, finance.invoices, finance.payments,
+          finance.expenses, finance.income, finance.hr, finance.staff_router, finance.salary_router,
+          transport.router, transport.vehicles, transport.stops, transport.routes, transport.route_stops, transport.assignments,
+          transport.maintenance, transport.fuel, transport.geofences, transport.alerts_crud, transport.ws_router,
+          misc.library, misc.books, misc.inventory, misc.items, misc.suppliers, misc.asset_maint, misc.comms, misc.notices,
+          misc.files, misc.public, misc.gallery,
+          dashboards.router, dashboards.reports]:
+    app.include_router(r)
+
+
+@app.get("/api/health", tags=["system"])
+def health():
+    from sqlalchemy import text
+    from .services.infra import cache
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        ok = True
+    except Exception:
+        ok = False
+    finally:
+        db.close()
+    return {"status": "ok" if ok else "degraded", "database": ok, "cache": cache.backend, "env": settings.ENV}
+
+
+# Serve the built frontend (one process for small deployments). In development the Vite dev server is used instead.
+DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if DIST.exists():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa(full_path: str):
+        f = DIST / full_path
+        if full_path and f.is_file() and DIST in f.resolve().parents:
+            return FileResponse(f)
+        return FileResponse(DIST / "index.html")

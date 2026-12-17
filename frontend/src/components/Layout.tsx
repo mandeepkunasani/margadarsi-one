@@ -1,0 +1,121 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { api, ago } from '../api'
+import { useAuth } from '../auth'
+import { getLang, setLang, t } from '../i18n'
+import { connectLive, disconnectLive, subscribe } from '../live'
+import { navFor } from '../nav'
+import { ErrorBoundary, useToast } from './ui'
+
+const ROLE_LABEL: Record<string, string> = {
+  super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accounts', admissions: 'Admissions', teacher: 'Teacher',
+  student: 'Student', parent: 'Parent', transport_manager: 'Transport', driver: 'Driver', attendant: 'Attendant', librarian: 'Librarian', hr: 'HR',
+  receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.',
+}
+
+export function Logo({ light = false }: { light?: boolean }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <img src="/logo.svg" alt="" className="h-9 w-9" />
+      <div className="leading-tight">
+        <div className={`text-[15px] font-bold ${light ? 'text-white' : 'text-brand-800'}`}>Margadarsi One</div>
+        <div className={`text-[11px] ${light ? 'text-brand-200' : 'text-slate-500'}`}>Margadarsi High School</div>
+      </div>
+    </div>
+  )
+}
+
+function Bell() {
+  const [open, setOpen] = useState(false)
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({ queryKey: ['notifications'], queryFn: () => api.get('/api/comms/notifications'), refetchInterval: 60_000 })
+  useEffect(() => subscribe(ev => {
+    if (ev.type === 'notification') { qc.invalidateQueries({ queryKey: ['notifications'] }); toast('info', ev.title) }
+    if (ev.type === 'alert' && ev.severity === 'critical') toast('error', ev.message)
+  }), [qc, toast])
+  const items = q.data?.items || []
+  return (
+    <div className="relative">
+      <button className="relative rounded-lg p-2 hover:bg-slate-100" onClick={() => setOpen(o => !o)} aria-label="Notifications">
+        🔔{q.data?.unread > 0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{q.data.unread}</span>}
+      </button>
+      {open && (
+        <div className="absolute right-0 z-[1200] mt-2 w-80 card shadow-xl">
+          <div className="flex items-center justify-between border-b px-3 py-2 text-sm font-semibold">
+            {t('Notifications')}
+            <button className="text-xs text-brand-600" onClick={async () => { await api.post('/api/comms/notifications/read-all'); qc.invalidateQueries({ queryKey: ['notifications'] }) }}>Mark all read</button>
+          </div>
+          <ul className="max-h-96 overflow-y-auto">
+            {items.length === 0 && <li className="p-4 text-sm text-slate-500">No notifications</li>}
+            {items.map((n: any) => (
+              <li key={n.id} className={`border-b border-slate-100 px-3 py-2 text-sm ${n.read_at ? '' : 'bg-brand-50'}`}>
+                <div className="font-medium">{n.title}</div>
+                {n.body && <div className="text-xs text-slate-600">{n.body}</div>}
+                <div className="mt-0.5 flex flex-wrap gap-1 text-[10px] text-slate-400">
+                  {ago(n.created_at)} · {Object.entries(n.delivery || {}).map(([ch, st]) => `${ch}: ${st}`).join(' · ')}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Link to="/notifications" className="block p-2 text-center text-xs text-brand-600" onClick={() => setOpen(false)}>View all</Link>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Layout() {
+  const { user, logout } = useAuth()
+  const nav = navFor(user?.roles || [])
+  const [menu, setMenu] = useState(false)
+  const [lang, setL] = useState(getLang())
+  const navigate = useNavigate()
+  const loc = useLocation()
+  useEffect(() => { connectLive(); return () => disconnectLive() }, [])
+  let lastSection: string | undefined
+  return (
+    <div className="flex min-h-screen">
+      <aside className={`fixed inset-y-0 left-0 z-[1100] w-64 transform bg-brand-900 text-brand-50 transition md:static md:translate-x-0 ${menu ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="flex h-16 items-center border-b border-brand-800 px-4"><Logo light /></div>
+        <nav className="h-[calc(100vh-4rem)] overflow-y-auto p-3 pb-10" aria-label="Main">
+          {nav.map(item => {
+            const head = item.section && item.section !== lastSection ? item.section : null
+            lastSection = item.section
+            return (
+              <div key={item.to}>
+                {head && <div className="mb-1 mt-4 px-3 text-[10px] font-semibold uppercase tracking-widest text-brand-300">{head}</div>}
+                <NavLink to={item.to} end onClick={() => setMenu(false)}
+                  className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${isActive ? 'bg-brand-700 font-semibold text-white' : 'text-brand-100 hover:bg-brand-800'}`}>
+                  <span aria-hidden>{item.icon}</span>{t(item.label)}
+                </NavLink>
+              </div>
+            )
+          })}
+        </nav>
+      </aside>
+      {menu && <div className="fixed inset-0 z-[1050] bg-black/30 md:hidden" onClick={() => setMenu(false)} />}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-[1000] flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur">
+          <button className="rounded-lg p-2 hover:bg-slate-100 md:hidden" onClick={() => setMenu(true)} aria-label="Open menu">☰</button>
+          <div className="md:hidden"><Logo /></div>
+          <div className="ml-auto flex items-center gap-2">
+            <select className="rounded-lg border border-slate-200 px-2 py-1 text-xs" value={lang} aria-label="Language"
+              onChange={e => { setLang(e.target.value); setL(e.target.value); api.patch('/api/auth/me', { preferred_language: e.target.value }).catch(() => {}) }}>
+              <option value="en">English</option><option value="te">తెలుగు</option>
+            </select>
+            <Bell />
+            <Link to="/profile" className="hidden items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 sm:flex">
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{user?.full_name?.[0]}</span>
+              <span className="text-left text-xs leading-tight"><b className="block text-slate-700">{user?.full_name}</b>
+                <span className="text-slate-500">{user?.roles.map(r => ROLE_LABEL[r] || r).join(', ')}</span></span>
+            </Link>
+            <button className="btn-ghost btn-sm" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
+          </div>
+        </header>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6"><ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary></main>
+      </div>
+    </div>
+  )
+}

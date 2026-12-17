@@ -1,0 +1,147 @@
+import hashlib
+import hmac
+import json
+from datetime import date, timedelta
+from decimal import Decimal
+
+from app.config import settings
+from app.services.fees import late_fee_for, money
+from tests.conftest import login
+
+
+def _gen(client, h, school, **kw):
+    body = {"academic_year_id": school["year"].id, "title": "Term 1", "due_date": str(date.today() + timedelta(days=15)),
+            "percent_of_annual": 50, **kw}
+    return client.post("/api/fees/invoices/generate", headers=h, json=body).json()
+
+
+def test_invoice_generation_concessions_transport(client, school):
+    h = login(client, "accounts")
+    client.post("/api/fees/concessions", headers=h, json={"student_id": school["st1"].id, "academic_year_id": school["year"].id,
+                                                          "percent": 10, "reason": "sibling"})
+    r = _gen(client, h, school, grade_id=school["g10"].id)
+    assert r["created"] == 2
+    again = _gen(client, h, school, grade_id=school["g10"].id)
+    assert again["created"] == 0 and again["skipped"] == 2  # idempotent
+    inv = client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()["invoices"][0]
+    # st1: tuition 5000 + transport 3000 (has bus) − 10% = 7200
+    assert inv["gross_amount"] == 8000 and inv["discount_amount"] == 800 and inv["net_amount"] == 7200
+    inv3 = client.get(f"/api/fees/student/{school['st3'].id}", headers=h).json()["invoices"][0]
+    assert inv3["net_amount"] == 8000
+
+
+def test_partial_payment_allocation_receipt_and_overpay(client, school):
+    h = login(client, "accounts")
+    _gen(client, h, school, student_ids=[school["st2"].id])  # st2: no transport → 5000
+    _gen(client, h, school, student_ids=[school["st2"].id], title="Term 2")
+    assert client.post("/api/fees/payments/record", headers=h, json={"student_id": school["st2"].id, "amount": 99999, "method": "cash"}).status_code == 422
+    assert client.post("/api/fees/payments/record", headers=h, json={"student_id": school["st2"].id, "amount": 100, "method": "upi"}).status_code == 422
+    r = client.post("/api/fees/payments/record", headers=h, json={"student_id": school["st2"].id, "amount": 6000, "method": "upi", "reference": "UTR123"}).json()
+    assert r["outstanding"] == 4000
+    acc = client.get(f"/api/fees/student/{school['st2'].id}", headers=h).json()
+    assert [i["status"] for i in acc["invoices"]] == ["paid", "partial"]
+    pdf = client.get(f"/api/fees/receipts/{r['receipt_id']}/pdf", headers=h)
+    assert pdf.content[:4] == b"%PDF"
+    # parent of st2 can download; another parent can't
+    assert client.get(f"/api/fees/receipts/{r['receipt_id']}/pdf", headers=login(client, "9000000201")).status_code == 200
+    assert client.get(f"/api/fees/receipts/{r['receipt_id']}/pdf", headers=login(client, "9000000202")).status_code == 403
+    col = client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}", headers=h).json()
+    assert col["total"] == 6000 and col["rows"][0]["upi"] == 6000
+    dues = client.get("/api/fees/dues", headers=h).json()
+    assert dues["total"] == 4000
+
+
+def test_refund_reverses_allocation(client, school):
+    h = login(client, "accounts")
+    _gen(client, h, school, student_ids=[school["st2"].id])
+    pay = client.post("/api/fees/payments/record", headers=h, json={"student_id": school["st2"].id, "amount": 5000, "method": "cash"}).json()
+    assert client.post("/api/fees/refunds", headers=h, json={"payment_id": pay["payment_id"], "amount": 6000, "reason": "too much"}).status_code == 422
+    rf = client.post("/api/fees/refunds", headers=h, json={"payment_id": pay["payment_id"], "amount": 1000, "reason": "excess"}).json()
+    client.post(f"/api/fees/refunds/{rf['id']}/decide", headers=h, json={"status": "paid"})
+    acc = client.get(f"/api/fees/student/{school['st2'].id}", headers=h).json()
+    assert acc["outstanding"] == 1000 and acc["invoices"][0]["status"] == "partial"
+    cb = client.get(f"/api/fees/cashbook?start={date.today()}&end={date.today()}", headers=h).json()
+    assert cb["total_receipts"] == 5000 and cb["total_payments"] == 1000 and cb["closing_balance"] == 4000
+
+
+def test_late_fee_rule():
+    class Inv:
+        due_date = date(2026, 7, 1)
+        status = "unpaid"
+    assert late_fee_for(Inv, date(2026, 7, 3), Decimal(10), Decimal(100), 5) == 0
+    assert late_fee_for(Inv, date(2026, 7, 10), Decimal(10), Decimal(100), 5) == money(40)
+    assert late_fee_for(Inv, date(2026, 9, 10), Decimal(10), Decimal(100), 5) == money(100)
+
+
+def test_online_payment_never_faked(client, school, monkeypatch):
+    h = login(client, "9000000201")
+    acc_h = login(client, "accounts")
+    _gen(client, acc_h, school, student_ids=[school["st1"].id])
+    inv = client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()["invoices"][0]
+    r = client.post("/api/fees/online/order", headers=h, json={"student_id": school["st1"].id, "invoice_ids": [inv["id"]]})
+    assert r.status_code == 503  # not configured → no pretend success
+    # simulate a configured gateway: create the pending payment then verify webhook handling
+    monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "whsec")
+    from app.db import SessionLocal
+    from app.models import Payment
+    db = SessionLocal()
+    p = Payment(student_id=school["st1"].id, amount=Decimal(inv["net_amount"]), method="online", gateway_order_id="order_X", status="pending",
+                invoice_ids=[inv["id"]])
+    db.add(p)
+    db.commit()
+    body = json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_1", "order_id": "order_X",
+                                                                                         "amount": int(Decimal(inv["net_amount"]) * 100)}}}}).encode()
+    bad = client.post("/api/fees/online/webhook", content=body, headers={"x-razorpay-signature": "forged"})
+    assert bad.status_code == 400
+    db.refresh(p)
+    assert p.status == "pending"
+    sig = hmac.new(b"whsec", body, hashlib.sha256).hexdigest()
+    ok = client.post("/api/fees/online/webhook", content=body, headers={"x-razorpay-signature": sig})
+    assert ok.status_code == 200
+    db.refresh(p)
+    assert p.status == "success" and p.reference == "pay_1"
+    assert client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()["outstanding"] == 0
+    # replaying the webhook does not double count
+    client.post("/api/fees/online/webhook", content=body, headers={"x-razorpay-signature": sig})
+    assert client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}", headers=acc_h).json()["total"] == float(inv["net_amount"])
+    db.close()
+
+
+def test_payroll_with_lop_and_configurable_deductions(client, school):
+    h = login(client, "accounts")
+    hr = login(client, "hr")
+    sid = school["teacher"].id
+    client.post("/api/hr/salary-structures", headers=h, json={"staff_id": sid, "effective_from": "2026-01-01", "basic": 20000,
+                                                              "allowances": [{"name": "HRA", "percent_of_basic": 10}],
+                                                              "deductions": [{"name": "PF", "percent_of_basic": 12}, {"name": "PT", "amount": 200}]})
+    client.post("/api/attendance/staff/mark", headers=hr, json={"date": "2026-07-06", "records": [{"staff_id": sid, "status": "absent"}]})
+    client.post("/api/attendance/staff/mark", headers=hr, json={"date": "2026-07-07", "records": [{"staff_id": sid, "status": "half_day"}]})
+    run = client.post("/api/hr/payroll/runs", headers=h, json={"year": 2026, "month": 7, "working_days": 25}).json()
+    assert run["items"] == 1
+    detail = client.get(f"/api/hr/payroll/runs/{run['id']}", headers=h).json()
+    it = detail["items"][0]
+    # LOP 1.5 of 25 days → factor 0.94
+    assert it["lop_days"] == 1.5 and it["basic"] == 18800 and it["gross"] == 20680
+    assert it["deductions"] == [{"name": "PF", "amount": 2256.0}, {"name": "PT", "amount": 200.0}] and it["net"] == 18224
+    client.post(f"/api/hr/payroll/runs/{run['id']}/approve", headers=h)
+    assert client.post("/api/hr/payroll/runs", headers=h, json={"year": 2026, "month": 7}).status_code == 409
+    client.post(f"/api/hr/payroll/runs/{run['id']}/mark-paid", headers=h, json={"paid_on": "2026-07-31"})
+    th = login(client, "teacher")
+    slips = client.get("/api/hr/my-payslips", headers=th).json()
+    assert client.get(f"/api/hr/payroll/items/{slips[0]['id']}/payslip.pdf", headers=th).content[:4] == b"%PDF"
+    assert client.get(f"/api/hr/payroll/items/{slips[0]['id']}/payslip.pdf", headers=login(client, "teacher2")).status_code == 403
+
+
+def test_reports_match_records(client, school):
+    h = login(client, "director")
+    a = login(client, "accounts")
+    _gen(client, a, school, student_ids=[school["st2"].id])
+    client.post("/api/fees/payments/record", headers=a, json={"student_id": school["st2"].id, "amount": 1234.5, "method": "cash"})
+    client.post("/api/finance/expenses", headers=a, json={"date": str(date.today()), "category": "Electricity", "amount": 500})
+    d = client.get("/api/dashboard/director", headers=h).json()
+    assert d["finance"]["collected_today"] == 1234.5 and d["finance"]["expenses_month"] == 500
+    assert d["finance"]["outstanding"] == 5000 - 1234.5
+    s = client.get("/api/reports/strength", headers=h).json()
+    assert sum(r["total"] for r in s) == 3
+    x = client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}&fmt=xlsx", headers=a)
+    assert x.content[:2] == b"PK"

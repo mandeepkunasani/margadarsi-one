@@ -1,0 +1,206 @@
+import io
+from datetime import date, timedelta
+
+from tests.conftest import login
+
+
+def test_generic_crud_history_archive_export(client, school):
+    h = login(client, "principal")
+    r = client.post("/api/academics/subjects", headers=h, json={"name": "Computer Science", "code": "CS"})
+    assert r.status_code == 201
+    sid = r.json()["id"]
+    assert client.post("/api/academics/subjects", headers=h, json={"name": "Dup", "code": "CS"}).status_code == 409
+    assert client.post("/api/academics/subjects", headers=h, json={"name": "Bad", "code": "B1", "nope": 1}).status_code == 422
+    client.patch(f"/api/academics/subjects/{sid}", headers=h, json={"name": "Computer Studies"})
+    hist = client.get(f"/api/academics/subjects/{sid}/history", headers=h).json()
+    assert [x["action"] for x in hist] == ["update", "create"]
+    assert hist[0]["before"]["name"] == "Computer Science" and hist[0]["after"]["name"] == "Computer Studies"
+    assert client.get("/api/academics/subjects?q=studies", headers=h).json()["total"] == 1
+    assert client.delete(f"/api/academics/subjects/{sid}", headers=h).status_code == 200
+    assert client.get("/api/academics/subjects?q=studies", headers=h).json()["total"] == 0
+    assert client.get("/api/academics/subjects?q=studies&include_archived=true", headers=h).json()["total"] == 1
+    csv = client.get("/api/academics/subjects/export?fmt=csv", headers=h)
+    assert csv.status_code == 200 and "Mathematics" in csv.text
+    xl = client.get("/api/academics/subjects/export?fmt=xlsx", headers=h)
+    assert xl.content[:2] == b"PK"
+    pdf = client.get("/api/academics/subjects/export?fmt=pdf", headers=h)
+    assert pdf.content[:4] == b"%PDF"
+
+
+def test_year_current_switch_and_close(client, school):
+    h = login(client, "principal")
+    r = client.post("/api/academics/years", headers=h, json={"name": "2027-28", "start_date": "2027-06-12", "end_date": "2028-04-23", "is_current": True})
+    assert r.status_code == 201
+    years = client.get("/api/academics/years", headers=h).json()["items"]
+    assert sum(1 for y in years if y["is_current"]) == 1
+    assert client.post("/api/academics/years", headers=h, json={"name": "bad", "start_date": "2027-06-12", "end_date": "2027-01-01"}).status_code == 422
+    assert client.post(f"/api/academics/years/{school['year'].id}/close", headers=h).json()["status"] == "closed"
+
+
+def test_timetable_conflicts(client, school, db):
+    from app.models import Period
+    from datetime import time
+    p1 = Period(number=1, start_time=time(9), end_time=time(9, 45))
+    db.add(p1)
+    db.commit()
+    h = login(client, "principal")
+    base = {"day_of_week": 0, "period_id": p1.id, "subject_id": school["math"].id, "staff_id": school["teacher"].id}
+    assert client.post("/api/academics/timetable", headers=h, json={**base, "section_id": school["s10"].id}).status_code == 201
+    clash = client.post("/api/academics/timetable", headers=h, json={**base, "section_id": school["s9"].id})
+    assert clash.status_code == 409 and "Teacher already teaches" in clash.json()["detail"]
+    th = login(client, "teacher")
+    g = client.get("/api/academics/timetable-grid?mine=true", headers=th).json()
+    assert len(g["entries"]) == 1
+
+
+def test_student_lifecycle_import_and_pdfs(client, school):
+    h = login(client, "principal")
+    r = client.post("/api/students/records", headers=h, json={"admission_number": "A100", "first_name": "Navya", "section_id": school["s9"].id,
+                                                              "dob": "2013-05-01"})
+    assert r.status_code == 201 and r.json()["student_code"].startswith("MHS")
+    sid = r.json()["id"]
+    assert client.post("/api/students/records", headers=h, json={"admission_number": "A101", "first_name": "Future",
+                                                                 "dob": str(date.today() + timedelta(days=3))}).status_code == 422
+    client.post("/api/students/lifecycle", headers=h, json={"student_ids": [sid], "action": "promote", "to_section_id": school["s10"].id})
+    hist = client.get(f"/api/students/{sid}/history", headers=h).json()
+    assert [x["event"] for x in hist] == ["admission", "promote"]
+    assert hist[1]["to"] == "Class 10-A"
+    csv = ("admission_number,first_name,last_name,dob,gender,grade,section,guardian_name,guardian_phone\n"
+           "B001,Ravi,K,01-02-2012,Male,Class 9,A,Mr K,9888888801\n"
+           "B002,Sita,M,bad-date,Female,Class 9,A,Mrs M,9888888802\n")
+    bad = client.post("/api/students/import", headers=h, files={"file": ("s.csv", csv, "text/csv")})
+    assert bad.json()["ok"] is False and bad.json()["errors"][0]["row"] == 3
+    good_csv = csv.replace("bad-date", "02-03-2012")
+    ok = client.post("/api/students/import", headers=h, files={"file": ("s.csv", good_csv, "text/csv")})
+    assert ok.json() == {"ok": True, "created": 2, "errors": []}
+    ids = client.get("/api/students/id-cards.pdf?section_id=%d" % school["s9"].id, headers=h)
+    assert ids.content[:4] == b"%PDF"
+    assert client.get(f"/api/students/{sid}/admission-form.pdf", headers=h).content[:4] == b"%PDF"
+
+
+def test_document_upload_validates_content(client, school):
+    h = login(client, "principal")
+    fake = client.post(f"/api/students/{school['st1'].id}/documents", headers=h, data={"doc_type": "birth_certificate"},
+                       files={"file": ("bc.pdf", b"not a pdf", "application/pdf")})
+    assert fake.status_code == 422
+    exe = client.post(f"/api/students/{school['st1'].id}/documents", headers=h, data={"doc_type": "x"},
+                      files={"file": ("virus.exe", b"MZ", "application/octet-stream")})
+    assert exe.status_code == 422
+    ok = client.post(f"/api/students/{school['st1'].id}/documents", headers=h, data={"doc_type": "birth_certificate"},
+                     files={"file": ("bc.pdf", b"%PDF-1.4 test", "application/pdf")})
+    assert ok.status_code == 200
+    docs = client.get(f"/api/students/{school['st1'].id}/documents", headers=h).json()
+    got = client.get(docs[0]["url"])
+    assert got.status_code == 200 and got.content.startswith(b"%PDF")
+    assert client.get(docs[0]["url"].replace("sig=", "sig=0")).status_code == 403
+
+
+def test_attendance_mark_correct_alert(client, school):
+    th = login(client, "teacher")
+    today = str(date.today())
+    r = client.post("/api/attendance/mark", headers=th, json={"section_id": school["s10"].id, "date": today,
+                                                              "records": [{"student_id": school["st1"].id, "status": "absent"},
+                                                                          {"student_id": school["st3"].id, "status": "present"}]})
+    assert r.json()["absence_alerts"] == 1
+    # parent receives in-app absence notification with honest channel statuses
+    ph = login(client, "9000000201")
+    n = client.get("/api/comms/notifications", headers=ph).json()["items"][0]
+    assert n["category"] == "attendance" and n["delivery"]["sms"] == "not_configured"
+    # correction without a reason is refused
+    r = client.post("/api/attendance/mark", headers=th, json={"section_id": school["s10"].id, "date": today,
+                                                              "records": [{"student_id": school["st1"].id, "status": "late"}]})
+    assert r.status_code == 422
+    r = client.post("/api/attendance/mark", headers=th, json={"section_id": school["s10"].id, "date": today, "correction_reason": "came late",
+                                                              "records": [{"student_id": school["st1"].id, "status": "late"}]})
+    assert r.json()["corrected"] == 1
+    # teacher can't edit old dates; principal can
+    old = str(date.today() - timedelta(days=10))
+    body = {"section_id": school["s10"].id, "date": old, "records": [{"student_id": school["st1"].id, "status": "present"}]}
+    assert client.post("/api/attendance/mark", headers=th, json=body).status_code == 403
+    assert client.post("/api/attendance/mark", headers=login(client, "principal"), json=body).status_code == 200
+    s = client.get(f"/api/attendance/summary?month={date.today():%Y-%m}&section_id={school['s10'].id}", headers=th).json()
+    row = next(r for r in s["rows"] if r["student_id"] == school["st3"].id)
+    assert row["present"] == 1 and row["percentage"] == 100.0
+
+
+def test_leave_flow(client, school):
+    ph = login(client, "9000000201")
+    r = client.post("/api/leave", headers=ph, json={"student_id": school["st1"].id, "from_date": str(date.today()), "to_date": str(date.today()), "reason": "fever"})
+    assert r.status_code == 200
+    assert client.post("/api/leave", headers=ph, json={"student_id": school["st3"].id, "from_date": str(date.today()), "to_date": str(date.today()),
+                                                       "reason": "not mine"}).status_code == 403
+    th = login(client, "teacher")  # class teacher of 10-A
+    assert client.post(f"/api/leave/{r.json()['id']}/decide", headers=th, json={"status": "approved"}).status_code == 200
+    reg = client.get(f"/api/attendance/register?section_id={school['s10'].id}&on={date.today()}", headers=th).json()
+    assert next(x for x in reg["rows"] if x["student_id"] == school["st1"].id)["on_leave"]
+
+
+def test_exam_marks_publish_cycle_and_visibility(client, school):
+    ph = login(client, "principal")
+    a = client.post("/api/exams/assessments", headers=ph, json={"name": "SA1", "academic_year_id": school["year"].id,
+                                                                "grade_ids": [school["g10"].id], "ranking_enabled": True}).json()
+    client.post("/api/exams/schedules", headers=ph, json={"assessment_id": a["id"], "grade_id": school["g10"].id, "subject_id": school["math"].id,
+                                                          "exam_date": str(date.today()), "max_marks": 50, "pass_marks": 18})
+    th = login(client, "teacher")
+    body = {"assessment_id": a["id"], "section_id": school["s10"].id, "subject_id": school["math"].id,
+            "entries": [{"student_id": school["st1"].id, "marks_obtained": 45}, {"student_id": school["st3"].id, "marks_obtained": 10}]}
+    assert client.post("/api/exams/marks", headers=th, json={**body, "entries": [{"student_id": school["st1"].id, "marks_obtained": 60}]}).status_code == 422
+    assert client.post("/api/exams/marks", headers=th, json=body).status_code == 200
+    # teacher2 (science, 9-A) cannot enter maths for 10-A
+    assert client.post("/api/exams/marks", headers=login(client, "teacher2"), json=body).status_code == 403
+    client.post(f"/api/exams/assessments/{a['id']}/generate", headers=ph)
+    # not published → parent and student see nothing
+    par = login(client, "9000000201")
+    assert client.get(f"/api/exams/report-cards?student_id={school['st1'].id}", headers=par).json() == []
+    assert client.get("/api/dashboard/student", headers=login(client, "student1")).json()["results"] == []
+    assert client.post(f"/api/exams/assessments/{a['id']}/publish", headers=ph).status_code == 409  # must approve first
+    client.post(f"/api/exams/assessments/{a['id']}/approve-marks", headers=ph)
+    assert client.post("/api/exams/marks", headers=th, json=body).status_code == 409  # locked
+    assert client.post(f"/api/exams/assessments/{a['id']}/publish", headers=ph).json()["published"] == 2
+    cards = client.get(f"/api/exams/report-cards?student_id={school['st1'].id}", headers=par).json()
+    assert len(cards) == 1 and cards[0]["percentage"] == 90.0 and cards[0]["overall_grade"] == "A2" and cards[0]["rank"] == 1
+    assert client.get(f"/api/exams/report-cards/{cards[0]['id']}/pdf", headers=par).content[:4] == b"%PDF"
+    other = client.get(f"/api/exams/report-cards?student_id={school['st3'].id}", headers=par)
+    assert other.status_code == 403
+    # correction workflow recalculates
+    mid = client.get(f"/api/exams/marks-sheet?assessment_id={a['id']}&section_id={school['s10'].id}&subject_id={school['math'].id}",
+                     headers=th).json()["rows"][1]["mark_id"]
+    c = client.post("/api/exams/corrections", headers=th, json={"mark_id": mid, "new_marks": 20, "reason": "totalling error"}).json()
+    client.post(f"/api/exams/corrections/{c['id']}/decide", headers=ph, json={"approve": True})
+    st3 = client.get(f"/api/exams/report-cards?student_id={school['st3'].id}", headers=ph).json()[0]
+    assert st3["total_obtained"] == 20 and st3["result"] == "pass"
+
+
+def test_homework_cycle(client, school):
+    th = login(client, "teacher")
+    hw = client.post("/api/homework", headers=th, json={"section_id": school["s10"].id, "subject_id": school["math"].id, "title": "Ex 3.1",
+                                                        "due_date": str(date.today() + timedelta(days=2)), "max_marks": 10}).json()
+    att = client.post(f"/api/homework/{hw['id']}/attachments", headers=th, files={"file": ("q.pdf", b"%PDF-1.4", "application/pdf")})
+    assert att.status_code == 200 and len(att.json()["attachments"]) == 1
+    sh = login(client, "student1")
+    assert len(client.get("/api/homework", headers=sh).json()) == 1
+    assert client.post(f"/api/homework/{hw['id']}/submit", headers=sh, data={"text": "answers"}).status_code == 200
+    assert client.post(f"/api/homework/{hw['id']}/submit", headers=sh, data={"text": "v2"}).json()["attempt"] == 2
+    subs = client.get(f"/api/homework/{hw['id']}/submissions", headers=th).json()
+    sid = next(s for s in subs if s["submission"])["submission"]["id"]
+    assert client.post(f"/api/homework/submissions/{sid}/review", headers=th, json={"marks": 11}).status_code == 422
+    assert client.post(f"/api/homework/submissions/{sid}/review", headers=th, json={"marks": 9, "feedback": "Good"}).status_code == 200
+    ph = login(client, "9000000201")
+    mine = client.get(f"/api/homework?student_id={school['st1'].id}", headers=ph).json()
+    assert mine[0]["my_submission"]["marks"] == 9
+    rep = client.get("/api/homework/report/completion", headers=th).json()
+    assert rep[0]["submitted"] == 1 and rep[0]["strength"] == 2
+
+
+def test_edit_with_empty_text_fields_saves(client, school):
+    """Regression: clearing optional text fields in an edit form must not fail with a constraint error."""
+    h = login(client, "admissions")
+    a = client.post("/api/public/admissions", json={"student_name": "Ravi Teja", "guardian_name": "Komma Reddy", "guardian_phone": "9876512345",
+                                                    "previous_school": "ZPHS"}).json()
+    app_id = client.get("/api/admissions/applications", headers=h).json()["items"][0]["id"]
+    r = client.patch(f"/api/admissions/applications/{app_id}", headers=h, json={
+        "status": "approved", "documents_verified": True, "admission_fee_paid": True, "test_score": 56, "test_date": "2027-02-04",
+        "review_notes": "20 % concession", "guardian_email": None, "gender": None, "address": None, "message": "NA", "grade_applied_id": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "approved" and r.json()["guardian_email"] == ""
+    assert client.patch(f"/api/admissions/applications/{app_id}", headers=h, json={"student_name": None}).status_code == 422

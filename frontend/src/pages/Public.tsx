@@ -1,0 +1,327 @@
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { api, fmtDate } from '../api'
+import { useAuth } from '../auth'
+import { Logo } from '../components/Layout'
+import { Field, Spinner } from '../components/ui'
+
+function PublicShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen bg-white">
+      <header className="sticky top-0 z-50 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
+          <Link to="/"><Logo /></Link>
+          <nav className="ml-auto hidden gap-5 text-sm font-medium text-slate-600 md:flex">
+            <a href="/#about">About</a><a href="/#academics">Academics</a><a href="/#facilities">Facilities</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
+            <Link to="/apply">Admissions</Link>
+          </nav>
+          <Link to="/login" className="btn-primary ml-auto md:ml-0">Portal sign in</Link>
+        </div>
+      </header>
+      {children}
+      <footer className="mt-16 bg-brand-900 py-10 text-sm text-brand-100">
+        <div className="mx-auto grid max-w-6xl gap-6 px-4 md:grid-cols-3">
+          <div><Logo light /><p className="mt-3 text-brand-200">Andhra Pradesh State Board · LKG to Class 10</p></div>
+          <div id="contact"><b className="text-white">Contact</b><p className="mt-2">Margadarsi High School<br />Bantumilli, Krishna District<br />Andhra Pradesh – 521324</p></div>
+          <div><b className="text-white">Parents</b><p className="mt-2"><Link to="/register/parent" className="underline">Register as a parent</Link><br /><Link to="/apply/status" className="underline">Check application status</Link></p></div>
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+export function Home() {
+  const q = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
+  const s = q.data?.school || {}
+  return (
+    <PublicShell>
+      <section className="relative overflow-hidden bg-gradient-to-br from-brand-800 via-brand-700 to-brand-900 text-white">
+        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 md:grid-cols-2 md:py-24">
+          <div>
+            <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-saffron-100">Bantumilli · Krishna District</span>
+            <h1 className="mt-4 text-4xl font-bold leading-tight md:text-5xl">{s.name || 'Margadarsi High School'}</h1>
+            <p className="mt-4 max-w-lg text-lg text-brand-100">{s.about || 'Quality education from LKG to Class 10 under the Andhra Pradesh State Board.'}</p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link to="/apply" className="btn-accent px-5 py-3 text-base">Apply for admission</Link>
+              <Link to="/login" className="btn px-5 py-3 text-base bg-white/10 text-white hover:bg-white/20">Parent & staff portal</Link>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            {[['Students', q.data?.stats?.students], ['Teachers', q.data?.stats?.teachers], ['School buses', q.data?.stats?.buses]].map(([l, v]) => (
+              <div key={l as string} className="rounded-2xl bg-white/10 p-5 text-center"><div className="text-3xl font-bold">{v ?? '—'}</div><div className="mt-1 text-xs text-brand-100">{l}</div></div>
+            ))}
+            <div className="col-span-3 rounded-2xl bg-white/10 p-5 text-sm text-brand-100">🛰️ Every school bus can be followed live by parents during its trip, with stop-arrival alerts.</div>
+          </div>
+        </div>
+      </section>
+      {q.isLoading && <Spinner />}
+      <section id="about" className="mx-auto grid max-w-6xl gap-8 px-4 py-14 md:grid-cols-2">
+        <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Headmaster’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.principal_message || 'Message from the Headmaster will appear here (edit it in School profile).'}</p></div>
+        <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Founder / Director’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.director_message || 'Message from the Director will appear here (edit it in School profile).'}</p></div>
+      </section>
+      <section id="academics" className="bg-slate-50 py-14">
+        <div className="mx-auto max-w-6xl px-4">
+          <h2 className="text-2xl font-semibold text-brand-800">Academics</h2>
+          <p className="mt-2 text-slate-600">{s.board || 'Andhra Pradesh State Board'} curriculum taught in classes:</p>
+          <div className="mt-5 flex flex-wrap gap-2">{(q.data?.grades || []).map((g: any) => <span key={g.id} className="rounded-full bg-white px-4 py-1.5 text-sm shadow-sm">{g.name}</span>)}</div>
+        </div>
+      </section>
+      <section id="facilities" className="mx-auto max-w-6xl px-4 py-14">
+        <h2 className="text-2xl font-semibold text-brand-800">Facilities</h2>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 md:grid-cols-3">{(s.facilities || []).map((f: string) => <div key={f} className="card p-5 font-medium">✔ {f}</div>)}</div>
+      </section>
+      <section id="events" className="mx-auto grid max-w-6xl gap-8 px-4 py-4 md:grid-cols-2">
+        <div><h2 className="text-xl font-semibold text-brand-800">Announcements</h2>
+          <ul className="mt-4 space-y-3">{(q.data?.notices || []).map((n: any) => <li key={n.id} className="card p-4"><b>{n.title}</b><p className="mt-1 text-sm text-slate-600">{n.body}</p></li>)}
+            {!q.data?.notices?.length && <li className="text-sm text-slate-500">No announcements right now.</li>}</ul></div>
+        <div><h2 className="text-xl font-semibold text-brand-800">Upcoming events</h2>
+          <ul className="mt-4 space-y-3">{(q.data?.events || []).map((e: any) => <li key={e.id} className="card flex gap-4 p-4"><div className="text-sm font-semibold text-saffron-600">{fmtDate(e.start_date)}</div><div><b>{e.title}</b><div className="text-xs capitalize text-slate-500">{e.kind}</div></div></li>)}
+            {!q.data?.events?.length && <li className="text-sm text-slate-500">No upcoming events.</li>}</ul></div>
+      </section>
+      {q.data?.gallery?.length > 0 && (
+        <section className="mx-auto max-w-6xl px-4 py-14"><h2 className="text-xl font-semibold text-brand-800">Gallery</h2>
+          <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">{q.data.gallery.map((g: any) => <figure key={g.id}><img src={g.image_url} alt={g.title} className="aspect-video w-full rounded-lg object-cover" /><figcaption className="mt-1 text-xs text-slate-500">{g.caption || g.title}</figcaption></figure>)}</div>
+        </section>)}
+    </PublicShell>
+  )
+}
+
+export function Apply() {
+  const site = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
+  const [d, setD] = useState<any>({ kind: 'application' })
+  const [done, setDone] = useState<any>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = (k: string) => (e: any) => setD((x: any) => ({ ...x, [k]: e.target.value }))
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    if (!/^[6-9]\d{9}$/.test(d.guardian_phone || '')) return setErr('Enter a valid 10-digit mobile number')
+    setBusy(true)
+    try { setDone(await api.post('/api/public/admissions', { ...d, grade_applied_id: d.grade_applied_id ? Number(d.grade_applied_id) : null, dob: d.dob || null })) }
+    catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <PublicShell>
+      <div className="mx-auto max-w-2xl px-4 py-12">
+        <h1 className="text-2xl font-semibold text-brand-800">Admission enquiry & application</h1>
+        {done ? (
+          <div className="card mt-6 p-6"><div className="text-lg font-semibold text-emerald-700">Submitted ✔</div>
+            <p className="mt-2">Your application number is <b className="text-xl">{done.application_no}</b>. {done.message}</p>
+            <Link className="btn-primary mt-4" to="/apply/status">Check status</Link></div>
+        ) : (
+          <form onSubmit={submit} className="card mt-6 grid gap-4 p-6 sm:grid-cols-2">
+            <Field label="Type"><select className="input" value={d.kind} onChange={set('kind')}><option value="application">Application</option><option value="enquiry">Enquiry only</option></select></Field>
+            <Field label="Class applying for"><select className="input" value={d.grade_applied_id || ''} onChange={set('grade_applied_id')}><option value="">—</option>{(site.data?.grades || []).map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+            <Field label="Student name" required><input className="input" required minLength={2} value={d.student_name || ''} onChange={set('student_name')} /></Field>
+            <Field label="Date of birth"><input type="date" className="input" value={d.dob || ''} onChange={set('dob')} /></Field>
+            <Field label="Gender"><select className="input" value={d.gender || ''} onChange={set('gender')}><option value="">—</option><option>Male</option><option>Female</option><option>Other</option></select></Field>
+            <Field label="Previous school"><input className="input" value={d.previous_school || ''} onChange={set('previous_school')} /></Field>
+            <Field label="Parent / guardian name" required><input className="input" required minLength={2} value={d.guardian_name || ''} onChange={set('guardian_name')} /></Field>
+            <Field label="Mobile number" required><input className="input" required inputMode="numeric" value={d.guardian_phone || ''} onChange={set('guardian_phone')} /></Field>
+            <Field label="Email"><input type="email" className="input" value={d.guardian_email || ''} onChange={set('guardian_email')} /></Field>
+            <div className="sm:col-span-2"><Field label="Address"><textarea className="input" rows={2} value={d.address || ''} onChange={set('address')} /></Field></div>
+            <div className="sm:col-span-2"><Field label="Message"><textarea className="input" rows={2} value={d.message || ''} onChange={set('message')} /></Field></div>
+            <input type="text" name="website" className="hidden" tabIndex={-1} autoComplete="off" onChange={set('website')} />
+            {err && <div className="text-sm text-red-600 sm:col-span-2" role="alert">{err}</div>}
+            <div className="sm:col-span-2"><button className="btn-primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit'}</button></div>
+          </form>
+        )}
+      </div>
+    </PublicShell>
+  )
+}
+
+export function ApplicationStatus() {
+  const [d, setD] = useState({ application_no: '', guardian_phone: '' })
+  const [res, setRes] = useState<any>(null)
+  const [err, setErr] = useState('')
+  const check = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setRes(null)
+    try { setRes(await api.post('/api/public/admissions/status', d)) } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <PublicShell>
+      <div className="mx-auto max-w-md px-4 py-12">
+        <h1 className="text-2xl font-semibold text-brand-800">Application status</h1>
+        <form onSubmit={check} className="card mt-6 space-y-4 p-6">
+          <Field label="Application number"><input className="input" required value={d.application_no} onChange={e => setD({ ...d, application_no: e.target.value })} /></Field>
+          <Field label="Registered mobile number"><input className="input" required value={d.guardian_phone} onChange={e => setD({ ...d, guardian_phone: e.target.value })} /></Field>
+          <button className="btn-primary w-full">Check</button>
+          {err && <div className="text-sm text-red-600" role="alert">{err}</div>}
+          {res && <div className="rounded-lg bg-brand-50 p-4"><div className="text-sm text-slate-500">{res.student_name}</div><div className="text-lg font-semibold text-brand-800">{res.label}</div>
+            {res.test_date && <div className="text-sm">Admission test: {fmtDate(res.test_date)}</div>}</div>}
+        </form>
+      </div>
+    </PublicShell>
+  )
+}
+
+// ── Authentication pages ──
+function AuthCard({ title, children, footer }: { title: string; children: React.ReactNode; footer?: React.ReactNode }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-800 to-brand-900 p-4">
+      <div className="w-full max-w-md">
+        <div className="mb-6 flex justify-center"><Link to="/"><Logo light /></Link></div>
+        <div className="card p-6 shadow-xl">
+          <h1 className="mb-5 text-xl font-semibold text-slate-800">{title}</h1>
+          {children}
+        </div>
+        {footer && <div className="mt-4 text-center text-sm text-brand-100">{footer}</div>}
+      </div>
+    </div>
+  )
+}
+
+export function Login() {
+  const { login } = useAuth()
+  const nav = useNavigate()
+  const [params] = useSearchParams()
+  const [d, setD] = useState({ username: '', password: '', mfa: '' })
+  const [needMfa, setNeedMfa] = useState(false)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setBusy(true)
+    try {
+      const u = await login(d.username.trim(), d.password, needMfa ? d.mfa : undefined)
+      nav(params.get('next') || u.home, { replace: true })
+    } catch (e: any) {
+      if (e.data?.detail?.mfa_required) { setNeedMfa(true); setErr('') } else setErr(e.message)
+    } finally { setBusy(false) }
+  }
+  return (
+    <AuthCard title="Sign in to Margadarsi One" footer={<>New parent? <Link className="font-semibold underline" to="/register/parent">Register</Link> · Staff? <Link className="underline" to="/register/staff">Request access</Link> · <Link className="underline" to="/activate">Activate account</Link></>}>
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Username, mobile or email"><input className="input" autoComplete="username" required value={d.username} onChange={e => setD({ ...d, username: e.target.value })} /></Field>
+        <Field label="Password"><input className="input" type="password" autoComplete="current-password" required value={d.password} onChange={e => setD({ ...d, password: e.target.value })} /></Field>
+        {needMfa && <Field label="Authenticator code"><input className="input" inputMode="numeric" autoFocus required value={d.mfa} onChange={e => setD({ ...d, mfa: e.target.value })} /></Field>}
+        {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</div>}
+        <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <div className="text-center text-sm"><Link to="/forgot-password" className="text-brand-600">Forgot password?</Link></div>
+      </form>
+    </AuthCard>
+  )
+}
+
+export function RegisterParent() {
+  const [d, setD] = useState<any>({})
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const set = (k: string) => (e: any) => setD((x: any) => ({ ...x, [k]: e.target.value }))
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    if (d.password !== d.confirm) return setErr('Passwords do not match')
+    try { const r = await api.post('/api/auth/register/parent', { ...d, email: d.email || null, confirm: undefined }); setMsg(r.message) } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <AuthCard title="Parent registration" footer={<Link className="underline" to="/login">Back to sign in</Link>}>
+      {msg ? <div><div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">{msg}</div><Link to="/login" className="btn-primary mt-4 w-full">Sign in</Link></div> : (
+        <form onSubmit={submit} className="space-y-3">
+          <p className="text-sm text-slate-500">Use the <b>admission number</b> of your child and the <b>guardian code</b> given by the school office. Your mobile number must match the one registered with the school.</p>
+          <Field label="Your full name" required><input className="input" required value={d.full_name || ''} onChange={set('full_name')} /></Field>
+          <Field label="Mobile number" required><input className="input" required inputMode="numeric" pattern="[6-9][0-9]{9}" value={d.phone || ''} onChange={set('phone')} /></Field>
+          <Field label="Email (optional)"><input className="input" type="email" value={d.email || ''} onChange={set('email')} /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Admission number" required><input className="input" required value={d.admission_number || ''} onChange={set('admission_number')} /></Field>
+            <Field label="Guardian code" required><input className="input uppercase" required value={d.guardian_code || ''} onChange={set('guardian_code')} /></Field>
+          </div>
+          <Field label="Password" hint="At least 8 characters with a letter and a digit" required><input className="input" type="password" required minLength={8} value={d.password || ''} onChange={set('password')} /></Field>
+          <Field label="Confirm password" required><input className="input" type="password" required value={d.confirm || ''} onChange={set('confirm')} /></Field>
+          {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</div>}
+          <button className="btn-primary w-full">Verify & register</button>
+        </form>
+      )}
+    </AuthCard>
+  )
+}
+
+export function RegisterStaff() {
+  const [d, setD] = useState<any>({ requested_role: 'teacher' })
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const set = (k: string) => (e: any) => setD((x: any) => ({ ...x, [k]: e.target.value }))
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try { const r = await api.post('/api/auth/register/staff', { ...d, email: d.email || null }); setMsg(r.message) } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <AuthCard title="Staff / driver access request" footer={<Link className="underline" to="/login">Back to sign in</Link>}>
+      {msg ? <div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">{msg}</div> : (
+        <form onSubmit={submit} className="space-y-3">
+          <p className="text-sm text-slate-500">Your account stays inactive until the school approves it. Administrator accounts cannot be requested here.</p>
+          <Field label="I am a"><select className="input" value={d.requested_role} onChange={set('requested_role')}>
+            <option value="teacher">Teacher</option><option value="staff">Office / other staff</option><option value="driver">Bus driver</option><option value="attendant">Bus attendant</option></select></Field>
+          <Field label="Full name" required><input className="input" required value={d.full_name || ''} onChange={set('full_name')} /></Field>
+          <Field label="Mobile number" required><input className="input" required inputMode="numeric" pattern="[6-9][0-9]{9}" value={d.phone || ''} onChange={set('phone')} /></Field>
+          <Field label="Email"><input className="input" type="email" value={d.email || ''} onChange={set('email')} /></Field>
+          <Field label="Password" hint="At least 8 characters with a letter and a digit" required><input className="input" type="password" required minLength={8} value={d.password || ''} onChange={set('password')} /></Field>
+          {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</div>}
+          <button className="btn-primary w-full">Request access</button>
+        </form>
+      )}
+    </AuthCard>
+  )
+}
+
+export function Activate() {
+  const [d, setD] = useState<any>({ kind: 'student' })
+  const [ok, setOk] = useState(false)
+  const [err, setErr] = useState('')
+  const set = (k: string) => (e: any) => setD((x: any) => ({ ...x, [k]: e.target.value }))
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try {
+      await api.post('/api/auth/activate', { invite_code: d.invite_code, username: d.username, password: d.password,
+        ...(d.kind === 'student' ? { admission_number: d.ident } : { employee_id: d.ident }) })
+      setOk(true)
+    } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <AuthCard title="Activate your account" footer={<Link className="underline" to="/login">Back to sign in</Link>}>
+      {ok ? <div><div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">Account activated. Sign in with your new username.</div><Link className="btn-primary mt-4 w-full" to="/login">Sign in</Link></div> : (
+        <form onSubmit={submit} className="space-y-3">
+          <p className="text-sm text-slate-500">Use the one-time activation code issued by the school office.</p>
+          <Field label="I am"><select className="input" value={d.kind} onChange={set('kind')}><option value="student">a student</option><option value="staff">staff (teacher, driver…)</option></select></Field>
+          <Field label={d.kind === 'student' ? 'Admission number' : 'Employee ID'} required><input className="input" required value={d.ident || ''} onChange={set('ident')} /></Field>
+          <Field label="Activation code" required><input className="input" required inputMode="numeric" value={d.invite_code || ''} onChange={set('invite_code')} /></Field>
+          <Field label="Choose a username" required><input className="input" required pattern="[A-Za-z0-9._-]{3,60}" value={d.username || ''} onChange={set('username')} /></Field>
+          <Field label="Password" required hint="At least 8 characters with a letter and a digit"><input className="input" type="password" required minLength={8} value={d.password || ''} onChange={set('password')} /></Field>
+          {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</div>}
+          <button className="btn-primary w-full">Activate</button>
+        </form>
+      )}
+    </AuthCard>
+  )
+}
+
+export function ForgotPassword() {
+  const [step, setStep] = useState(1)
+  const [d, setD] = useState<any>({})
+  const [info, setInfo] = useState('')
+  const [err, setErr] = useState('')
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try {
+      const r = await api.post('/api/auth/forgot-password', { identifier: d.identifier })
+      setInfo(r.dev_code ? `${r.message} (${r.dev_note}: ${r.dev_code})` : r.message); setStep(2)
+    } catch (e: any) { setErr(e.message) }
+  }
+  const reset = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try { await api.post('/api/auth/reset-password', { identifier: d.identifier, code: d.code, new_password: d.password }); setStep(3) } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <AuthCard title="Reset password" footer={<Link className="underline" to="/login">Back to sign in</Link>}>
+      {step === 1 && <form onSubmit={send} className="space-y-3">
+        <Field label="Mobile number, email or username"><input className="input" required value={d.identifier || ''} onChange={e => setD({ ...d, identifier: e.target.value })} /></Field>
+        {err && <div className="text-sm text-red-600">{err}</div>}<button className="btn-primary w-full">Send reset code</button></form>}
+      {step === 2 && <form onSubmit={reset} className="space-y-3">
+        <div className="rounded-lg bg-brand-50 p-3 text-sm">{info}</div>
+        <Field label="6-digit code"><input className="input" required inputMode="numeric" value={d.code || ''} onChange={e => setD({ ...d, code: e.target.value })} /></Field>
+        <Field label="New password" hint="At least 8 characters with a letter and a digit"><input className="input" type="password" required minLength={8} value={d.password || ''} onChange={e => setD({ ...d, password: e.target.value })} /></Field>
+        {err && <div className="text-sm text-red-600">{err}</div>}<button className="btn-primary w-full">Set new password</button></form>}
+      {step === 3 && <div><div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">Password changed.</div><Link to="/login" className="btn-primary mt-4 w-full">Sign in</Link></div>}
+    </AuthCard>
+  )
+}

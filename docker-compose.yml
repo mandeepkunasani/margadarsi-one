@@ -1,0 +1,36 @@
+# Local / single-server deployment:  docker compose up -d --build   →  http://localhost:8000
+# First admin:  docker compose exec api python -m app.cli create-superadmin
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: margadarsi
+      POSTGRES_USER: margadarsi
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-margadarsi-local}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U margadarsi"], interval: 5s, retries: 20 }
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    env_file: [backend/.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://margadarsi:${DB_PASSWORD:-margadarsi-local}@db:5432/margadarsi
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    ports: ["8000:8000"]
+    volumes: [uploads:/app/backend/storage]
+    restart: unless-stopped
+  backup:
+    image: postgis/postgis:16-3.4
+    depends_on: [db]
+    environment: { PGPASSWORD: "${DB_PASSWORD:-margadarsi-local}" }
+    volumes: [./backups:/backups]
+    # nightly pg_dump at 01:30 IST (20:00 UTC), keeps 30 days
+    entrypoint: ["sh", "-c", "while true; do now=$$(date -u +%H%M); if [ \"$$now\" = \"2000\" ]; then pg_dump -h db -U margadarsi margadarsi | gzip > /backups/margadarsi_$$(date +%F).sql.gz; find /backups -name '*.sql.gz' -mtime +30 -delete; sleep 61; fi; sleep 30; done"]
+    restart: unless-stopped
+volumes: { dbdata: {}, uploads: {} }

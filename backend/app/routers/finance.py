@@ -1,0 +1,731 @@
+"""Fees, payments (offline + verified online gateway), receipts, refunds, late fees, dues, expenses, cashbook; HR payroll."""
+import base64
+import hashlib
+import hmac
+import json
+from datetime import date, timedelta
+from decimal import Decimal
+
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..crud import crud_router, export_rows
+from ..db import get_db
+from ..deps import Principal, assert_student_access, audit, current, require, staff_for, to_dict
+from ..models import (AcademicYear, Concession, Expense, FeeAllocation, FeeCategory, FeeInvoice, FeePlan, FeeStructure,
+                      OtherIncome, Payment, PayrollItem, PayrollRun, Receipt, Refund, SalaryStructure, SchoolProfile, Section,
+                      Staff, StaffDocument, Student)
+from ..services.fees import (allocate, apply_refund, complete_payment, create_invoice, invoice_items_for, late_fee_for, money,
+                             recalc, student_outstanding, compute_payslip)
+from ..services.infra import save_upload
+from ..services.notify import notify
+from ..services.pdf import payslip_pdf, receipt_pdf
+from .academics import working_days
+from .attendance import guardian_user_ids
+
+router = APIRouter(prefix="/api/fees", tags=["fees"])
+
+
+def _fs_ser(db, f):
+    from ..models import Grade
+    c, gr = db.get(FeeCategory, f.category_id), db.get(Grade, f.grade_id)
+    return {"category_name": c.name if c else "", "grade_name": gr.name if gr else ""}
+
+
+def _inv_ser(db, inv: FeeInvoice):
+    s = db.get(Student, inv.student_id)
+    return {"student_name": s.full_name if s else "", "admission_number": s.admission_number if s else "",
+            "section_label": s.section.label if s and s.section else "", "balance": float(inv.balance)}
+
+
+def _inv_save(db, p, inv: FeeInvoice, data, is_new):
+    if is_new:
+        raise HTTPException(405, "Use /api/fees/invoices/generate or /api/fees/invoices/manual to create invoices")
+    if money(inv.paid_amount) > 0 and "items" in data and p and not p.can("fees:approve"):
+        raise HTTPException(403, "Editing a partly paid invoice needs fees:approve")
+    recalc(inv)
+    if money(inv.net_amount) < money(inv.paid_amount):
+        raise HTTPException(422, "Invoice total cannot be below the amount already paid")
+
+
+def _conc_ser(db, c):
+    s = db.get(Student, c.student_id)
+    return {"student_name": s.full_name if s else ""}
+
+
+def _pay_ser(db, x: Payment):
+    s = db.get(Student, x.student_id)
+    r = db.scalar(select(Receipt).where(Receipt.payment_id == x.id))
+    return {"student_name": s.full_name if s else "", "receipt_id": r.id if r else None, "receipt_no": r.receipt_no if r else ""}
+
+
+categories = crud_router(FeeCategory, "/api/fees/categories", "fees", search=["name", "code"], default_sort="name")
+structures = crud_router(FeeStructure, "/api/fees/structures", "fees", serializer=_fs_ser, default_sort="grade_id")
+plans = crud_router(FeePlan, "/api/fees/plans", "fees", search=["name"])
+concessions = crud_router(Concession, "/api/fees/concessions", "fees", serializer=_conc_ser, exclude_write={"approved_by"})
+invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser,
+                       before_save=_inv_save, exclude_write={"paid_amount", "invoice_no", "gross_amount", "discount_amount", "net_amount"},
+                       default_sort="-issue_date")
+payments = crud_router(Payment, "/api/fees/payments", "fees", search=["reference", "gateway_order_id"], serializer=_pay_ser,
+                       write_perm="fees:approve", default_sort="-id")
+expenses = crud_router(Expense, "/api/finance/expenses", "finance", search=["category", "description", "vendor"], default_sort="-date", tag="finance")
+income = crud_router(OtherIncome, "/api/finance/income", "finance", search=["category", "description"], default_sort="-date", tag="finance")
+
+
+class GenerateIn(BaseModel):
+    academic_year_id: int
+    title: str = Field(min_length=3)
+    due_date: date
+    grade_id: int | None = None
+    section_id: int | None = None
+    student_ids: list[int] | None = None
+    category_ids: list[int] | None = None
+    percent_of_annual: float = Field(default=100, gt=0, le=100)
+
+
+@router.post("/invoices/generate", summary="Generate invoices from fee structures (applies concessions; skips duplicates)")
+def generate(body: GenerateIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    stmt = select(Student).where(Student.status == "active", Student.is_archived.is_(False))
+    if body.student_ids:
+        stmt = stmt.where(Student.id.in_(body.student_ids))
+    elif body.section_id:
+        stmt = stmt.where(Student.section_id == body.section_id)
+    elif body.grade_id:
+        stmt = stmt.where(Student.section_id.in_(select(Section.id).where(Section.grade_id == body.grade_id)))
+    created, skipped = [], 0
+    frac = Decimal(str(body.percent_of_annual)) / 100
+    for s in db.scalars(stmt):
+        if db.scalar(select(FeeInvoice.id).where(FeeInvoice.student_id == s.id, FeeInvoice.title == body.title,
+                                                 FeeInvoice.status != "cancelled", FeeInvoice.is_archived.is_(False))):
+            skipped += 1
+            continue
+        items = invoice_items_for(db, s, body.academic_year_id, body.category_ids, frac)
+        if not items:
+            skipped += 1
+            continue
+        created.append(create_invoice(db, s, body.academic_year_id, body.title, body.due_date, items).id)
+    audit(db, p, "generate", "fee_invoices", None, after={"created": len(created), "title": body.title}, request=request)
+    db.commit()
+    return {"ok": True, "created": len(created), "skipped": skipped, "invoice_ids": created}
+
+
+class ManualInvoiceIn(BaseModel):
+    student_id: int
+    academic_year_id: int
+    title: str
+    due_date: date
+    items: list[dict] = Field(min_length=1)  # [{name, amount, discount?, category_id?}]
+
+
+@router.post("/invoices/manual", summary="Create a one-off invoice for a student")
+def manual_invoice(body: ManualInvoiceIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    s = db.get(Student, body.student_id) or _404()
+    for i in body.items:
+        if money(i.get("amount")) <= 0 or money(i.get("discount")) > money(i.get("amount")) or not i.get("name"):
+            raise HTTPException(422, "Each item needs a name, a positive amount and a discount not above the amount")
+    inv = create_invoice(db, s, body.academic_year_id, body.title, body.due_date, body.items)
+    audit(db, p, "create", "fee_invoices", inv.id, request=request)
+    db.commit()
+    return to_dict(inv, extra=_inv_ser(db, inv))
+
+
+@router.post("/invoices/{iid}/cancel")
+def cancel_invoice(iid: int, request: Request, reason: str = "", db: Session = Depends(get_db), p: Principal = Depends(require("fees:approve"))):
+    inv = db.get(FeeInvoice, iid) or _404()
+    if money(inv.paid_amount) > 0:
+        raise HTTPException(409, "Refund payments before cancelling a paid invoice")
+    inv.status = "cancelled"
+    audit(db, p, "cancel", "fee_invoices", iid, reason=reason, request=request)
+    db.commit()
+    return to_dict(inv)
+
+
+def _404():
+    raise HTTPException(404, "Not found")
+
+
+class OfflinePaymentIn(BaseModel):
+    student_id: int
+    amount: Decimal = Field(gt=0)
+    method: str = Field(pattern=r"^(cash|upi|bank_transfer|card|cheque)$")
+    reference: str = ""
+    paid_on: date | None = None
+    invoice_ids: list[int] | None = None
+    notes: str = ""
+
+
+@router.post("/payments/record", summary="Record a counter payment (cash/UPI/bank/card/cheque) → allocation + receipt")
+def record_payment(body: OfflinePaymentIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    s = db.get(Student, body.student_id) or _404()
+    if body.method in ("upi", "bank_transfer", "cheque", "card") and not body.reference.strip():
+        raise HTTPException(422, "Reference (UTR / cheque no / card slip no) is required for non-cash payments")
+    if body.paid_on and body.paid_on > date.today():
+        raise HTTPException(422, "Payment date cannot be in the future")
+    pay = Payment(student_id=s.id, amount=money(body.amount), method=body.method, reference=body.reference.strip(),
+                  paid_on=body.paid_on or date.today(), collected_by=p.id, notes=body.notes, reconciled=body.method == "cash")
+    db.add(pay)
+    db.flush()
+    r = complete_payment(db, pay, body.invoice_ids)
+    notify(db, guardian_user_ids(db, s.id), f"Fee payment received: Rs. {pay.amount}",
+           f"Receipt {r.receipt_no} for {s.full_name}. Thank you.", "fees", loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "create", "payments", pay.id, after={"amount": float(pay.amount), "method": pay.method, "receipt": r.receipt_no}, request=request)
+    db.commit()
+    return {"ok": True, "payment_id": pay.id, "receipt_id": r.id, "receipt_no": r.receipt_no,
+            "outstanding": float(student_outstanding(db, s.id))}
+
+
+# ── online payments: Razorpay; success only via verified webhook ──
+class OrderIn(BaseModel):
+    student_id: int
+    invoice_ids: list[int] = Field(min_length=1)
+
+
+@router.post("/online/order", summary="Create a gateway order (parent or staff). Payment stays pending until the webhook verifies it.")
+def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.can("fees:write"):
+        assert_student_access(db, p, body.student_id)
+    if not (settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET and settings.RAZORPAY_WEBHOOK_SECRET):
+        raise HTTPException(503, "Online payment is not configured yet. Please pay at the school office (cash/UPI/bank transfer).")
+    invs = db.scalars(select(FeeInvoice).where(FeeInvoice.id.in_(body.invoice_ids), FeeInvoice.student_id == body.student_id,
+                                               FeeInvoice.status.in_(["unpaid", "partial"]))).all()
+    if not invs:
+        raise HTTPException(422, "No payable invoices selected")
+    amount = sum((money(i.net_amount) - money(i.paid_amount) for i in invs), Decimal("0"))
+    try:
+        r = httpx.post("https://api.razorpay.com/v1/orders", auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET), timeout=15,
+                       json={"amount": int(amount * 100), "currency": "INR", "receipt": f"S{body.student_id}-{date.today():%Y%m%d}",
+                             "notes": {"student_id": str(body.student_id), "invoice_ids": ",".join(str(i.id) for i in invs)}})
+        r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Payment gateway error: {e.__class__.__name__}")
+    order = r.json()
+    pay = Payment(student_id=body.student_id, amount=amount, method="online", gateway_order_id=order["id"], status="pending",
+                  invoice_ids=[i.id for i in invs], collected_by=None)
+    db.add(pay)
+    audit(db, p, "online_order", "payments", None, after={"order": order["id"], "amount": float(amount)}, request=request)
+    db.commit()
+    return {"order_id": order["id"], "amount": int(amount * 100), "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID, "payment_id": pay.id}
+
+
+def verify_webhook_signature(raw: bytes, signature: str) -> bool:
+    if not settings.RAZORPAY_WEBHOOK_SECRET or not signature:
+        return False
+    good = hmac.new(settings.RAZORPAY_WEBHOOK_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(good, signature)
+
+
+@router.post("/online/webhook", summary="Razorpay webhook (HMAC-SHA256 verified). The only path that marks online payments successful.")
+async def webhook(request: Request, db: Session = Depends(get_db)):
+    raw = await request.body()
+    if not verify_webhook_signature(raw, request.headers.get("x-razorpay-signature", "")):
+        raise HTTPException(400, "Invalid signature")
+    ev = json.loads(raw)
+    kind = ev.get("event", "")
+    ent = (ev.get("payload", {}).get("payment", {}) or {}).get("entity", {})
+    order_id = ent.get("order_id")
+    pay = db.scalar(select(Payment).where(Payment.gateway_order_id == order_id)) if order_id else None
+    if not pay:
+        return {"ok": True, "ignored": "unknown order"}
+    if kind in ("payment.captured", "order.paid") and pay.status == "pending":
+        if int(ent.get("amount", 0)) != int(money(pay.amount) * 100):
+            pay.status, pay.notes = "failed", "amount mismatch in webhook"
+        else:
+            pay.reference = ent.get("id", "")
+            pay.reconciled = True
+            r = complete_payment(db, pay, pay.invoice_ids)
+            notify(db, guardian_user_ids(db, pay.student_id), f"Online payment successful: Rs. {pay.amount}", f"Receipt {r.receipt_no}", "fees",
+                   loop=getattr(request.app.state, "loop", None))
+    elif kind == "payment.failed" and pay.status == "pending":
+        pay.status = "failed"
+    audit(db, None, "webhook", "payments", pay.id, after={"event": kind, "status": pay.status})
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/online/status", summary="Whether online payment is available")
+def online_status(p: Principal = Depends(current)):
+    return {"enabled": bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET and settings.RAZORPAY_WEBHOOK_SECRET)}
+
+
+@router.post("/payments/{pid}/reconcile", summary="Mark a payment as matched with the bank statement")
+def reconcile(pid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:approve"))):
+    pay = db.get(Payment, pid) or _404()
+    pay.reconciled = True
+    audit(db, p, "reconcile", "payments", pid, request=request)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/receipts/{rid}/pdf")
+def receipt(rid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    r = db.get(Receipt, rid) or _404()
+    if not p.can("fees:read"):
+        assert_student_access(db, p, r.student_id)
+    pay, s = db.get(Payment, r.payment_id), db.get(Student, r.student_id)
+    allocs = [(db.get(FeeInvoice, a.invoice_id).invoice_no + " — " + db.get(FeeInvoice, a.invoice_id).title, float(a.amount))
+              for a in db.scalars(select(FeeAllocation).where(FeeAllocation.payment_id == pay.id))]
+    buf = receipt_pdf(db.scalar(select(SchoolProfile)), r, s, pay, allocs)
+    return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{r.receipt_no}.pdf"'})
+
+
+@router.get("/student/{student_id}", summary="Fee account of one student (parents: own children only)")
+def student_fees(student_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.can("fees:read"):
+        assert_student_access(db, p, student_id)
+        if p.has_role("teacher") and not p.has_role("parent"):
+            raise HTTPException(403, "Teachers cannot view fee accounts")
+    invs = db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == student_id, FeeInvoice.is_archived.is_(False)).order_by(FeeInvoice.due_date)).all()
+    pays = db.scalars(select(Payment).where(Payment.student_id == student_id).order_by(Payment.id.desc())).all()
+    return {"invoices": [to_dict(i, extra={"balance": float(i.balance)}) for i in invs],
+            "payments": [to_dict(x, extra=_pay_ser(db, x)) for x in pays],
+            "outstanding": float(student_outstanding(db, student_id))}
+
+
+class RefundIn(BaseModel):
+    payment_id: int
+    amount: Decimal = Field(gt=0)
+    reason: str = Field(min_length=3)
+    method: str = "bank_transfer"
+
+
+@router.post("/refunds", summary="Request a refund")
+def request_refund(body: RefundIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    pay = db.get(Payment, body.payment_id) or _404()
+    if pay.status != "success":
+        raise HTTPException(409, "Only successful payments can be refunded")
+    already = sum((money(r.amount) for r in db.scalars(select(Refund).where(Refund.payment_id == pay.id, Refund.status.in_(["requested", "approved", "paid"])))), Decimal("0"))
+    if money(body.amount) + already > money(pay.amount):
+        raise HTTPException(422, "Refund exceeds the payment amount")
+    r = Refund(payment_id=pay.id, amount=money(body.amount), reason=body.reason, method=body.method)
+    db.add(r)
+    db.flush()
+    audit(db, p, "create", "refunds", r.id, request=request)
+    db.commit()
+    return to_dict(r)
+
+
+class RefundDecisionIn(BaseModel):
+    status: str = Field(pattern=r"^(paid|rejected)$")
+
+
+@router.post("/refunds/{rid}/decide", summary="Approve & mark paid (reverses allocations) or reject a refund")
+def decide_refund(rid: int, body: RefundDecisionIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:approve"))):
+    r = db.get(Refund, rid) or _404()
+    if r.status != "requested":
+        raise HTTPException(409, "Already decided")
+    r.status, r.approved_by = body.status, p.id
+    if body.status == "paid":
+        r.processed_on = date.today()
+        db.flush()
+        apply_refund(db, r)
+    audit(db, p, body.status, "refunds", rid, request=request)
+    db.commit()
+    return to_dict(r)
+
+
+@router.get("/refunds")
+def list_refunds(db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    out = []
+    for r in db.scalars(select(Refund).order_by(Refund.id.desc()).limit(300)):
+        pay = db.get(Payment, r.payment_id)
+        s = db.get(Student, pay.student_id)
+        out.append(to_dict(r, extra={"student_name": s.full_name, "payment_amount": float(pay.amount)}))
+    return out
+
+
+class LateFeeIn(BaseModel):
+    per_day: Decimal = Field(ge=0)
+    max_amount: Decimal = Field(ge=0)
+    grace_days: int = Field(default=0, ge=0)
+    on: date | None = None
+
+
+@router.post("/late-fees/apply", summary="Apply the late-fee rule to overdue invoices")
+def apply_late(body: LateFeeIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:approve"))):
+    on, n = body.on or date.today(), 0
+    for inv in db.scalars(select(FeeInvoice).where(FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.due_date < on)):
+        lf = late_fee_for(inv, on, money(body.per_day), money(body.max_amount), body.grace_days)
+        if lf != money(inv.late_fee):
+            inv.late_fee = lf
+            recalc(inv)
+            n += 1
+    audit(db, p, "late_fees", "fee_invoices", None, after={"updated": n, **body.model_dump()}, request=request)
+    db.commit()
+    return {"ok": True, "updated": n}
+
+
+@router.get("/dues", summary="Outstanding dues per student")
+def dues(grade_id: int | None = None, section_id: int | None = None, overdue_only: bool = False, fmt: str | None = None,
+         db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    stmt = select(FeeInvoice.student_id, func.sum(FeeInvoice.net_amount - FeeInvoice.paid_amount), func.min(FeeInvoice.due_date), func.count()).where(
+        FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False)).group_by(FeeInvoice.student_id)
+    if overdue_only:
+        stmt = stmt.where(FeeInvoice.due_date < date.today())
+    rows = []
+    for sid, amt, due, n in db.execute(stmt):
+        s = db.get(Student, sid)
+        if section_id and s.section_id != section_id:
+            continue
+        if grade_id and (not s.section or s.section.grade_id != grade_id):
+            continue
+        rows.append({"student_id": sid, "name": s.full_name, "admission_number": s.admission_number,
+                     "section": s.section.label if s.section else "", "invoices": n, "outstanding": float(money(amt)),
+                     "oldest_due": due.isoformat() if due else ""})
+    rows.sort(key=lambda r: -r["outstanding"])
+    if fmt:
+        return export_rows(rows, ["admission_number", "name", "section", "invoices", "outstanding", "oldest_due"], "fee_dues", fmt)
+    return {"rows": rows, "total": round(sum(r["outstanding"] for r in rows), 2)}
+
+
+@router.post("/reminders", summary="Send due reminders to parents of students with outstanding fees")
+def reminders(request: Request, overdue_only: bool = True, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    data = dues(overdue_only=overdue_only, db=db, p=p)
+    n = 0
+    for r in data["rows"]:
+        uids = guardian_user_ids(db, r["student_id"])
+        if uids:
+            notify(db, uids, "Fee reminder", f"Rs. {r['outstanding']:.2f} is due for {r['name']}. Please pay at the office or online.", "fees",
+                   loop=getattr(request.app.state, "loop", None))
+            n += 1
+    audit(db, p, "reminders", "fee_invoices", None, after={"sent": n}, request=request)
+    db.commit()
+    return {"ok": True, "families_notified": n}
+
+
+@router.get("/collections", summary="Collections by day or month with method split (successful payments only)")
+def collections(start: date, end: date, group: str = "day", fmt: str | None = None, db: Session = Depends(get_db),
+                p: Principal = Depends(require("fees:read", "finance:read"))):
+    pays = db.scalars(select(Payment).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end))).all()
+    buckets: dict[str, dict] = {}
+    for x in pays:
+        k = x.paid_on.isoformat() if group == "day" else x.paid_on.strftime("%Y-%m")
+        b = buckets.setdefault(k, {"period": k, "total": 0.0, "count": 0})
+        b["total"] += float(x.amount)
+        b[x.method] = b.get(x.method, 0.0) + float(x.amount)
+        b["count"] += 1
+    rows = [buckets[k] for k in sorted(buckets)]
+    if fmt:
+        heads = ["period", "count", "total", "cash", "upi", "bank_transfer", "card", "cheque", "online"]
+        return export_rows(rows, heads, "fee_collections", fmt)
+    return {"rows": rows, "total": round(sum(r["total"] for r in rows), 2)}
+
+
+@router.get("/cashbook", summary="Cashbook: receipts, other income, expenses, refunds with running balance", tags=["finance"])
+def cashbook(start: date, end: date, opening_balance: float = 0, fmt: str | None = None, db: Session = Depends(get_db),
+             p: Principal = Depends(require("finance:read"))):
+    entries = []
+    for x in db.scalars(select(Payment).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end))):
+        s = db.get(Student, x.student_id)
+        entries.append({"date": x.paid_on.isoformat(), "particulars": f"Fee — {s.full_name} ({x.method})", "receipt": float(x.amount), "payment": 0.0})
+    for x in db.scalars(select(OtherIncome).where(OtherIncome.date.between(start, end), OtherIncome.is_archived.is_(False))):
+        entries.append({"date": x.date.isoformat(), "particulars": f"{x.category} — {x.description}", "receipt": float(x.amount), "payment": 0.0})
+    for x in db.scalars(select(Expense).where(Expense.date.between(start, end), Expense.is_archived.is_(False))):
+        entries.append({"date": x.date.isoformat(), "particulars": f"{x.category} — {x.description}", "receipt": 0.0, "payment": float(x.amount)})
+    for r in db.scalars(select(Refund).where(Refund.status == "paid", Refund.processed_on.between(start, end))):
+        entries.append({"date": r.processed_on.isoformat(), "particulars": f"Refund — {r.reason}", "receipt": 0.0, "payment": float(r.amount)})
+    for it in db.scalars(select(PayrollItem).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(start, end))):
+        st = db.get(Staff, it.staff_id)
+        entries.append({"date": it.paid_on.isoformat(), "particulars": f"Salary — {st.full_name}", "receipt": 0.0, "payment": float(it.net)})
+    entries.sort(key=lambda e: e["date"])
+    bal = opening_balance
+    for e in entries:
+        bal += e["receipt"] - e["payment"]
+        e["balance"] = round(bal, 2)
+    if fmt:
+        return export_rows(entries, ["date", "particulars", "receipt", "payment", "balance"], "cashbook", fmt)
+    return {"opening_balance": opening_balance, "entries": entries, "closing_balance": round(bal, 2),
+            "total_receipts": round(sum(e["receipt"] for e in entries), 2), "total_payments": round(sum(e["payment"] for e in entries), 2)}
+
+
+@router.get("/income-expenditure", summary="Monthly income vs expenditure", tags=["finance"])
+def income_expenditure(year: int, db: Session = Depends(get_db), p: Principal = Depends(require("finance:read", "reports:read"))):
+    out = []
+    for m in range(1, 13):
+        s, e = date(year, m, 1), date(year + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+        fees_in = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(s, e)))
+        other = db.scalar(select(func.coalesce(func.sum(OtherIncome.amount), 0)).where(OtherIncome.date.between(s, e), OtherIncome.is_archived.is_(False)))
+        exp = db.scalar(select(func.coalesce(func.sum(Expense.amount), 0)).where(Expense.date.between(s, e), Expense.is_archived.is_(False)))
+        ref = db.scalar(select(func.coalesce(func.sum(Refund.amount), 0)).where(Refund.status == "paid", Refund.processed_on.between(s, e)))
+        pay = db.scalar(select(func.coalesce(func.sum(PayrollItem.net), 0)).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(s, e)))
+        inc, ex = float(fees_in) + float(other), float(exp) + float(ref) + float(pay)
+        out.append({"month": f"{year}-{m:02d}", "fee_income": float(fees_in), "other_income": float(other), "expenses": float(exp),
+                    "refunds": float(ref), "payroll": float(pay), "income": inc, "expenditure": ex, "surplus": round(inc - ex, 2)})
+    return out
+
+
+# ───────────── HR & Payroll ─────────────
+hr = APIRouter(prefix="/api/hr", tags=["hr"])
+
+
+def _staff_ser(db, s: Staff):
+    return {"full_name": s.full_name, "has_account": bool(s.user_id)}
+
+
+def _staff_save(db, p, s: Staff, data, is_new):
+    if not s.employee_id:
+        from ..services.infra import next_number
+        s.employee_id = next_number(db, Staff, Staff.employee_id, "EMP", 4)
+
+
+staff_router = crud_router(Staff, "/api/hr/staff", "staff", search=["first_name", "last_name", "employee_id", "phone", "designation"],
+                           exclude_write={"user_id"}, serializer=_staff_ser, before_save=_staff_save, default_sort="first_name", tag="hr")
+
+
+def _ss_ser(db, s):
+    st = db.get(Staff, s.staff_id)
+    return {"staff_name": st.full_name if st else ""}
+
+
+salary_router = crud_router(SalaryStructure, "/api/hr/salary-structures", "payroll", serializer=_ss_ser, tag="hr")
+
+
+
+
+@hr.post("/staff/{sid}/documents/upload")
+async def staff_doc_upload(sid: int, doc_type: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db),
+                           p: Principal = Depends(require("staff:write"))):
+    if not db.get(Staff, sid):
+        raise HTTPException(404, "Staff not found")
+    key, name = await save_upload(file, f"staff/{sid}")
+    d = StaffDocument(staff_id=sid, doc_type=doc_type, file_key=key, original_name=name)
+    db.add(d)
+    db.commit()
+    return to_dict(d)
+
+
+@hr.get("/staff/{sid}/documents")
+def staff_docs(sid: int, db: Session = Depends(get_db), p: Principal = Depends(require("staff:read"))):
+    from ..services.infra import sign_key
+    return [to_dict(d, extra={"url": sign_key(d.file_key)}) for d in db.scalars(select(StaffDocument).where(StaffDocument.staff_id == sid))]
+
+
+class RunIn(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month: int = Field(ge=1, le=12)
+    working_days: int | None = Field(default=None, ge=1, le=31)
+
+
+@hr.post("/payroll/runs", summary="Generate (or regenerate a draft) payroll run from salary structures + staff attendance")
+def generate_run(body: RunIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:write"))):
+    run = db.scalar(select(PayrollRun).where(PayrollRun.year == body.year, PayrollRun.month == body.month))
+    if run and run.status != "draft":
+        raise HTTPException(409, "This month's payroll is already approved")
+    s = date(body.year, body.month, 1)
+    e = date(body.year + (body.month == 12), body.month % 12 + 1, 1) - timedelta(days=1)
+    wd = body.working_days or working_days(db, s, e)
+    if not run:
+        run = PayrollRun(year=body.year, month=body.month)
+        db.add(run)
+        db.flush()
+    for old in db.scalars(select(PayrollItem).where(PayrollItem.run_id == run.id)):
+        db.delete(old)
+    db.flush()
+    run.working_days = wd
+    tg, tn, n, missing = Decimal(0), Decimal(0), 0, []
+    for st in db.scalars(select(Staff).where(Staff.employment_status.in_(["active", "on_leave"]), Staff.is_archived.is_(False))):
+        c = compute_payslip(db, st, body.year, body.month, wd)
+        if not c:
+            missing.append(st.full_name)
+            continue
+        db.add(PayrollItem(run_id=run.id, staff_id=st.id, **c))
+        tg += c["gross"]
+        tn += c["net"]
+        n += 1
+    run.total_gross, run.total_net = money(tg), money(tn)
+    audit(db, p, "generate", "payroll_runs", run.id, after={"items": n}, request=request)
+    db.commit()
+    return {**to_dict(run), "items": n, "staff_without_salary_structure": missing}
+
+
+@hr.get("/payroll/runs")
+def list_runs(db: Session = Depends(get_db), p: Principal = Depends(require("payroll:read"))):
+    return [to_dict(r) for r in db.scalars(select(PayrollRun).order_by(PayrollRun.year.desc(), PayrollRun.month.desc()))]
+
+
+@hr.get("/payroll/runs/{rid}")
+def get_run(rid: int, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:read"))):
+    run = db.get(PayrollRun, rid) or _404()
+    items = []
+    for it in db.scalars(select(PayrollItem).where(PayrollItem.run_id == rid)):
+        st = db.get(Staff, it.staff_id)
+        items.append(to_dict(it, extra={"staff_name": st.full_name, "employee_id": st.employee_id, "designation": st.designation}))
+    return {**to_dict(run), "items": items}
+
+
+@hr.post("/payroll/runs/{rid}/approve")
+def approve_run(rid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:approve"))):
+    run = db.get(PayrollRun, rid) or _404()
+    if run.status != "draft":
+        raise HTTPException(409, "Already approved")
+    run.status, run.approved_by = "approved", p.id
+    audit(db, p, "approve", "payroll_runs", rid, request=request)
+    db.commit()
+    return to_dict(run)
+
+
+class PaidIn(BaseModel):
+    item_ids: list[int] | None = None
+    paid_on: date | None = None
+    payment_ref: str = ""
+
+
+@hr.post("/payroll/runs/{rid}/mark-paid", summary="Record salary disbursement")
+def mark_paid(rid: int, body: PaidIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:approve"))):
+    run = db.get(PayrollRun, rid) or _404()
+    if run.status == "draft":
+        raise HTTPException(409, "Approve the run first")
+    stmt = select(PayrollItem).where(PayrollItem.run_id == rid, PayrollItem.payment_status == "pending")
+    if body.item_ids:
+        stmt = stmt.where(PayrollItem.id.in_(body.item_ids))
+    n = 0
+    for it in db.scalars(stmt):
+        it.payment_status, it.paid_on, it.payment_ref = "paid", body.paid_on or date.today(), body.payment_ref
+        n += 1
+    if not db.scalar(select(PayrollItem.id).where(PayrollItem.run_id == rid, PayrollItem.payment_status == "pending")):
+        run.status = "paid"
+    audit(db, p, "mark_paid", "payroll_runs", rid, after={"items": n}, request=request)
+    db.commit()
+    return {"ok": True, "paid": n}
+
+
+@hr.get("/payroll/items/{iid}/payslip.pdf")
+def payslip(iid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    it = db.get(PayrollItem, iid) or _404()
+    st = db.get(Staff, it.staff_id)
+    if not p.can("payroll:read") and st.user_id != p.id:
+        raise HTTPException(403, "Not allowed")
+    run = db.get(PayrollRun, it.run_id)
+    if run.status == "draft" and not p.can("payroll:read"):
+        raise HTTPException(404, "Not available yet")
+    buf = payslip_pdf(db.scalar(select(SchoolProfile)), st, run, it)
+    return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="payslip_{st.employee_id}_{run.year}_{run.month:02d}.pdf"'})
+
+
+@hr.get("/my-payslips", summary="Payslips of the signed-in staff member")
+def my_payslips(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    st = staff_for(db, p)
+    if not st:
+        return []
+    out = []
+    for it in db.scalars(select(PayrollItem).where(PayrollItem.staff_id == st.id).order_by(PayrollItem.id.desc())):
+        run = db.get(PayrollRun, it.run_id)
+        if run.status != "draft":
+            out.append(to_dict(it, extra={"year": run.year, "month": run.month}))
+    return out
+
+
+@hr.get("/salary-history/{sid}")
+def salary_history(sid: int, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:read"))):
+    out = []
+    for it in db.scalars(select(PayrollItem).where(PayrollItem.staff_id == sid).order_by(PayrollItem.id.desc())):
+        run = db.get(PayrollRun, it.run_id)
+        out.append(to_dict(it, extra={"year": run.year, "month": run.month, "run_status": run.status}))
+    return out
+
+
+# ───────────── Bulk staff import ─────────────
+STAFF_FIELDS = ["employee_id", "first_name", "last_name", "gender", "dob", "phone", "email", "designation", "department", "staff_type",
+                "qualification", "joining_date", "employment_status", "license_number", "license_expiry", "address", "basic_salary"]
+STAFF_TYPES = {"teaching", "non_teaching", "driver", "attendant"}
+LOGIN_ROLE = {"teaching": "teacher", "driver": "driver", "attendant": "attendant"}
+
+
+@hr.get("/staff/import/template", summary="CSV template for bulk staff import")
+def staff_template(p: Principal = Depends(require("staff:write"))):
+    sample = ["", "Lakshmi", "Prasanna", "Female", "15-08-1988", "9876500001", "", "School Assistant (Maths)", "Academics", "teaching",
+              "M.Sc, B.Ed", "01-06-2020", "active", "", "", "Bantumilli", "25000"]
+    return StreamingResponse(iter([",".join(STAFF_FIELDS) + "\n" + ",".join(sample) + "\n"]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="staff_import_template.csv"'})
+
+
+@hr.post("/staff/import", summary="Bulk import staff from CSV/Excel (all-or-nothing). Optionally creates logins and salary structures.")
+async def import_staff(request: Request, file: UploadFile = File(...), dry_run: bool = Form(False), create_logins: bool = Form(False),
+                       db: Session = Depends(get_db), p: Principal = Depends(require("staff:write"))):
+    import csv as _csv
+    import io as _io
+    import re
+    from ..models import Role, User, UserRoleAssignment
+    from ..security import hash_password
+    from ..services.infra import next_number
+    from .students import _parse_date
+    if create_logins and not p.can("users:write"):
+        raise HTTPException(403, "Only the Admin can create login accounts in bulk")
+    raw = await file.read()
+    if (file.filename or "").lower().endswith(".xlsx"):
+        from openpyxl import load_workbook
+        it = load_workbook(_io.BytesIO(raw), read_only=True).active.iter_rows(values_only=True)
+        heads = [str(h or "").strip() for h in next(it)]
+        rows = [{heads[i]: ("" if v is None else (v.strftime("%d-%m-%Y") if hasattr(v, "strftime") else
+                 (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)))) for i, v in enumerate(r) if i < len(heads)}
+                for r in it if any(r)]
+    else:
+        rows = list(_csv.DictReader(_io.StringIO(raw.decode("utf-8-sig"))))
+    errors, created, logins = [], 0, 0
+    seen_ids, seen_phones = set(), set()
+    pw_hash = hash_password("Margadarsi@2026") if create_logins else None
+    for i, r in enumerate(rows, start=2):
+        g = lambda k: (r.get(k) or "").strip()  # noqa: E731
+        try:
+            if not g("first_name"):
+                raise ValueError("first_name is required")
+            stype = (g("staff_type") or "teaching").lower().replace(" ", "_").replace("-", "_")
+            if stype not in STAFF_TYPES:
+                raise ValueError("staff_type must be teaching, non_teaching, driver or attendant")
+            phone = re.sub(r"\D", "", g("phone"))[-10:]
+            if phone and not re.fullmatch(r"[6-9]\d{9}", phone):
+                raise ValueError(f"phone '{g('phone')}' is not a 10-digit mobile number")
+            if phone and (phone in seen_phones or db.scalar(select(Staff.id).where(Staff.phone == phone))):
+                raise ValueError(f"phone {phone} is already used by another staff member")
+            emp = g("employee_id")
+            if emp and (emp in seen_ids or db.scalar(select(Staff.id).where(Staff.employee_id == emp))):
+                raise ValueError(f"employee_id {emp} already exists")
+            status = (g("employment_status") or "active").lower()
+            if status not in ("active", "on_leave", "resigned", "terminated"):
+                raise ValueError("employment_status must be active, on_leave, resigned or terminated")
+            basic = None
+            if g("basic_salary"):
+                try:
+                    basic = Decimal(g("basic_salary").replace(",", ""))
+                except Exception:
+                    raise ValueError("basic_salary must be a number")
+            st = Staff(employee_id=emp, first_name=g("first_name"), last_name=g("last_name"), gender=g("gender"), dob=_parse_date(g("dob")),
+                       phone=phone, email=g("email").lower(), designation=g("designation") or ("Teacher" if stype == "teaching" else stype.replace("_", " ").title()),
+                       department=g("department") or ("Academics" if stype == "teaching" else "Transport" if stype in ("driver", "attendant") else "Administration"),
+                       staff_type=stype, qualification=g("qualification"), joining_date=_parse_date(g("joining_date")), employment_status=status,
+                       license_number=g("license_number"), license_expiry=_parse_date(g("license_expiry")), address=g("address"))
+            db.add(st)
+            if not st.employee_id:
+                db.flush()
+                st.employee_id = next_number(db, Staff, Staff.employee_id, "EMP", 4)
+            db.flush()
+            seen_ids.add(st.employee_id)
+            if phone:
+                seen_phones.add(phone)
+            if basic is not None:
+                db.add(SalaryStructure(staff_id=st.id, effective_from=st.joining_date or date.today(), basic=basic, allowances=[], deductions=[]))
+            if create_logins and stype in LOGIN_ROLE and phone:
+                if db.scalar(select(User.id).where((User.phone == phone) | (User.username == phone))):
+                    raise ValueError(f"a login with mobile {phone} already exists")
+                u = User(username=phone, phone=phone, email=st.email or None, full_name=st.full_name, password_hash=pw_hash, status="active")
+                if u.email and db.scalar(select(User.id).where(User.email == u.email)):
+                    u.email = None
+                db.add(u)
+                db.flush()
+                u.roles.append(UserRoleAssignment(user_id=u.id, role_id=db.scalar(select(Role.id).where(Role.code == LOGIN_ROLE[stype])), assigned_by=p.id))
+                st.user_id = u.id
+                logins += 1
+            created += 1
+        except ValueError as e:
+            errors.append({"row": i, "error": str(e)})
+    if errors or dry_run:
+        db.rollback()
+        return {"ok": not errors, "created": 0 if errors else created, "would_create": created, "logins": 0 if errors or dry_run else logins,
+                "errors": errors, "dry_run": dry_run}
+    audit(db, p, "import", "staff", None, after={"count": created, "logins": logins}, request=request)
+    db.commit()
+    return {"ok": True, "created": created, "logins": logins, "errors": []}

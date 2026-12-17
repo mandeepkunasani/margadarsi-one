@@ -1,0 +1,12 @@
+backend/.venv/
+backend/.env
+backend/*.db
+backend/storage/
+backend/test_run.db
+frontend/node_modules/
+e2e/screenshots/
+backups/
+__pycache__/
+*.pyc
+.pytest_cache/
+.idea/

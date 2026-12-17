@@ -1,0 +1,533 @@
+"""Library, inventory, communication (notices, messages, notifications), files, public website, portals."""
+import datetime as dt
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..crud import crud_router
+from ..db import get_db
+from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, guardian_for, parent_student_ids,
+                    require, staff_for, student_for, teacher_section_ids, to_dict)
+from ..models import (AcademicYear, AdmissionApplication, AssetMaintenance, Book, CalendarEvent, GalleryItem, Grade, Guardian,
+                      InventoryItem, LibraryLoan, Message, MessageReply, Notification, SchoolNotice, SchoolProfile, Section,
+                      Staff, StockMovement, Student, StudentGuardian, Subject, Supplier, TeacherAssignment, User, Vehicle)
+from ..services.infra import limiter, next_number, save_upload, sign_key, verify_signed
+from ..services.notify import notify
+
+# ───────────── Library ─────────────
+library = APIRouter(prefix="/api/library", tags=["library"])
+books = crud_router(Book, "/api/library/books", "library", search=["title", "author", "isbn", "publisher", "category"], default_sort="title")
+
+
+def _loan_ser(db, l: LibraryLoan):
+    b = db.get(Book, l.book_id)
+    who = db.get(Student, l.student_id).full_name if l.student_id else (db.get(Staff, l.staff_id).full_name if l.staff_id else "")
+    overdue = l.status == "issued" and l.due_date < date.today()
+    return {"book_title": b.title if b else "", "borrower": who, "overdue": overdue,
+            "overdue_days": (date.today() - l.due_date).days if overdue else 0}
+
+
+FINE_PER_DAY = Decimal("1.00")
+
+
+class IssueIn(BaseModel):
+    book_id: int
+    student_id: int | None = None
+    staff_id: int | None = None
+    days: int = Field(default=14, ge=1, le=60)
+
+
+@library.post("/issue")
+def issue(body: IssueIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+    b = db.get(Book, body.book_id)
+    if not b or b.is_archived:
+        raise HTTPException(404, "Book not found")
+    if (body.student_id is None) == (body.staff_id is None):
+        raise HTTPException(422, "Choose either a student or a staff member")
+    if b.available_copies < 1:
+        raise HTTPException(409, "No copies available")
+    open_loans = db.scalar(select(func.count()).select_from(LibraryLoan).where(
+        LibraryLoan.status == "issued", LibraryLoan.student_id == body.student_id if body.student_id else LibraryLoan.staff_id == body.staff_id))
+    if open_loans >= 3:
+        raise HTTPException(409, "Borrower already has 3 books")
+    l = LibraryLoan(book_id=b.id, student_id=body.student_id, staff_id=body.staff_id, issue_date=date.today(),
+                    due_date=date.today() + timedelta(days=body.days))
+    b.available_copies -= 1
+    db.add(l)
+    db.flush()
+    audit(db, p, "issue", "library_loans", l.id, request=request)
+    db.commit()
+    return to_dict(l, extra=_loan_ser(db, l))
+
+
+@library.post("/loans/{lid}/return")
+def return_book(lid: int, request: Request, lost: bool = False, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+    l = db.get(LibraryLoan, lid)
+    if not l or l.status != "issued":
+        raise HTTPException(404, "Open loan not found")
+    late = max(0, (date.today() - l.due_date).days)
+    l.fine = FINE_PER_DAY * late
+    l.return_date, l.status = date.today(), "lost" if lost else "returned"
+    b = db.get(Book, l.book_id)
+    if lost:
+        b.total_copies = max(0, b.total_copies - 1)
+    else:
+        b.available_copies += 1
+    audit(db, p, l.status, "library_loans", l.id, after={"fine": float(l.fine)}, request=request)
+    db.commit()
+    return to_dict(l, extra=_loan_ser(db, l))
+
+
+@library.post("/loans/{lid}/renew")
+def renew(lid: int, days: int = 14, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+    l = db.get(LibraryLoan, lid)
+    if not l or l.status != "issued":
+        raise HTTPException(404, "Open loan not found")
+    if l.renewals >= 2:
+        raise HTTPException(409, "Maximum renewals reached")
+    if l.due_date < date.today():
+        raise HTTPException(409, "Return the overdue book and pay the fine first")
+    l.due_date += timedelta(days=days)
+    l.renewals += 1
+    db.commit()
+    return to_dict(l, extra=_loan_ser(db, l))
+
+
+@library.post("/loans/{lid}/fine-paid")
+def fine_paid(lid: int, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+    l = db.get(LibraryLoan, lid) or _404()
+    l.fine_paid = True
+    db.commit()
+    return {"ok": True}
+
+
+def _404():
+    raise HTTPException(404, "Not found")
+
+
+@library.get("/loans")
+def loans(status: str | None = None, overdue: bool = False, student_id: int | None = None, db: Session = Depends(get_db),
+          p: Principal = Depends(current)):
+    stmt = select(LibraryLoan)
+    if not p.can("library:read"):
+        ids = accessible_student_ids(db, p) or set()
+        if p.has_role("teacher") and not (p.has_role("parent") or p.has_role("student")):
+            st = staff_for(db, p)
+            stmt = stmt.where(LibraryLoan.staff_id == (st.id if st else -1))
+        else:
+            stmt = stmt.where(LibraryLoan.student_id.in_(ids or [-1]))
+    if student_id:
+        stmt = stmt.where(LibraryLoan.student_id == student_id)
+    if status:
+        stmt = stmt.where(LibraryLoan.status == status)
+    if overdue:
+        stmt = stmt.where(LibraryLoan.status == "issued", LibraryLoan.due_date < date.today())
+    return [to_dict(l, extra=_loan_ser(db, l)) for l in db.scalars(stmt.order_by(LibraryLoan.id.desc()).limit(500))]
+
+
+@library.get("/summary")
+def lib_summary(db: Session = Depends(get_db), p: Principal = Depends(require("library:read"))):
+    return {"titles": db.scalar(select(func.count()).select_from(Book).where(Book.is_archived.is_(False))),
+            "copies": db.scalar(select(func.coalesce(func.sum(Book.total_copies), 0)).where(Book.is_archived.is_(False))),
+            "issued": db.scalar(select(func.count()).select_from(LibraryLoan).where(LibraryLoan.status == "issued")),
+            "overdue": db.scalar(select(func.count()).select_from(LibraryLoan).where(LibraryLoan.status == "issued", LibraryLoan.due_date < date.today())),
+            "fines_pending": float(db.scalar(select(func.coalesce(func.sum(LibraryLoan.fine), 0)).where(LibraryLoan.fine_paid.is_(False))) or 0)}
+
+
+# ───────────── Inventory ─────────────
+inventory = APIRouter(prefix="/api/inventory", tags=["inventory"])
+items = crud_router(InventoryItem, "/api/inventory/items", "inventory", search=["name", "sku", "category", "asset_tag", "location"],
+                    exclude_write={"quantity"}, default_sort="name")
+suppliers = crud_router(Supplier, "/api/inventory/suppliers", "inventory", search=["name", "phone", "gstin"], default_sort="name")
+asset_maint = crud_router(AssetMaintenance, "/api/inventory/asset-maintenance", "inventory", default_sort="-date")
+
+
+class MoveIn(BaseModel):
+    item_id: int
+    kind: str = Field(pattern=r"^(in|out|adjust)$")
+    quantity: float
+    supplier_id: int | None = None
+    unit_cost: Decimal = Decimal("0")
+    reference: str = ""
+    notes: str = ""
+    date: dt.date | None = None
+
+
+@inventory.post("/movements", summary="Stock in / out / adjustment (keeps item quantity in step)")
+def move(body: MoveIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("inventory:write"))):
+    it = db.get(InventoryItem, body.item_id) or _404()
+    if body.kind in ("in", "out") and body.quantity <= 0:
+        raise HTTPException(422, "Quantity must be positive")
+    if body.kind == "out" and body.quantity > it.quantity:
+        raise HTTPException(409, f"Only {it.quantity:g} {it.unit} in stock")
+    if body.kind == "adjust" and not body.notes.strip():
+        raise HTTPException(422, "Explain the adjustment in notes")
+    delta = body.quantity if body.kind == "in" else (-body.quantity if body.kind == "out" else body.quantity)
+    if it.quantity + delta < 0:
+        raise HTTPException(409, "Stock cannot go negative")
+    it.quantity += delta
+    if body.kind == "in" and body.unit_cost:
+        it.unit_cost = body.unit_cost
+    m = StockMovement(**body.model_dump(exclude={"date"}), date=body.date or date.today(), recorded_by=p.id)
+    db.add(m)
+    db.flush()
+    audit(db, p, body.kind, "stock_movements", m.id, after={"item": it.name, "qty": body.quantity}, request=request)
+    db.commit()
+    return {"movement": to_dict(m), "item": to_dict(it)}
+
+
+@inventory.get("/movements")
+def movements(item_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("inventory:read"))):
+    stmt = select(StockMovement)
+    if item_id:
+        stmt = stmt.where(StockMovement.item_id == item_id)
+    names = dict(db.execute(select(InventoryItem.id, InventoryItem.name)).all())
+    return [to_dict(m, extra={"item_name": names.get(m.item_id, "")}) for m in db.scalars(stmt.order_by(StockMovement.id.desc()).limit(500))]
+
+
+@inventory.get("/low-stock")
+def low_stock(db: Session = Depends(get_db), p: Principal = Depends(require("inventory:read"))):
+    return [to_dict(i) for i in db.scalars(select(InventoryItem).where(InventoryItem.is_archived.is_(False), InventoryItem.is_asset.is_(False),
+                                                                        InventoryItem.quantity <= InventoryItem.reorder_level))]
+
+
+# ───────────── Communication ─────────────
+comms = APIRouter(prefix="/api/comms", tags=["communication"])
+
+
+def notice_audience_users(db: Session, n: SchoolNotice) -> list[int]:
+    stmt = select(User.id).where(User.status == "active")
+    ids = set(db.scalars(stmt))
+    if n.audience_roles:
+        from ..models import Role, UserRoleAssignment
+        ids &= set(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(n.audience_roles))))
+    if n.grade_ids or n.section_ids:
+        secs = set(n.section_ids or [])
+        if n.grade_ids:
+            secs |= set(db.scalars(select(Section.id).where(Section.grade_id.in_(n.grade_ids))))
+        studs = list(db.scalars(select(Student).where(Student.section_id.in_(secs or [-1]))))
+        scoped = {s.user_id for s in studs if s.user_id}
+        scoped |= set(u for u in db.scalars(select(Guardian.user_id).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
+                                            .where(StudentGuardian.student_id.in_([s.id for s in studs] or [-1]))) if u)
+        scoped |= set(u for u in db.scalars(select(Staff.user_id).join(TeacherAssignment, TeacherAssignment.staff_id == Staff.id)
+                                            .where(TeacherAssignment.section_id.in_(secs or [-1]))) if u)
+        ids &= scoped
+    return list(ids)
+
+
+def _notice_ser(db, n):
+    return {"read_count": len(n.read_by or [])}
+
+
+def _notice_save(db, p, n: SchoolNotice, data, is_new):
+    if is_new:
+        n.published_by = p.id
+        n.publish_at = n.publish_at or datetime.now(timezone.utc)
+
+
+notices = crud_router(SchoolNotice, "/api/comms/notices", "notices", search=["title", "body"], serializer=_notice_ser,
+                      before_save=_notice_save, exclude_write={"read_by", "published_by"})
+
+
+@comms.post("/notices/{nid}/send", summary="Push a notice to its audience as notifications (emergency notices also go by SMS/WhatsApp)")
+def send_notice(nid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
+    n = db.get(SchoolNotice, nid) or _404()
+    users = notice_audience_users(db, n)
+    ch = ("email", "sms", "whatsapp") if n.kind == "emergency" else ("email",)
+    notify(db, users, n.title, n.body[:500], "notice", link="/notices", channels=ch, loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "send", "school_notices", nid, after={"recipients": len(users)}, request=request)
+    db.commit()
+    return {"ok": True, "recipients": len(users)}
+
+
+@comms.get("/my-notices", summary="Notices addressed to the signed-in user")
+def my_notices(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    out = []
+    now = datetime.now(timezone.utc)
+    for n in db.scalars(select(SchoolNotice).where(SchoolNotice.is_archived.is_(False)).order_by(SchoolNotice.id.desc()).limit(100)):
+        if n.publish_at and (n.publish_at.replace(tzinfo=timezone.utc) if n.publish_at.tzinfo is None else n.publish_at) > now:
+            continue
+        if p.id in notice_audience_users(db, n) or (p.can("notices:read") and not n.audience_roles and not n.grade_ids and not n.section_ids):
+            out.append(to_dict(n, exclude={"read_by"}, extra={"read": p.id in (n.read_by or []),
+                                                               "attachment_url": sign_key(n.attachment_key) if n.attachment_key else ""}))
+    return out
+
+
+@comms.post("/notices/{nid}/read", summary="Read receipt")
+def mark_notice_read(nid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    n = db.get(SchoolNotice, nid) or _404()
+    if p.id not in (n.read_by or []):
+        n.read_by = list(n.read_by or []) + [p.id]
+        db.commit()
+    return {"ok": True}
+
+
+@comms.post("/notices/{nid}/attachment")
+async def notice_attachment(nid: int, file: UploadFile = File(...), db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
+    n = db.get(SchoolNotice, nid) or _404()
+    n.attachment_key, _ = await save_upload(file, "notices")
+    db.commit()
+    return {"ok": True}
+
+
+# messages: parent ↔ teacher threads
+class ThreadIn(BaseModel):
+    subject: str = Field(min_length=2)
+    body: str = Field(min_length=1)
+    student_id: int | None = None
+    to_user_ids: list[int] = Field(min_length=1)
+
+
+def _can_message(db: Session, p: Principal, to_uid: int, student_id: int | None) -> bool:
+    if p.can("messages:read") or p.has_role("super_admin", "principal"):
+        return True
+    to = db.get(User, to_uid)
+    if not to:
+        return False
+    if p.has_role("parent"):
+        # parents can write to teachers of their own child's section and to the headmaster
+        if student_id not in parent_student_ids(db, p):
+            return False
+        s = db.get(Student, student_id)
+        st = db.scalar(select(Staff).where(Staff.user_id == to_uid))
+        if st and db.scalar(select(TeacherAssignment.id).where(TeacherAssignment.staff_id == st.id, TeacherAssignment.section_id == s.section_id)):
+            return True
+        return "principal" in to.role_codes
+    if p.has_role("teacher"):
+        if not student_id:
+            return False
+        s = db.get(Student, student_id)
+        if not s or s.section_id not in teacher_section_ids(db, p):
+            return False
+        g_users = set(db.scalars(select(Guardian.user_id).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
+                                 .where(StudentGuardian.student_id == s.id)))
+        return to_uid in g_users or bool(set(to.role_codes) & {"principal", "teacher"})
+    return False
+
+
+@comms.post("/threads", summary="Start a parent–teacher conversation")
+def new_thread(body: ThreadIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    for uid in body.to_user_ids:
+        if not _can_message(db, p, uid, body.student_id):
+            raise HTTPException(403, "You can message only your child's teachers / your students' parents")
+    m = Message(subject=body.subject, student_id=body.student_id, created_by=p.id, participant_ids=sorted(set(body.to_user_ids + [p.id])))
+    db.add(m)
+    db.flush()
+    db.add(MessageReply(message_id=m.id, sender_id=p.id, body=body.body, read_by=[p.id]))
+    notify(db, body.to_user_ids, f"New message: {body.subject}", body.body[:200], "message", link=f"/messages/{m.id}", channels=(),
+           loop=getattr(request.app.state, "loop", None))
+    db.commit()
+    return to_dict(m)
+
+
+@comms.get("/threads")
+def threads(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    out = []
+    names = {}
+    for m in db.scalars(select(Message).where(Message.is_archived.is_(False)).order_by(Message.updated_at.desc()).limit(200)):
+        if p.id not in (m.participant_ids or []):
+            continue
+        last = db.scalar(select(MessageReply).where(MessageReply.message_id == m.id).order_by(MessageReply.id.desc()))
+        unread = db.scalar(select(func.count()).select_from(MessageReply).where(MessageReply.message_id == m.id)) - sum(
+            1 for r in db.scalars(select(MessageReply).where(MessageReply.message_id == m.id)) if p.id in (r.read_by or []))
+        for uid in m.participant_ids:
+            if uid not in names:
+                u = db.get(User, uid)
+                names[uid] = u.full_name if u else "?"
+        s = db.get(Student, m.student_id) if m.student_id else None
+        out.append(to_dict(m, extra={"participants": [names[u] for u in m.participant_ids if u != p.id], "last": last.body[:120] if last else "",
+                                     "unread": unread, "student_name": s.full_name if s else ""}))
+    return out
+
+
+@comms.get("/threads/{mid}")
+def thread(mid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    m = db.get(Message, mid) or _404()
+    if p.id not in (m.participant_ids or []):
+        raise HTTPException(403, "Not a participant")
+    replies = db.scalars(select(MessageReply).where(MessageReply.message_id == mid).order_by(MessageReply.id)).all()
+    for r in replies:
+        if p.id not in (r.read_by or []):
+            r.read_by = list(r.read_by or []) + [p.id]
+    db.commit()
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(m.participant_ids)))}
+    return {**to_dict(m), "replies": [to_dict(r, extra={"sender_name": names.get(r.sender_id, ""), "mine": r.sender_id == p.id,
+                                                        "seen_by_others": len([x for x in r.read_by or [] if x != r.sender_id])}) for r in replies]}
+
+
+class ReplyIn(BaseModel):
+    body: str = Field(min_length=1)
+
+
+@comms.post("/threads/{mid}/reply")
+def reply(mid: int, body: ReplyIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    m = db.get(Message, mid) or _404()
+    if p.id not in (m.participant_ids or []):
+        raise HTTPException(403, "Not a participant")
+    for prev in db.scalars(select(MessageReply).where(MessageReply.message_id == mid)):  # replying implies reading
+        if p.id not in (prev.read_by or []):
+            prev.read_by = list(prev.read_by or []) + [p.id]
+    r = MessageReply(message_id=mid, sender_id=p.id, body=body.body, read_by=[p.id])
+    db.add(r)
+    m.updated_at = datetime.now(timezone.utc)
+    notify(db, [u for u in m.participant_ids if u != p.id], f"Reply: {m.subject}", body.body[:200], "message", link=f"/messages/{mid}",
+           channels=(), loop=getattr(request.app.state, "loop", None))
+    db.commit()
+    return to_dict(r)
+
+
+@comms.get("/contacts", summary="People the signed-in user may message")
+def contacts(student_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    out = []
+    if p.has_role("parent") and student_id in parent_student_ids(db, p):
+        s = db.get(Student, student_id)
+        for a in db.scalars(select(TeacherAssignment).where(TeacherAssignment.section_id == s.section_id, TeacherAssignment.is_archived.is_(False))):
+            st = db.get(Staff, a.staff_id)
+            if st.user_id:
+                sub = db.get(Subject, a.subject_id) if a.subject_id else None
+                out.append({"user_id": st.user_id, "name": st.full_name, "role": sub.name if sub else "Class teacher"})
+    elif p.has_role("teacher") and student_id:
+        s = db.get(Student, student_id)
+        if s and s.section_id in teacher_section_ids(db, p):
+            for g in db.scalars(select(Guardian).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id).where(StudentGuardian.student_id == s.id)):
+                if g.user_id:
+                    out.append({"user_id": g.user_id, "name": g.full_name, "role": "Parent"})
+    from ..models import Role, UserRoleAssignment
+    for u in db.scalars(select(User).join(UserRoleAssignment, UserRoleAssignment.user_id == User.id).join(Role).where(Role.code == "principal")):
+        out.append({"user_id": u.id, "name": u.full_name, "role": "Headmaster"})
+    seen, uniq = set(), []
+    for c in out:
+        key = (c["user_id"], c["role"])
+        if key not in seen and c["user_id"] != p.id:
+            seen.add(key)
+            uniq.append(c)
+    return uniq
+
+
+# notifications
+@comms.get("/notifications")
+def my_notifications(unread_only: bool = False, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    stmt = select(Notification).where(Notification.user_id == p.id)
+    if unread_only:
+        stmt = stmt.where(Notification.read_at.is_(None))
+    rows = db.scalars(stmt.order_by(Notification.id.desc()).limit(100)).all()
+    unread = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == p.id, Notification.read_at.is_(None)))
+    return {"items": [to_dict(n) for n in rows], "unread": unread}
+
+
+@comms.post("/notifications/read-all")
+def read_all(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    now = datetime.now(timezone.utc)
+    for n in db.scalars(select(Notification).where(Notification.user_id == p.id, Notification.read_at.is_(None))):
+        n.read_at = now
+    db.commit()
+    return {"ok": True}
+
+
+@comms.post("/notifications/{nid}/read")
+def read_one(nid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    n = db.get(Notification, nid)
+    if not n or n.user_id != p.id:
+        raise HTTPException(404, "Not found")
+    n.read_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"ok": True}
+
+
+@comms.get("/delivery-log", summary="Delivery status of notifications across channels")
+def delivery_log(db: Session = Depends(get_db), p: Principal = Depends(require("notices:read", "settings:read"))):
+    rows = db.scalars(select(Notification).order_by(Notification.id.desc()).limit(200)).all()
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_({r.user_id for r in rows} or {-1})))}
+    return [to_dict(r, extra={"user_name": names.get(r.user_id, "")}) for r in rows]
+
+
+# ───────────── Files (signed URLs) ─────────────
+files = APIRouter(prefix="/api/files", tags=["files"])
+
+
+@files.get("/download", summary="Download a stored file through a short-lived signed URL")
+def download(key: str, exp: int, sig: str):
+    path = verify_signed(key, exp, sig)
+    return FileResponse(path, filename=path.name)
+
+
+# ───────────── Public website ─────────────
+public = APIRouter(prefix="/api/public", tags=["public website"])
+
+
+@public.get("/site")
+def site(db: Session = Depends(get_db)):
+    sp = db.scalar(select(SchoolProfile))
+    today = date.today()
+    return {"school": to_dict(sp, exclude={"udise_code"}) if sp else {},
+            "notices": [to_dict(n, exclude={"read_by", "audience_roles", "grade_ids", "section_ids", "published_by"})
+                        for n in db.scalars(select(SchoolNotice).where(SchoolNotice.is_public.is_(True), SchoolNotice.is_archived.is_(False))
+                                            .order_by(SchoolNotice.id.desc()).limit(10))],
+            "events": [to_dict(e) for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.end_date >= today,
+                                                                                    CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date).limit(10))],
+            "gallery": [to_dict(g) for g in db.scalars(select(GalleryItem).where(GalleryItem.is_archived.is_(False)).order_by(GalleryItem.id.desc()).limit(24))],
+            "grades": [{"id": g.id, "name": g.name} for g in db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order))],
+            "stats": {"students": db.scalar(select(func.count()).select_from(Student).where(Student.status == "active")),
+                      "teachers": db.scalar(select(func.count()).select_from(Staff).where(Staff.staff_type == "teaching", Staff.employment_status == "active")),
+                      "buses": db.scalar(select(func.count()).select_from(Vehicle))}}
+
+
+gallery = crud_router(GalleryItem, "/api/website/gallery", "website", search=["title", "album"])
+
+
+class EnquiryIn(BaseModel):
+    kind: str = Field(default="application", pattern=r"^(enquiry|application)$")
+    student_name: str = Field(min_length=2, max_length=200)
+    dob: date | None = None
+    gender: str = ""
+    grade_applied_id: int | None = None
+    guardian_name: str = Field(min_length=2, max_length=200)
+    guardian_phone: str = Field(pattern=r"^[6-9]\d{9}$")
+    guardian_email: str = ""
+    address: str = ""
+    previous_school: str = ""
+    message: str = Field(default="", max_length=2000)
+    website: str = ""  # honeypot – must stay empty
+
+
+@public.post("/admissions", status_code=201, summary="Online admission enquiry / application")
+def apply(body: EnquiryIn, request: Request, db: Session = Depends(get_db)):
+    from ..deps import client_ip
+    if body.website:
+        raise HTTPException(400, "Rejected")
+    if not limiter.check(f"apply:{client_ip(request)}", 5, 600):
+        raise HTTPException(429, "Too many submissions. Please call the school office.")
+    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    a = AdmissionApplication(**body.model_dump(exclude={"website"}), academic_year_id=y.id if y else None,
+                             status="submitted")
+    a.application_no = next_number(db, AdmissionApplication, AdmissionApplication.application_no, f"APP{date.today().year}-", 4)
+    db.add(a)
+    db.commit()
+    return {"ok": True, "application_no": a.application_no,
+            "message": "Thank you. Keep this application number. You can check the status with it and your phone number."}
+
+
+class StatusIn(BaseModel):
+    application_no: str
+    guardian_phone: str
+
+
+@public.post("/admissions/status", summary="Check application status (application number + registered phone)")
+def app_status(body: StatusIn, request: Request, db: Session = Depends(get_db)):
+    from ..deps import client_ip
+    if not limiter.check(f"status:{client_ip(request)}", 10):
+        raise HTTPException(429, "Too many attempts")
+    a = db.scalar(select(AdmissionApplication).where(AdmissionApplication.application_no == body.application_no.strip().upper(),
+                                                     AdmissionApplication.guardian_phone == body.guardian_phone.strip()))
+    if not a:
+        raise HTTPException(404, "No application matches these details")
+    labels = {"submitted": "Received", "under_review": "Under review", "test_scheduled": "Admission test scheduled",
+              "approved": "Approved — please visit the office to complete admission", "rejected": "Not approved",
+              "waitlisted": "Waiting list", "admitted": "Admitted"}
+    return {"application_no": a.application_no, "student_name": a.student_name, "status": a.status, "label": labels.get(a.status, a.status),
+            "test_date": a.test_date.isoformat() if a.test_date else None}
