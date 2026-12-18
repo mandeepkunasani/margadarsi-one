@@ -36,7 +36,7 @@ export function DirectorDashboard() {
   const d = q.data
   return (
     <div className="space-y-5">
-      <PageHeader title="Director’s overview" subtitle="Live figures from the school database." />
+      <PageHeader title="Director’s overview" subtitle="Live figures from the school database." actions={<a href="/" target="_blank" rel="noopener" className="btn-ghost btn-sm">🌐 View school website</a>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
         <Stat label="Students" value={d.counts.students} icon="🎒" hint={`${d.new_admissions} admitted this year`} />
         <Stat label="Staff" value={d.counts.staff} icon="🧑‍🏫" hint={`${d.counts.teachers} teachers`} />
@@ -78,7 +78,7 @@ export function AdminDashboard() {
   const d = q.data
   return (
     <div className="space-y-5">
-      <PageHeader title="Super Administrator" subtitle="Platform health, users and school-wide figures." />
+      <PageHeader title="Super Administrator" subtitle="Platform health, users and school-wide figures." actions={<a href="/" target="_blank" rel="noopener" className="btn-ghost btn-sm">🌐 View school website</a>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Students" value={d.counts.students} icon="🎒" />
         <Stat label="Staff / teachers" value={`${d.counts.staff} / ${d.counts.teachers}`} icon="🧑‍🏫" hint={`${d.counts.active_teacher_accounts} teachers with active login`} />
@@ -110,7 +110,7 @@ export function PrincipalDashboard() {
   const d = q.data
   return (
     <div className="space-y-5">
-      <PageHeader title="Headmaster’s desk" />
+      <PageHeader title="Headmaster’s desk" actions={<a href="/" target="_blank" rel="noopener" className="btn-ghost btn-sm">🌐 View school website</a>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Attendance today" value={pct(d.attendance.percentage)} icon="✔️" hint={`${d.attendance.present} present / ${d.attendance.marked} marked`} />
         <Stat label="Leave requests" value={d.leave_pending} icon="🏖️" tone={d.leave_pending ? 'amber' : 'slate'} hint={<Link className="text-brand-600" to="/leave">Review</Link>} />

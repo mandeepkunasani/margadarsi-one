@@ -5,6 +5,7 @@ import { api, fmtDate } from '../api'
 import { useAuth } from '../auth'
 import { Logo } from '../components/Layout'
 import { Field, Spinner } from '../components/ui'
+import { LEADERSHIP, SCHOOL_NAME, SCHOOL_PHONE, telHref } from '../schoolContacts'
 
 function PublicShell({ children }: { children: React.ReactNode }) {
   return (
@@ -13,7 +14,7 @@ function PublicShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
           <Link to="/"><Logo /></Link>
           <nav className="ml-auto hidden gap-5 text-sm font-medium text-slate-600 md:flex">
-            <a href="/#about">About</a><a href="/#academics">Academics</a><a href="/#facilities">Facilities</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
+            <a href="/#about">About</a><a href="/#leadership">Leadership</a><a href="/#academics">Academics</a><a href="/#facilities">Facilities</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
             <Link to="/apply">Admissions</Link>
           </nav>
           <Link to="/login" className="btn-primary ml-auto md:ml-0">Portal sign in</Link>
@@ -23,7 +24,7 @@ function PublicShell({ children }: { children: React.ReactNode }) {
       <footer className="mt-16 bg-brand-900 py-10 text-sm text-brand-100">
         <div className="mx-auto grid max-w-6xl gap-6 px-4 md:grid-cols-3">
           <div><Logo light /><p className="mt-3 text-brand-200">Andhra Pradesh State Board · LKG to Class 10</p></div>
-          <div id="contact"><b className="text-white">Contact</b><p className="mt-2">Margadarsi High School<br />Bantumilli, Krishna District<br />Andhra Pradesh – 521324</p></div>
+          <div><b className="text-white">Contact</b><p className="mt-2">{SCHOOL_NAME}<br />Bantumilli, Krishna District<br />Andhra Pradesh – 521324<br /><a href={telHref(SCHOOL_PHONE)} className="underline">📞 {SCHOOL_PHONE}</a></p></div>
           <div><b className="text-white">Parents</b><p className="mt-2"><Link to="/register/parent" className="underline">Register as a parent</Link><br /><Link to="/apply/status" className="underline">Check application status</Link></p></div>
         </div>
       </footer>
@@ -40,7 +41,7 @@ export function Home() {
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 md:grid-cols-2 md:py-24">
           <div>
             <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-saffron-100">Bantumilli · Krishna District</span>
-            <h1 className="mt-4 text-4xl font-bold leading-tight md:text-5xl">{s.name || 'Margadarsi High School'}</h1>
+            <h1 className="mt-4 text-4xl font-bold leading-tight md:text-5xl">{SCHOOL_NAME}</h1>
             <p className="mt-4 max-w-lg text-lg text-brand-100">{s.about || 'Quality education from LKG to Class 10 under the Andhra Pradesh State Board.'}</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link to="/apply" className="btn-accent px-5 py-3 text-base">Apply for admission</Link>
@@ -60,6 +61,36 @@ export function Home() {
         <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Headmaster’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.principal_message || 'Message from the Headmaster will appear here (edit it in School profile).'}</p></div>
         <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Founder / Director’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.director_message || 'Message from the Director will appear here (edit it in School profile).'}</p></div>
       </section>
+      <section id="leadership" className="mx-auto max-w-6xl px-4 pb-14">
+        <h2 className="text-2xl font-semibold text-brand-800">Our leadership</h2>
+        <p className="mt-2 text-slate-600">The people who founded and guide {SCHOOL_NAME}.</p>
+        <div className="mt-6 grid gap-6 lg:grid-cols-3">
+          {LEADERSHIP.filter(c => c.photo).map(c => (
+            <div key={c.name} className="card flex flex-col items-center p-6 text-center lg:row-span-2">
+              <div className="rounded-full bg-gradient-to-br from-saffron-400 to-brand-600 p-1 shadow-lg">
+                <img src={c.photo} alt={`${c.name}, ${c.role}`} className="h-40 w-40 rounded-full border-4 border-white object-cover" />
+              </div>
+              <div className="mt-4 text-xs font-semibold uppercase tracking-wide text-saffron-600">{c.role}</div>
+              <div className="mt-1 text-xl font-bold text-brand-800">{c.name}</div>
+              <div className="mt-4 space-y-1 text-sm text-slate-600">
+                <a className="block hover:text-brand-700" href={telHref(c.phone)}>📞 {c.phone}</a>
+                <a className="block break-all hover:text-brand-700" href={`mailto:${c.email}`}>✉️ {c.email}</a>
+              </div>
+            </div>))}
+          {LEADERSHIP.filter(c => !c.photo).map(c => (
+            <div key={c.name} className="card flex items-center gap-4 p-5 lg:col-span-2">
+              <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-brand-100 text-lg font-bold text-brand-700">{c.name.split(' ').pop()?.[0]}</div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold uppercase tracking-wide text-saffron-600">{c.role}</div>
+                <div className="text-lg font-semibold text-brand-800">{c.name}</div>
+                <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
+                  <a className="hover:text-brand-700" href={telHref(c.phone)}>📞 {c.phone}</a>
+                  <a className="break-all hover:text-brand-700" href={`mailto:${c.email}`}>✉️ {c.email}</a>
+                </div>
+              </div>
+            </div>))}
+        </div>
+      </section>
       <section id="academics" className="bg-slate-50 py-14">
         <div className="mx-auto max-w-6xl px-4">
           <h2 className="text-2xl font-semibold text-brand-800">Academics</h2>
@@ -78,6 +109,16 @@ export function Home() {
         <div><h2 className="text-xl font-semibold text-brand-800">Upcoming events</h2>
           <ul className="mt-4 space-y-3">{(q.data?.events || []).map((e: any) => <li key={e.id} className="card flex gap-4 p-4"><div className="text-sm font-semibold text-saffron-600">{fmtDate(e.start_date)}</div><div><b>{e.title}</b><div className="text-xs capitalize text-slate-500">{e.kind}</div></div></li>)}
             {!q.data?.events?.length && <li className="text-sm text-slate-500">No upcoming events.</li>}</ul></div>
+      </section>
+      <section id="contact" className="mx-auto max-w-6xl px-4 pt-14">
+        <div className="card grid gap-6 bg-gradient-to-br from-brand-800 to-brand-900 p-8 text-white md:grid-cols-3">
+          <div><h2 className="text-2xl font-semibold">Contact us</h2><p className="mt-2 text-brand-100">{SCHOOL_NAME}<br />Bantumilli, Krishna District<br />Andhra Pradesh – 521324</p></div>
+          <div><div className="text-xs uppercase tracking-wide text-brand-200">School office</div>
+            <a href={telHref(SCHOOL_PHONE)} className="mt-1 block text-2xl font-bold hover:underline">📞 {SCHOOL_PHONE}</a></div>
+          <div className="space-y-2 text-sm">{LEADERSHIP.map(c => (
+            <div key={c.name}><b>{c.name}</b> <span className="text-brand-200">· {c.role}</span><br />
+              <a className="hover:underline" href={telHref(c.phone)}>{c.phone}</a> · <a className="break-all hover:underline" href={`mailto:${c.email}`}>{c.email}</a></div>))}</div>
+        </div>
       </section>
       {q.data?.gallery?.length > 0 && (
         <section className="mx-auto max-w-6xl px-4 py-14"><h2 className="text-xl font-semibold text-brand-800">Gallery</h2>
@@ -191,7 +232,7 @@ export function Login() {
     } finally { setBusy(false) }
   }
   return (
-    <AuthCard title="Sign in to Margadarsi One" footer={<>New parent? <Link className="font-semibold underline" to="/register/parent">Register</Link> · Staff? <Link className="underline" to="/register/staff">Request access</Link> · <Link className="underline" to="/activate">Activate account</Link></>}>
+    <AuthCard title="Sign in to Margadarsi High School" footer={<>New parent? <Link className="font-semibold underline" to="/register/parent">Register</Link> · Staff? <Link className="underline" to="/register/staff">Request access</Link> · <Link className="underline" to="/activate">Activate account</Link></>}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="Username, mobile or email"><input className="input" autoComplete="username" required value={d.username} onChange={e => setD({ ...d, username: e.target.value })} /></Field>
         <Field label="Password"><input className="input" type="password" autoComplete="current-password" required value={d.password} onChange={e => setD({ ...d, password: e.target.value })} /></Field>

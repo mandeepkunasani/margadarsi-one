@@ -19,8 +19,8 @@ export function Logo({ light = false }: { light?: boolean }) {
     <div className="flex items-center gap-2.5">
       <img src="/logo.svg" alt="" className="h-9 w-9" />
       <div className="leading-tight">
-        <div className={`text-[15px] font-bold ${light ? 'text-white' : 'text-brand-800'}`}>Margadarsi One</div>
-        <div className={`text-[11px] ${light ? 'text-brand-200' : 'text-slate-500'}`}>Margadarsi High School</div>
+        <div className={`text-[15px] font-bold ${light ? 'text-white' : 'text-brand-800'}`}>Margadarsi High School</div>
+        <div className={`text-[11px] ${light ? 'text-brand-200' : 'text-slate-500'}`}>Bantumilli · Krishna District</div>
       </div>
     </div>
   )
@@ -105,6 +105,7 @@ export default function Layout() {
               onChange={e => { setLang(e.target.value); setL(e.target.value); api.patch('/api/auth/me', { preferred_language: e.target.value }).catch(() => {}) }}>
               <option value="en">English</option><option value="te">తెలుగు</option>
             </select>
+            <a href="/" target="_blank" rel="noopener" className="btn-ghost btn-sm hidden sm:inline-flex" title="Open the school website">🌐 School website</a>
             <Bell />
             <Link to="/profile" className="hidden items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 sm:flex">
               <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{user?.full_name?.[0]}</span>
