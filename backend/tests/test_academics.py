@@ -325,3 +325,24 @@ def test_admin_creates_logins_and_first_password_must_change(client, school, mon
         again = {x["username"]: x for x in client.get("/api/admin/logins?group=student", headers=admin).json()["items"]}
         assert again[new["username"]]["changed"] and again[new["username"]]["password"] is None
     assert "First password" in client.get("/api/admin/logins.csv", headers=admin).text
+
+
+def test_bulk_parent_login_sees_their_child(client, school, db, monkeypatch):
+    from app.config import settings
+    from app.models import Guardian, Student, StudentGuardian, User
+    from tests.conftest import login
+    monkeypatch.setattr(settings, "CREDENTIALS_KEY", "test-key-123")
+    kid = Student(admission_number="ADM-BULK-1", first_name="Bulk", last_name="Child", section_id=school["s10"].id, status="active")
+    g = Guardian(full_name="Bulk Parent", guardian_code="GBULK1", phone="9555500001")
+    db.add_all([kid, g])
+    db.flush()
+    db.add(StudentGuardian(student_id=kid.id, guardian_id=g.id, relationship_type="father", verified=False))
+    db.commit()
+    admin = login(client, "admin")
+    assert client.post("/api/admin/logins/create-missing?limit=200", headers=admin).status_code == 200
+    row = next(x for x in client.get("/api/admin/logins?group=parent", headers=admin).json()["items"] if x["username"] == "9555500001")
+    r = client.post("/api/auth/login", json={"username": "9555500001", "password": row["password"]})
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    kids = client.get("/api/dashboard/parent", headers=h).json()["children"]
+    assert [k["id"] for k in kids] == [kid.id]
+    assert client.get(f"/api/fees/student/{kid.id}", headers=h).status_code == 200

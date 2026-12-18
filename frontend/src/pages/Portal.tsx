@@ -19,7 +19,10 @@ export function ChildProvider({ children }: { children: ReactNode }) {
     if (kids.length && !kids.some((k: any) => k.id === childId)) setChildId(kids[0].id)
   }, [q.data, childId])
   useEffect(() => { if (childId) try { localStorage.setItem('mo.child', String(childId)) } catch { /* */ } }, [childId])
-  return <ChildCtx.Provider value={{ childId, setChildId, children: q.data?.children || [] }}>{children}</ChildCtx.Provider>
+  const kids = q.data?.children || []
+  // only ever use a child linked to this login (a choice saved by another login on this phone is ignored)
+  const valid = kids.some((k: any) => k.id === childId) ? childId : kids[0]?.id
+  return <ChildCtx.Provider value={{ childId: valid, setChildId, children: kids, loaded: q.isSuccess || q.isError } as any}>{children}</ChildCtx.Provider>
 }
 export const useChild = () => useContext(ChildCtx)
 
@@ -90,7 +93,10 @@ export function StudentHome() {
 
 function Wrap({ title, children }: { title: string; children: (id: number, isParent: boolean) => ReactNode }) {
   const { id, isParent } = useSubject()
-  return <div><PageHeader title={title} />{isParent && <ChildSelector />}{!id ? <Spinner /> : children(id, isParent)}</div>
+  const { children: kids, loaded } = useChild() as any
+  const none = isParent && loaded && !kids.length
+  return <div><PageHeader title={title} />{isParent && <ChildSelector />}{none ? <div className="card"><Empty title={t("No children linked yet")} hint={t("The school links your account to your child after verification. Contact the office if this looks wrong.")} /></div>
+    : !id ? <Spinner /> : children(id, isParent)}</div>
 }
 
 export function ChildAttendance() {
@@ -99,6 +105,7 @@ export function ChildAttendance() {
 function AttendanceView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['att', id], queryFn: () => api.get(`/api/attendance/student/${id}`) })
   if (q.isLoading) return <Spinner />
+  if (q.error) return <ErrorBox error={q.error} />
   const s = q.data.summary
   return <>
     <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5"><Stat label={t("Attendance")} value={s.percentage != null ? s.percentage + '%' : '—'} /><Stat label={t('Present')} value={s.present || 0} tone="green" />
@@ -113,6 +120,7 @@ export function ChildResults() {
 function ResultsView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['cards', 'student', id], queryFn: () => api.get(`/api/exams/report-cards?student_id=${id}`) })
   if (q.isLoading) return <Spinner />
+  if (q.error) return <ErrorBox error={q.error} />
   if (!q.data.length) return <div className="card"><Empty title={t("No published report cards yet")} hint={t("Report cards appear here once the headmaster publishes results.")} /></div>
   return <div className="space-y-4">{q.data.map((c: any) => (
     <Card key={c.id} title={`${c.exam} — ${c.percentage}% · Grade ${c.overall_grade}${c.rank ? ` · Rank ${c.rank}` : ''}`} actions={<button className="btn-ghost btn-sm" onClick={() => download(`/api/exams/report-cards/${c.id}/pdf`, undefined, true)}>Download PDF</button>}>
@@ -151,6 +159,7 @@ function FeesView({ id }: { id: number }) {
     } catch (e: any) { toast('error', e.message) }
   }
   if (q.isLoading) return <Spinner />
+  if (q.error || !q.data) return <ErrorBox error={q.error || new Error('Could not load the fee account')} />
   return <>
     <div className="mb-4 grid gap-3 md:grid-cols-3"><Stat label={t("Outstanding")} value={inr(q.data.outstanding)} tone={q.data.outstanding > 0 ? 'red' : 'green'} icon="💰" />
       <Stat label={t("Online payment")} value={online.data?.enabled ? 'Available' : upi.data?.enabled ? 'Pay by UPI' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : upi.data?.enabled ? `School UPI ID: ${upi.data.vpa}` : 'Cash / UPI / bank transfer at the office'} /></div>
@@ -181,6 +190,7 @@ function HomeworkView({ id, canSubmit }: { id: number; canSubmit: boolean }) {
   const [sub, setSub] = useState<any>(null)
   const toast = useToast()
   if (q.isLoading) return <Spinner />
+  if (q.error) return <ErrorBox error={q.error} />
   if (!q.data.length) return <div className="card"><Empty title={t("No homework")} /></div>
   return <div className="space-y-3">{q.data.map((h: any) => {
     const mine = h.my_submission

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import { api, hasSession, onSessionEnd, request, setTokens } from './api'
 
@@ -23,6 +24,9 @@ export function canDo(perms: string[], needed: string): boolean {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(hasSession())
+  const qc = useQueryClient()
+  // a new login must never see the last login's cached pages or saved child choice
+  const fresh = () => { qc.clear(); try { localStorage.removeItem('mo.child') } catch { /* */ } }
 
   const reload = useCallback(async () => {
     if (!hasSession()) { setUser(null); setLoading(false); return }
@@ -33,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (username: string, password: string, mfa_code?: string) => {
     const d = await request<any>('POST', '/api/auth/login', { username, password, mfa_code })
+    fresh()
     setTokens({ access_token: d.access_token, refresh_token: d.refresh_token })
     setUser(d.user)
     return d.user as User
@@ -43,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (raw?.refresh_token) await request('POST', '/api/auth/logout', { refresh_token: raw.refresh_token }, { retry: false })
     } catch { /* ignore */ }
     setTokens(null)
+    fresh()
     setUser(null)
   }
   const can = (perm: string) => !!user && canDo(user.permissions, perm)

@@ -10,7 +10,7 @@ from ..config import settings
 from ..crud import crud_router
 from ..db import get_db
 from ..deps import Principal, audit, require, to_dict
-from ..models import (AuditLog, LoginHistory, OTPCode, RefreshSession, Role, SchoolProfile, Staff, Student,
+from ..models import (AuditLog, LoginHistory, OTPCode, RefreshSession, Role, SchoolProfile, Staff, Student, StudentGuardian,
                       SystemSetting, User, UserRoleAssignment)
 from ..roles import PRIVILEGED_ROLES
 from ..security import hash_password, hash_secret, new_otp, password_problems
@@ -396,6 +396,9 @@ def create_missing_logins(request: Request, limit: int = Query(60, le=200), db: 
         phone = "".join(c for c in (g.phone or "") if c.isdigit())[-10:]
         u, _ = _new_login(db, _free_username(db, phone or f"parent{g.id}"), g.full_name, "parent", role_ids)
         g.user_id = u.id
+        # the school made both the link and the login, so the parent sees their children straight away
+        for rel in db.scalars(select(StudentGuardian).where(StudentGuardian.guardian_id == g.id, StudentGuardian.is_archived.is_(False))):
+            rel.verified = True
         made += 1
     for s in db.scalars(select(Student).where(Student.user_id.is_(None), Student.is_archived.is_(False)).order_by(Student.id)):
         if made >= limit:
