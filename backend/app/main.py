@@ -25,6 +25,7 @@ async def background_jobs():
     from .services.gps import check_late, check_offline, purge_old_locations
     last_purge = 0.0
     last_backup_try = time.time()  # first nightly copy waits 10 minutes after start, so a new deploy comes up quickly
+    starter_done = False
     while True:
         await asyncio.sleep(30)
         try:
@@ -38,6 +39,11 @@ async def background_jobs():
                     last_backup_try = time.time() + 3000  # after a failure, try again in an hour, not every 30 s
                     b = await asyncio.to_thread(make_backup, db)
                     log.info(json.dumps({"event": "db_backup", "rows": b.rows, "bytes": b.size_bytes}))
+                if not starter_done:  # one-time starter lesson plans and tests; skips itself once done
+                    from .seeddata.learning import seed_learning
+                    starter_done = True
+                    r = await asyncio.to_thread(seed_learning, db)
+                    log.info(json.dumps({"event": "starter_learning", **r}))
                 if time.time() - last_purge > 86400:
                     n = await asyncio.to_thread(purge_old_locations, db)
                     last_purge = time.time()
