@@ -864,10 +864,17 @@ def insights(assessment_id: int | None = None, section_id: int | None = None, db
              p: Principal = Depends(current)):
     """Class and subject averages for one exam, and students who are falling behind: under 40%, or 15 points or more
     below their previous exam."""
-    if _leader(p) or p.can("exams:read"):
+    # A class teacher sees every subject of their own section; a subject teacher sees only their subject in the
+    # sections they teach. School leaders and the exam office see everything.
+    pairs: set[tuple[int, int]] | None = None
+    own: set[int] = set()
+    if _leader(p) or (p.can("exams:read") and not p.has_role("teacher")):
         allowed = None
-    elif staff_for(db, p):
-        allowed = teacher_section_ids(db, p)
+    elif (st := staff_for(db, p)):
+        own = class_teacher_section_ids(db, p, st)
+        pairs = {(t.section_id, t.subject_id) for t in db.scalars(select(TeacherAssignment).where(
+            TeacherAssignment.staff_id == st.id, TeacherAssignment.is_archived.is_(False), TeacherAssignment.subject_id.is_not(None)))}
+        allowed = own | {s_ for s_, _ in pairs}
     else:
         _403("Results insights are for staff")
     exams = insight_exams(db, p)
@@ -890,6 +897,8 @@ def insights(assessment_id: int | None = None, section_id: int | None = None, db
         for m in db.scalars(select(Mark).where(Mark.assessment_id == aid, Mark.student_id.in_(list(kids) or [0]),
                                                Mark.is_archived.is_(False))):
             pc = _pct(m)
+            if pairs is not None and kids[m.student_id].section_id not in own and (kids[m.student_id].section_id, m.subject_id) not in pairs:
+                continue
             if pc is not None:
                 tot[m.student_id].append(pc)
                 subj[m.student_id][m.subject_id] = pc

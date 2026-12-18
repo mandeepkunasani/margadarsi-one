@@ -24,6 +24,7 @@ async def background_jobs():
     """GPS offline detection every 30 s; location-retention purge once a day."""
     from .services.gps import check_late, check_offline, purge_old_locations
     last_purge = 0.0
+    last_backup_try = time.time()  # first nightly copy waits 10 minutes after start, so a new deploy comes up quickly
     while True:
         await asyncio.sleep(30)
         try:
@@ -33,7 +34,8 @@ async def background_jobs():
                 await asyncio.to_thread(check_offline, db, loop)
                 await asyncio.to_thread(check_late, db, loop)
                 from .services.backup import make_backup, nightly_due
-                if await asyncio.to_thread(nightly_due, db):
+                if time.time() - last_backup_try > 600 and await asyncio.to_thread(nightly_due, db):
+                    last_backup_try = time.time() + 3000  # after a failure, try again in an hour, not every 30 s
                     b = await asyncio.to_thread(make_backup, db)
                     log.info(json.dumps({"event": "db_backup", "rows": b.rows, "bytes": b.size_bytes}))
                 if time.time() - last_purge > 86400:

@@ -116,6 +116,11 @@ def test_insights_and_feedback(client, school, db):
     assert r["exam"]["name"] == "FA2" and r["exam"]["previous"] == "FA1"
     assert {b["name"]: b["reason"] for b in r["behind"]} == {"Charan": "Below 40%", "Arjun": "Down 25 points"}
     assert client.get("/api/learn/insights", headers=parent).status_code == 403
+    # the class teacher of 10 sees their section; a science teacher of another section sees none of it
+    t1, t2 = login(client, "teacher"), login(client, "teacher2")
+    assert len(client.get("/api/learn/insights", headers=t1).json()["behind"]) == 2
+    r2 = client.get("/api/learn/insights", headers=t2).json()
+    assert r2["behind"] == [] and r2["sections"] == []
     # feedback box
     assert client.post("/api/learn/feedback", headers=parent, json={"subject": "Bus is late", "body": "Most days by 10 minutes",
                                                                        "kind": "complaint", "anonymous": True}).status_code == 200
