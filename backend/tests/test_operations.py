@@ -138,3 +138,13 @@ def test_library_copies_and_search(client, school, db):
     client.post(f"/api/library/loans/{l2.json()['id']}/return", headers=h)
     r = client.get("/api/library/search", headers=h, params={"q": "Verma"}).json()
     assert r["items"][0]["available_copies"] == 1
+
+
+def test_starter_library_bulk(db):
+    from app.models import Book, BookCopy
+    from app.seeddata.library import seed_library
+    r = seed_library(db)
+    assert r["books"] >= 2000 and r["copies"] == r["books"] * 2
+    assert db.query(BookCopy).filter(BookCopy.accession_no == "MHS-00001").count() == 1
+    assert seed_library(db) == {"skipped": True}
+    assert db.query(Book).count() == r["books"]

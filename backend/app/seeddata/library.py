@@ -362,33 +362,36 @@ def _catalogue() -> list[tuple[str, str, str, str, str]]:
 
 
 def seed_library(db) -> dict:
+    """Load the starter catalogue in a few bulk inserts (light enough to run on the small server after it starts)."""
+    from datetime import datetime, timezone
+    from sqlalchemy import insert
     if db.scalar(select(SystemSetting).where(SystemSetting.key == FLAG)):
         return {"skipped": True}
+    now = datetime.now(timezone.utc)
     have = {t for (t,) in db.execute(select(Book.title))}
-    next_no = (db.scalar(select(func.count()).select_from(BookCopy)) or 0) + 1
-    books = copies = 0
+    rows = []
     for i, (title, author, pub, lang, cat) in enumerate(_catalogue()):
         if title in have:
             continue
-        shelf = f"{cat[:3].upper()}-{(i % 40) + 1:02d}"
-        b = Book(title=title, author=author, publisher=pub, category=cat, language=lang,
-                 total_copies=COPIES, available_copies=COPIES, shelf=shelf)
-        db.add(b)
-        db.flush()
-        for _ in range(COPIES):
-            db.add(BookCopy(book_id=b.id, accession_no=f"MHS-{next_no:05d}"))
+        rows.append({"isbn": "", "title": title, "author": author, "publisher": pub, "category": cat, "language": lang,
+                     "total_copies": COPIES, "available_copies": COPIES, "shelf": f"{cat[:3].upper()}-{(i % 40) + 1:02d}",
+                     "created_at": now, "updated_at": now, "is_archived": False})
+    for k in range(0, len(rows), 500):
+        db.execute(insert(Book), rows[k:k + 500])
+    db.flush()
+    used = {a for (a,) in db.execute(select(BookCopy.accession_no))}
+    next_no = 1
+    copies = []
+    counts = dict(db.execute(select(BookCopy.book_id, func.count()).group_by(BookCopy.book_id)).all())
+    for bid, total in db.execute(select(Book.id, Book.total_copies).where(Book.is_archived.is_(False)).order_by(Book.id)):
+        for _ in range(max(0, (total or 0) - counts.get(bid, 0))):
+            while f"MHS-{next_no:05d}" in used:
+                next_no += 1
+            copies.append({"book_id": bid, "accession_no": f"MHS-{next_no:05d}", "status": "available",
+                           "created_at": now, "updated_at": now, "is_archived": False})
             next_no += 1
-            copies += 1
-        books += 1
-        if books % 200 == 0:
-            db.flush()
-    # copies for books added earlier by hand
-    for b in db.scalars(select(Book).where(Book.is_archived.is_(False))):
-        n = db.scalar(select(func.count()).select_from(BookCopy).where(BookCopy.book_id == b.id)) or 0
-        for _ in range(max(0, (b.total_copies or 0) - n)):
-            db.add(BookCopy(book_id=b.id, accession_no=f"MHS-{next_no:05d}"))
-            next_no += 1
-            copies += 1
-    db.add(SystemSetting(key=FLAG, value={"books": books, "copies": copies}))
+    for k in range(0, len(copies), 1000):
+        db.execute(insert(BookCopy), copies[k:k + 1000])
+    db.add(SystemSetting(key=FLAG, value={"books": len(rows), "copies": len(copies)}, description="Starter library catalogue loaded"))
     db.commit()
-    return {"books": books, "copies": copies}
+    return {"books": len(rows), "copies": len(copies)}

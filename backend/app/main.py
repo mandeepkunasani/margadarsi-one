@@ -25,9 +25,11 @@ async def background_jobs():
     from .services.gps import check_late, check_offline, purge_old_locations
     last_purge = 0.0
     last_backup_try = time.time()  # first nightly copy waits 10 minutes after start, so a new deploy comes up quickly
-    starter_done = False
+    starter_done = library_done = False
+    ticks = 0
     while True:
         await asyncio.sleep(30)
+        ticks += 1
         try:
             db = SessionLocal()
             try:
@@ -44,6 +46,11 @@ async def background_jobs():
                     starter_done = True
                     r = await asyncio.to_thread(seed_learning, db)
                     log.info(json.dumps({"event": "starter_learning", **r}))
+                if not library_done and ticks >= 6:  # starter library catalogue, once, a few minutes after start
+                    from .seeddata.library import seed_library
+                    library_done = True
+                    r = await asyncio.to_thread(seed_library, db)
+                    log.info(json.dumps({"event": "starter_library", **r}))
                 if time.time() - last_purge > 86400:
                     n = await asyncio.to_thread(purge_old_locations, db)
                     last_purge = time.time()
