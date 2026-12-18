@@ -114,7 +114,7 @@ export function Integrations() {
     <div className="max-w-3xl space-y-4">
       <PageHeader title="Integrations" subtitle="Nothing is marked as sent or paid unless the real provider confirms it. Configure providers in the server .env file." />
       <Card title="System">{row('database', q.data.database)}{row('realtime cache', q.data.realtime_cache)}{row('API health', h.data?.status || '…')}{row('storage', q.data.storage)}{row('malware scanning', q.data.malware_scanning)}</Card>
-      <Card title="Notifications">{Object.entries(q.data.notifications).map(([k, v]) => row(k, String(v)))}</Card>
+      <Card title="Notifications">{Object.entries(q.data.notifications).map(([k, v]) => row(k, String(v)))}<p className="mt-2 text-xs text-slate-500">WhatsApp messages to parents need a WhatsApp Business account on Meta's WhatsApp Cloud API, with an approved business phone number. Add its access token as WHATSAPP_TOKEN and the phone number ID as WHATSAPP_PHONE_ID in the server settings, then Message parents sends on WhatsApp too.</p></Card>
       <Card title="Payments">{row('Razorpay gateway', q.data.payment_gateway)}<p className="mt-2 text-xs text-slate-500">Needs RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET, and the webhook URL https://YOUR-DOMAIN/api/fees/online/webhook set in the Razorpay dashboard.</p></Card>
     </div>
   )

@@ -12,6 +12,7 @@ import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, 
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
+import { ClassTeacherUpdate, ParentMessages } from './pages/Comms'
 import { RESOURCES } from './resources'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -48,6 +49,8 @@ export default function App() {
         <Route path="/profile" element={<Profile />} />
         <Route path="/notifications" element={<Notifications />} />
         <Route path="/messages" element={<Messages />} />
+        <Route path="/comms/parents" element={<ParentMessages />} />
+        <Route path="/comms/class-update" element={<ClassTeacherUpdate />} />
         <Route path="/notices" element={<MyNotices />} />
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/leave" element={<LeavePage />} />

@@ -11,7 +11,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import (AuditLog, Guardian, Role, Staff, Student, StudentGuardian, TeacherAssignment, User)
+from .models import (AuditLog, Guardian, Role, Section, Staff, Student, StudentGuardian, TeacherAssignment, User)
 from .security import decode_token, has_permission
 
 bearer = HTTPBearer(auto_error=False)
@@ -94,9 +94,22 @@ def teacher_section_ids(db: Session, p: Principal, subject_id: int | None = None
         return set()
     q = select(TeacherAssignment).where(TeacherAssignment.staff_id == st.id, TeacherAssignment.is_archived.is_(False))
     rows = list(db.scalars(q))
+    own = class_teacher_section_ids(db, p, st)
     if subject_id is not None:
-        return {a.section_id for a in rows if a.subject_id == subject_id or a.is_class_teacher}
-    return {a.section_id for a in rows}
+        return {a.section_id for a in rows if a.subject_id == subject_id or a.is_class_teacher} | own
+    return {a.section_id for a in rows} | own
+
+
+def class_teacher_section_ids(db: Session, p: Principal, st: Staff | None = None) -> set[int]:
+    """Sections this user is the class teacher of: they look after every student and every subject in them."""
+    st = st or staff_for(db, p)
+    if not st:
+        return set()
+    ids = set(db.scalars(select(Section.id).where(Section.class_teacher_id == st.id, Section.is_archived.is_(False))))
+    ids |= set(db.scalars(select(TeacherAssignment.section_id).where(TeacherAssignment.staff_id == st.id,
+                                                                     TeacherAssignment.is_class_teacher.is_(True),
+                                                                     TeacherAssignment.is_archived.is_(False))))
+    return ids
 
 
 def teacher_can_subject(db: Session, p: Principal, section_id: int, subject_id: int) -> bool:

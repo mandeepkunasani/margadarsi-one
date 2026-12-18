@@ -70,6 +70,8 @@ const PARENT_FEATURES = [
   { icon: '🚌', title: 'Bus tracking', text: 'Your child’s bus and stop, live on the map.' },
   { icon: '📅', title: 'Timetable and holidays', text: 'The class timetable and school calendar.' },
   { icon: '📣', title: 'Notices', text: 'Announcements from the school.' },
+  { icon: '📲', title: 'Messages on WhatsApp', text: 'The headmaster, chairman, directors and class teachers send school news straight to parents, on WhatsApp and in the portal.' },
+  { icon: '🧑‍🏫', title: 'A class teacher for every class', text: 'Each class teacher looks after their own students, and subject teachers keep them updated on every child.' },
 ]
 
 export function Home() {

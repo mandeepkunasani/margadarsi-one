@@ -3,21 +3,21 @@ import datetime as dt
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..crud import crud_router
 from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, guardian_for, parent_student_ids,
-                    require, staff_for, student_for, teacher_section_ids, to_dict)
+                    require, staff_for, student_for, teacher_section_ids, to_dict, class_teacher_section_ids)
 from ..models import (AcademicYear, AdmissionApplication, AssetMaintenance, Book, CalendarEvent, GalleryItem, Grade, Guardian,
                       InventoryItem, LibraryLoan, Message, MessageReply, Notification, SchoolNotice, SchoolProfile, Section,
                       Staff, StockMovement, Student, StudentGuardian, Subject, Supplier, TeacherAssignment, User, Vehicle)
 from ..services.infra import limiter, next_number, save_upload, sign_key, verify_signed
-from ..services.notify import notify
+from ..services.notify import _send_whatsapp, channel_status, notify
 
 # ───────────── Library ─────────────
 library = APIRouter(prefix="/api/library", tags=["library"])
@@ -243,6 +243,185 @@ def send_notice(nid: int, request: Request, db: Session = Depends(get_db), p: Pr
     audit(db, p, "send", "school_notices", nid, after={"recipients": len(users)}, request=request)
     db.commit()
     return {"ok": True, "recipients": len(users)}
+
+
+# ── Messages to parents (admin, chairman, directors, headmaster; class teachers for their own class) ──
+class BroadcastIn(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    body: str = Field(min_length=2, max_length=1500)
+    grade_ids: list[int] = []
+    section_ids: list[int] = []
+    send_whatsapp: bool = True
+
+
+def _broadcast_scope(db: Session, p: Principal, grade_ids: list[int], section_ids: list[int]) -> set[int]:
+    """Sections the message goes to. Leaders may message any class or the whole school; a class teacher only their own class."""
+    secs = set(section_ids or [])
+    if grade_ids:
+        secs |= set(db.scalars(select(Section.id).where(Section.grade_id.in_(grade_ids), Section.is_archived.is_(False))))
+    if p.can("notices:write"):
+        return secs or set(db.scalars(select(Section.id).where(Section.is_archived.is_(False))))
+    own = class_teacher_section_ids(db, p)
+    if not own:
+        raise HTTPException(403, "Only the admin, chairman, directors, headmaster or a class teacher can message parents")
+    if not secs:
+        return own
+    if not secs <= own:
+        raise HTTPException(403, "A class teacher can message only the parents of their own class")
+    return secs
+
+
+def _broadcast_targets(db: Session, secs: set[int]) -> dict:
+    studs = list(db.scalars(select(Student.id).where(Student.section_id.in_(secs or [-1]), Student.is_archived.is_(False))))
+    gs = db.execute(select(Guardian.id, Guardian.user_id, Guardian.phone).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
+                    .where(StudentGuardian.student_id.in_(studs or [-1]), Guardian.is_archived.is_(False))).all()
+    phones, seen = [], set()
+    for _, _, ph in gs:
+        digits = "".join(c for c in (ph or "") if c.isdigit())
+        if len(digits) >= 10 and digits[-10:] not in seen:
+            seen.add(digits[-10:])
+            phones.append(digits[-10:])
+    return {"students": len(studs), "user_ids": sorted({u for _, u, _ in gs if u}), "phones": phones}
+
+
+def _section_labels(db: Session, secs: set[int]) -> str:
+    rows = db.execute(select(Grade.name, Section.name, Grade.order).join(Grade, Grade.id == Section.grade_id)
+                      .where(Section.id.in_(secs or [-1])).order_by(Grade.order, Section.name)).all()
+    total = db.scalar(select(func.count(Section.id)).where(Section.is_archived.is_(False)))
+    return "All classes" if len(rows) == total else ", ".join(f"{g} {s}" for g, s, _ in rows)
+
+
+@comms.get("/broadcast/preview", summary="Who a message to parents would reach")
+def broadcast_preview(grade_ids: str = "", section_ids: str = "", db: Session = Depends(get_db), p: Principal = Depends(current)):
+    ints = lambda v: [int(x) for x in v.split(",") if x.strip().isdigit()]
+    secs = _broadcast_scope(db, p, ints(grade_ids), ints(section_ids))
+    t = _broadcast_targets(db, secs)
+    return {"classes": _section_labels(db, secs), "students": t["students"], "families": len(t["phones"]),
+            "parents_with_login": len(t["user_ids"]), "whatsapp": channel_status()["whatsapp"],
+            "can_message_all": p.can("notices:write"),
+            "my_class_sections": sorted(class_teacher_section_ids(db, p))}
+
+
+def _whatsapp_batch(phones: list[str], text: str, notice_id: int, actor_id: int) -> None:
+    """Runs after the reply is sent, so a long list of numbers doesn't hold up the page."""
+    from ..db import SessionLocal
+    from ..models import AuditLog
+    results: dict[str, int] = {}
+    for ph in phones:
+        r = _send_whatsapp(ph, text)
+        key = "sent" if r == "sent" else ("failed" if r.startswith("failed") else r)
+        results[key] = results.get(key, 0) + 1
+    with SessionLocal() as db:
+        db.add(AuditLog(user_id=actor_id, action="whatsapp", entity="school_notices", entity_id=str(notice_id), after=results))
+        db.commit()
+
+
+@comms.post("/broadcast", summary="Message parents in the portal and on WhatsApp")
+def broadcast(body: BroadcastIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db),
+              p: Principal = Depends(current)):
+    secs = _broadcast_scope(db, p, body.grade_ids, body.section_ids)
+    t = _broadcast_targets(db, secs)
+    grade_ids = sorted(set(db.scalars(select(Section.grade_id).where(Section.id.in_(secs)))))
+    n = SchoolNotice(title=body.title, body=body.body, kind="announcement", audience_roles=["parent"], section_ids=sorted(secs),
+                     grade_ids=[], published_by=p.id, publish_at=datetime.now(timezone.utc))
+    db.add(n)
+    db.flush()
+    notify(db, t["user_ids"], body.title, body.body[:500], "notice", link="/notices", channels=(),
+           loop=getattr(request.app.state, "loop", None))
+    text = f"{body.title}\n\n{body.body}\n\n— Margadarsi High School, Bantumilli"
+    wa = channel_status()["whatsapp"]
+    if body.send_whatsapp and wa == "configured" and t["phones"]:
+        background.add_task(_whatsapp_batch, t["phones"], text, n.id, p.id)
+        wa_result = f"sending to {len(t['phones'])} families"
+    elif not body.send_whatsapp:
+        wa_result = "not requested"
+    else:
+        wa_result = "not set up yet"
+    audit(db, p, "broadcast", "school_notices", n.id, after={"sections": sorted(secs), "grades": grade_ids, "portal": len(t["user_ids"]),
+                                                            "whatsapp": wa_result}, request=request)
+    db.commit()
+    from urllib.parse import quote
+    return {"ok": True, "notice_id": n.id, "classes": _section_labels(db, secs), "students": t["students"],
+            "portal_notified": len(t["user_ids"]), "families": len(t["phones"]), "whatsapp": wa_result,
+            "share_link": "https://wa.me/?text=" + quote(text)}
+
+
+@comms.get("/broadcasts", summary="Messages already sent to parents")
+def broadcasts(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    own = None if p.can("notices:write") else class_teacher_section_ids(db, p)
+    if own is not None and not own:
+        raise HTTPException(403, "Not allowed")
+    out = []
+    for n in db.scalars(select(SchoolNotice).where(SchoolNotice.is_archived.is_(False), SchoolNotice.audience_roles.cast(Text).like('%parent%'))
+                        .order_by(SchoolNotice.id.desc()).limit(100)):
+        secs = set(n.section_ids or [])
+        if own is not None and not (secs and secs <= own):
+            continue
+        sender = db.get(User, n.published_by) if n.published_by else None
+        out.append({"id": n.id, "title": n.title, "body": n.body, "sent_at": n.publish_at.isoformat() if n.publish_at else None,
+                    "classes": _section_labels(db, secs), "sent_by": sender.full_name if sender else ""})
+    return out
+
+
+# ── Subject teachers update the class teacher ──
+def _class_teacher_of(db: Session, sec: Section) -> Staff | None:
+    if sec.class_teacher_id:
+        return db.get(Staff, sec.class_teacher_id)
+    sid = db.scalar(select(TeacherAssignment.staff_id).where(TeacherAssignment.section_id == sec.id, TeacherAssignment.is_class_teacher.is_(True),
+                                                             TeacherAssignment.is_archived.is_(False)))
+    return db.get(Staff, sid) if sid else None
+
+
+class ClassUpdateIn(BaseModel):
+    section_id: int
+    student_id: int | None = None
+    subject: str = Field(min_length=2, max_length=150)
+    body: str = Field(min_length=2, max_length=2000)
+
+
+@comms.get("/my-classes", summary="Sections the signed-in teacher teaches, and which one they are class teacher of")
+def my_classes(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    st = staff_for(db, p)
+    secs = teacher_section_ids(db, p) if st else set()
+    if p.can("notices:write"):
+        secs = set(db.scalars(select(Section.id).where(Section.is_archived.is_(False))))
+    own = class_teacher_section_ids(db, p) if st else set()
+    rows = db.execute(select(Section, Grade.name).join(Grade, Grade.id == Section.grade_id)
+                      .where(Section.id.in_(secs or [-1])).order_by(Grade.order, Section.name)).all()
+    out = []
+    for sec, gname in rows:
+        sid, sname = sec.id, sec.name
+        ct_staff = _class_teacher_of(db, sec)
+        out.append({"id": sid, "label": f"{gname} {sname}", "i_am_class_teacher": sid in own,
+                    "class_teacher": ct_staff.full_name if ct_staff else ""})
+    return out
+
+
+@comms.post("/class-update", summary="A subject teacher sends an update to the class teacher")
+def class_update(body: ClassUpdateIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    sec = db.get(Section, body.section_id) or _404()
+    if not (p.can("notices:write") or body.section_id in teacher_section_ids(db, p)):
+        raise HTTPException(403, "You can send updates only for classes you teach")
+    if body.student_id:
+        s = db.get(Student, body.student_id)
+        if not s or s.section_id != sec.id:
+            raise HTTPException(422, "That student is not in this class")
+    ct = _class_teacher_of(db, sec)
+    if not ct or not ct.user_id:
+        raise HTTPException(422, "This class has no class teacher with a portal login yet")
+    if ct.user_id == p.id:
+        raise HTTPException(422, "You are the class teacher of this class")
+    grade = db.get(Grade, sec.grade_id)
+    subject = f"Class update, {grade.name if grade else ''} {sec.name}: {body.subject}".strip()
+    m = Message(subject=subject[:200], student_id=body.student_id, created_by=p.id, participant_ids=sorted({p.id, ct.user_id}))
+    db.add(m)
+    db.flush()
+    db.add(MessageReply(message_id=m.id, sender_id=p.id, body=body.body, read_by=[p.id]))
+    notify(db, [ct.user_id], subject[:200], body.body[:200], "message", link=f"/messages/{m.id}", channels=(),
+           loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "class_update", "messages", m.id, request=request)
+    db.commit()
+    return {"ok": True, "message_id": m.id, "class_teacher": ct.full_name}
 
 
 @comms.get("/my-notices", summary="Notices addressed to the signed-in user")
