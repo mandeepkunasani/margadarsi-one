@@ -209,18 +209,20 @@ def id_cards_pdf(school, cards: list[dict], kind_label: str = "Student") -> io.B
         col, row = slot % 2, slot // 2
         x = left + col * (cw + gx)
         y = top - (row + 1) * chh - row * gy
-        c.setStrokeColor(NAVY)
+        band = colors.HexColor(card["band"]) if card.get("band") else NAVY
+        label = f"{card['role']} ID card" if card.get("role") else f"{kind_label} ID card"
+        c.setStrokeColor(band)
         c.setLineWidth(0.8)
         c.roundRect(x, y, cw, chh, 3 * mm, stroke=1, fill=0)
         # header band
-        c.setFillColor(NAVY)
+        c.setFillColor(band)
         c.roundRect(x, y + chh - 12 * mm, cw, 12 * mm, 3 * mm, stroke=0, fill=1)
         c.rect(x, y + chh - 12 * mm, cw, 4 * mm, stroke=0, fill=1)
         c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 9.5)
         c.drawCentredString(x + cw / 2, y + chh - 5.5 * mm, name.upper()[:44])
         c.setFont("Helvetica", 6.5)
-        c.drawCentredString(x + cw / 2, y + chh - 9.5 * mm, f"{place}  •  {kind_label} ID card".strip(" •"))
+        c.drawCentredString(x + cw / 2, y + chh - 9.5 * mm, f"{place}  •  {label}".strip(" •"))
         c.setFillColor(gold)
         c.rect(x, y + chh - 12.8 * mm, cw, 0.8 * mm, stroke=0, fill=1)
         # photo
@@ -257,6 +259,13 @@ def id_cards_pdf(school, cards: list[dict], kind_label: str = "Student") -> io.B
         for ln in [ln for ln in lines if ln][:6]:
             c.drawString(tx, ly, str(ln)[:34])
             ly -= 3.6 * mm
+        if card.get("role"):
+            tw = c.stringWidth(card["role"].upper(), "Helvetica-Bold", 6.5) + 4 * mm
+            c.setFillColor(band)
+            c.roundRect(tx, y + 7 * mm, tw, 4 * mm, 2 * mm, stroke=0, fill=1)
+            c.setFillColor(colors.white)
+            c.setFont("Helvetica-Bold", 6.5)
+            c.drawString(tx + 2 * mm, y + 8.3 * mm, card["role"].upper())
         c.setFont("Helvetica-Oblique", 6)
         c.setFillColor(colors.HexColor("#555555"))
         c.drawString(x + 4 * mm, y + 2.5 * mm, f"Valid for {card.get('valid') or ''}".strip())

@@ -18,7 +18,7 @@ from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, class_teacher_section_ids, current,
                     parent_student_ids, require, staff_for, student_for, teacher_section_ids, to_dict)
 from ..models import (AcademicYear, Achievement, Assessment, Attendance, DiaryEntry, GalleryItem, Homework, HomeworkSubmission,
-                      MediaFile, ReportCard, SchoolProfile, Section, Staff, Student, Subject)
+                      MediaFile, ReportCard, SchoolProfile, Section, Staff, Student, Subject, User)
 
 MEDIA_RE = re.compile(r"^/api/media/(\d+)$")
 MAGIC = {"image/jpeg": [b"\xff\xd8\xff"], "image/png": [b"\x89PNG\r\n\x1a\n"], "image/webp": [b"RIFF"]}
@@ -271,13 +271,19 @@ def _ach_out(db, a: Achievement) -> dict:
         st = db.get(Staff, a.staff_id)
         if st:
             name, cls = st.full_name, cls or st.designation
+    if a.category == "alumni" and a.class_label:
+        cls = a.class_label if a.class_label.lower().startswith("batch") else f"Batch of {a.class_label}"
     d.update({"name": name, "class": cls, "view_url": signed(a.image_url)})
     return d
 
 
 def ach_before(db, p, obj, data, is_new):
-    if data.get("category") and data["category"] not in ("topper", "sports", "star", "cultural", "other"):
-        raise HTTPException(422, "Category must be topper, sports, star, cultural or other")
+    if data.get("category") and data["category"] not in ("topper", "sports", "star", "cultural", "alumni", "other"):
+        raise HTTPException(422, "Category must be topper, sports, star, cultural, alumni or other")
+    if (data.get("category") or getattr(obj, "category", "")) == "alumni":
+        if not (data.get("name_text") or getattr(obj, "name_text", "")).strip():
+            raise HTTPException(422, "Type the alumnus's name")
+        data["student_id"] = None
 
 
 def ach_after(db, a: Achievement):
@@ -343,11 +349,60 @@ def _student_card(db, request, s: Student, year: str) -> dict:
             "valid": year, "verify": verify_url(request, "s", code)}
 
 
+# Card colour by role, so a card can be told apart at a glance.
+ROLE_BANDS = {"Chairman": "#7a1f1f", "Director": "#7a1f1f", "Administrator": "#334155", "Headmaster": "#5b2a86",
+              "Teacher": "#1c4370", "Office & support": "#0f766e", "Driver": "#c2410c", "Bus attendant": "#a16207"}
+MGMT_ROLES = (("chairman", "Chairman", "Chairman & Founder"), ("director", "Director", "Director"),
+              ("super_admin", "Administrator", "Administrator"))
+
+
+def staff_role(st: Staff) -> str:
+    d = (st.designation or "").lower()
+    if "chairman" in d:
+        return "Chairman"
+    if "director" in d:
+        return "Director"
+    if "headmaster" in d or "principal" in d:
+        return "Headmaster"
+    if st.staff_type == "teaching":
+        return "Teacher"
+    if st.staff_type == "driver":
+        return "Driver"
+    if st.staff_type == "attendant":
+        return "Bus attendant"
+    return "Office & support"
+
+
 def _staff_card(db, request, st: Staff, year: str) -> dict:
     code = st.employee_id or f"STF{st.id}"
+    role = staff_role(st)
     return {"kind": "t", "id": st.id, "name": st.full_name, "line1": st.designation, "line2": st.department, "code": code,
-            "adm": "", "blood": "", "dob": None, "photo_url": st.photo_url, "valid": year,
+            "adm": "", "blood": "", "dob": None, "photo_url": st.photo_url, "valid": year, "role": role, "band": ROLE_BANDS[role],
             "verify": verify_url(request, "t", code)}
+
+
+def _mgmt_role(u: User) -> tuple[str, str] | None:
+    codes = {a.role.code for a in u.roles if a.role}
+    return next(((r, title) for code, r, title in MGMT_ROLES if code in codes), None)
+
+
+def _mgmt_card(request, u: User, year: str) -> dict:
+    role, title = _mgmt_role(u) or ("Administrator", "Administrator")
+    code = f"MGT{u.id}"
+    return {"kind": "t", "id": -u.id, "user_id": u.id, "name": u.full_name, "line1": title, "line2": "Management", "code": code,
+            "adm": "", "blood": "", "dob": None, "photo_url": "", "valid": year, "role": role, "band": ROLE_BANDS[role],
+            "verify": verify_url(request, "t", code)}
+
+
+def management_without_staff(db) -> list[User]:
+    """Chairman, directors and the administrator who have a login but no staff record."""
+    from ..models import Role, UserRoleAssignment
+    rows = db.scalars(select(User).join(UserRoleAssignment, UserRoleAssignment.user_id == User.id).join(Role, Role.id == UserRoleAssignment.role_id)
+                      .where(Role.code.in_([c for c, _, _ in MGMT_ROLES]), User.is_archived.is_(False), User.status == "active")).unique().all()
+    with_staff = set(db.scalars(select(Staff.user_id).where(Staff.user_id.is_not(None), Staff.is_archived.is_(False))))
+    order = {c: i for i, (c, _, _) in enumerate(MGMT_ROLES)}
+    out = [u for u in rows if u.id not in with_staff]
+    return sorted(out, key=lambda u: (min(order.get(a.role.code, 9) for a in u.roles if a.role), u.id))
 
 
 def _qr_svg(text: str) -> str:
@@ -377,6 +432,10 @@ def my_cards(request: Request, db: Session = Depends(get_db), p: Principal = Dep
     st = staff_for(db, p)
     if st:
         out.append(_phone(_staff_card(db, request, st, yn)))
+    else:
+        u = db.get(User, p.id)
+        if u and _mgmt_role(u):
+            out.append(_phone(_mgmt_card(request, u, yn)))
     sids = set(parent_student_ids(db, p)) if p.has_role("parent") else set()
     me = student_for(db, p) if p.has_role("student") else None
     if me:
@@ -411,17 +470,57 @@ def students_pdf(db, request, rows: list[Student]):
 def staff_pdf(request: Request, staff_type: str | None = None, ids_: str | None = None, db: Session = Depends(get_db),
               p: Principal = Depends(require("staff:read"))):
     from ..services.pdf import id_cards_pdf
+    y = _year(db)
+    yn = y.name if y else ""
     q = select(Staff).where(Staff.is_archived.is_(False), Staff.employment_status == "active")
-    if staff_type:
-        q = q.where(Staff.staff_type == staff_type)
     raw = request.query_params.get("ids") or ids_
     if raw:
         q = q.where(Staff.id.in_([int(x) for x in raw.split(",") if x.strip().isdigit()]))
-    rows = db.scalars(q.order_by(Staff.staff_type, Staff.first_name).limit(300)).all()
-    y = _year(db)
-    cards = _with_photos(db, [_staff_card(db, request, st, y.name if y else "") for st in rows])
+    rows = db.scalars(q.order_by(Staff.first_name).limit(400)).all()
+    users = request.query_params.get("users") or ""
+    if staff_type in ("management", "Chairman", "Director", "Administrator") or users:
+        rows = [st for st in rows if staff_role(st) in ("Chairman", "Director")] if not raw else rows
+    elif staff_type:
+        rows = [st for st in rows if staff_role(st) == staff_type or st.staff_type == staff_type]
+    mg = []
+    if not raw and (not staff_type or staff_type == "management" or users):
+        mg = management_without_staff(db)
+        if users:
+            want = {int(x) for x in users.split(",") if x.strip().isdigit()}
+            mg = [u for u in mg if u.id in want]
+            rows = []
+    rank = {r: i for i, r in enumerate(ROLE_BANDS)}
+    cards = [_mgmt_card(request, u, yn) for u in mg] + sorted([_staff_card(db, request, st, yn) for st in rows],
+                                                             key=lambda c: (rank.get(c["role"], 9), c["name"]))
+    cards = _with_photos(db, cards)
     buf = id_cards_pdf(db.scalar(select(SchoolProfile)), cards, "Staff")
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="staff_id_cards.pdf"'})
+
+
+@ids.get("/staff", summary="Every staff and management card, with role and colour, for the print page")
+def staff_cards_list(request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("staff:read"))):
+    y = _year(db)
+    yn = y.name if y else ""
+    rows = db.scalars(select(Staff).where(Staff.is_archived.is_(False), Staff.employment_status == "active").order_by(Staff.first_name)).all()
+    rank = {r: i for i, r in enumerate(ROLE_BANDS)}
+    cards = [_mgmt_card(request, u, yn) for u in management_without_staff(db)] + sorted(
+        [_staff_card(db, request, st, yn) for st in rows], key=lambda c: (rank.get(c["role"], 9), c["name"]))
+    return {"roles": [{"role": r, "band": b, "count": sum(1 for c in cards if c["role"] == r)} for r, b in ROLE_BANDS.items()],
+            "cards": [{k: c[k] for k in ("id", "user_id", "name", "line1", "code", "role", "band") if k in c}
+                      | {"photo": signed(c["photo_url"])} for c in cards]}
+
+
+@ids.get("/staff/{staff_id}", summary="One staff member's card for the phone (admin view)")
+def staff_card_one(staff_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("staff:read"))):
+    y = _year(db)
+    yn = y.name if y else ""
+    if staff_id < 0:
+        u = db.get(User, -staff_id)
+        if not u or not _mgmt_role(u):
+            _404()
+        return _phone(_mgmt_card(request, u, yn))
+    st = db.get(Staff, staff_id) or _404()
+    return _phone(_staff_card(db, request, st, yn))
 
 
 def verify_card(db: Session, kind: str, code: str, sig: str) -> dict:
@@ -436,11 +535,17 @@ def verify_card(db: Session, kind: str, code: str, sig: str) -> dict:
         if not s or s.is_archived or s.status != "active":
             return {**base, "valid": False, "reason": "This student is not on the school roll now."}
         return {**base, "valid": True, "type": "Student", "name": s.full_name, "detail": f"Class {s.section.label}" if s.section else ""}
+    if code.startswith("MGT"):
+        u = db.get(User, int(code[3:]) if code[3:].isdigit() else 0)
+        r = _mgmt_role(u) if u and not u.is_archived and u.status == "active" else None
+        if not r:
+            return {**base, "valid": False, "reason": "This person is not on the staff list now."}
+        return {**base, "valid": True, "type": "Management", "name": u.full_name, "detail": r[1]}
     st = db.scalar(select(Staff).where(Staff.employee_id == code)) if not code.startswith("STF") else \
         db.get(Staff, int(code[3:]) if code[3:].isdigit() else 0)
     if not st or st.is_archived or st.employment_status != "active":
         return {**base, "valid": False, "reason": "This person is not on the staff list now."}
-    return {**base, "valid": True, "type": "Staff", "name": st.full_name, "detail": st.designation}
+    return {**base, "valid": True, "type": staff_role(st), "name": st.full_name, "detail": st.designation}
 
 
 # ───────────── daily diary ─────────────

@@ -342,6 +342,7 @@ const CAT: Record<string, { icon: string; label: string; tone: string }> = {
   sports: { icon: '⚽', label: 'Sports', tone: 'from-emerald-100 to-emerald-50 border-emerald-200' },
   star: { icon: '🌟', label: 'Star of the week', tone: 'from-violet-100 to-violet-50 border-violet-200' },
   cultural: { icon: '🎭', label: 'Cultural', tone: 'from-pink-100 to-pink-50 border-pink-200' },
+  alumni: { icon: '🎓', label: 'Alumni', tone: 'from-teal-100 to-teal-50 border-teal-200' },
   other: { icon: '🎖️', label: 'Award', tone: 'from-sky-100 to-sky-50 border-sky-200' },
 }
 
@@ -391,7 +392,7 @@ export function AchievementsPage() {
   }
   return (
     <div className="space-y-5">
-      <PageHeader title="Achievements wall" subtitle={isAdmin ? 'Toppers, sports winners and stars of the week. Tick "Show on website" to put one on the public site.' : 'Celebrating our students and staff.'}
+      <PageHeader title="Achievements wall" subtitle={isAdmin ? 'Toppers, sports winners, stars of the week and alumni. Tick "Show on website" to put one on the public site.' : 'Celebrating our students and staff.'}
         actions={isAdmin && <button className="btn-primary" onClick={() => { setEdit({ category: 'star', award_date: today(), is_public: false }); setWho('') }}>+ Add achievement</button>} />
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : !q.data.length ? <div className="card"><Empty title="No achievements yet" hint={isAdmin ? 'Add the first one: a class topper or this week\'s star.' : undefined} /></div> :
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -410,6 +411,14 @@ export function AchievementsPage() {
         {edit && <div className="space-y-3">
           <Field label="Type"><select className="input" value={edit.category} onChange={e => setEdit({ ...edit, category: e.target.value })}>
             {Object.entries(CAT).map(([k, v]) => <option key={k} value={k}>{v.icon} {v.label}</option>)}</select></Field>
+          {edit.category === 'alumni' ? <>
+            <Field label="Alumnus name" required><input className="input" value={edit.name_text || ''} onChange={e => setEdit({ ...edit, name_text: e.target.value, student_id: null })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Year passed out" hint="For example 2012"><input className="input" value={edit.class_label || ''} onChange={e => setEdit({ ...edit, class_label: e.target.value })} /></Field>
+              <Field label="Where now" required hint="For example Scientist, ISRO"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
+            </div>
+            <p className="text-xs text-slate-500">Add only real alumni, with their consent to appear on the website.</p>
+          </> : <>
           <Field label="Title" required><input className="input" value={edit.title || ''} placeholder="Class 10 topper, FA1" onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
           <Field label="Student" hint="Search by name, or type a name below for a team or staff member">
             {edit.student_id ? <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"><span>{edit.name || 'Chosen student'}{edit.class ? ` · ${edit.class}` : ''}</span><button className="text-xs text-red-600" onClick={() => setEdit({ ...edit, student_id: null, name: '' })}>Change</button></div>
@@ -422,6 +431,7 @@ export function AchievementsPage() {
             <Field label="Or name"><input className="input" value={edit.name_text || ''} placeholder="Kabaddi team" onChange={e => setEdit({ ...edit, name_text: e.target.value })} /></Field>
             <Field label="Class or group"><input className="input" value={edit.class_label || ''} onChange={e => setEdit({ ...edit, class_label: e.target.value })} /></Field>
           </div>}
+          </>}
           <Field label="Date"><input type="date" className="input" value={edit.award_date || ''} onChange={e => setEdit({ ...edit, award_date: e.target.value })} /></Field>
           <Field label="A line about it"><textarea className="input" rows={2} value={edit.description || ''} onChange={e => setEdit({ ...edit, description: e.target.value })} /></Field>
           <div className="flex items-center gap-3">
@@ -444,9 +454,9 @@ export function AchievementsPage() {
 export function IdCardView({ c }: { c: any }) {
   return (
     <div className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200 pop-in">
-      <div className="bg-gradient-to-r from-brand-900 to-brand-700 px-4 py-3 text-center text-white">
+      <div className={`px-4 py-3 text-center text-white ${c.band ? '' : 'bg-gradient-to-r from-brand-900 to-brand-700'}`} style={c.band ? { background: `linear-gradient(90deg, ${c.band}, ${c.band}cc)` } : undefined}>
         <div className="text-sm font-bold tracking-wide">MARGADARSI HIGH SCHOOL</div>
-        <div className="text-[11px] text-brand-100">Bantumilli · {c.kind === 's' ? 'Student' : 'Staff'} ID card</div>
+        <div className="text-[11px] text-white/80">Bantumilli · {c.role || (c.kind === 's' ? 'Student' : 'Staff')} ID card</div>
       </div>
       <div className="h-1 bg-saffron-500" />
       <div className="flex gap-4 p-4">
@@ -456,6 +466,7 @@ export function IdCardView({ c }: { c: any }) {
           {c.line1 && <div className="text-slate-600">{c.line1}</div>}
           {c.line2 && <div className="text-slate-600">{c.line2}</div>}
           <div className="mt-1 text-xs text-slate-500">ID {c.code}</div>
+          {c.role && <span className="mt-1.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white" style={{ background: c.band }}>{c.role}</span>}
           {c.dob && <div className="text-xs text-slate-500">DOB {fmtDate(c.dob)}</div>}
           {c.blood && <div className="text-xs text-slate-500">Blood group {c.blood}</div>}
         </div>
@@ -485,6 +496,13 @@ export function IdCardsPrint() {
   const secs = useQuery({ queryKey: ['diary-sections'], queryFn: () => api.get('/api/diary') })
   const [section, setSection] = useState('')
   const [type, setType] = useState('')
+  const [find, setFind] = useState('')
+  const [open, setOpen] = useState<any>(null)
+  const [busy, setBusy] = useState(0)
+  const { can } = useAuth()
+  const staff = useQuery({ queryKey: ['staff-cards'], queryFn: () => api.get('/api/id-cards/staff') })
+  const f = find.trim().toLowerCase()
+  const shown = (staff.data?.cards || []).filter((c: any) => !f || `${c.name} ${c.role} ${c.line1} ${c.code}`.toLowerCase().includes(f))
   const toast = useToast()
   const go = async (url: string) => { try { await download(url, undefined, true) } catch (e: any) { toast('error', e.message) } }
   return (
@@ -496,13 +514,35 @@ export function IdCardsPrint() {
             <option value="">Choose a class</option>{(secs.data?.sections || []).map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
           <button className="btn-primary mt-3" disabled={!section} onClick={() => go(`/api/students/id-cards.pdf?section_id=${section}`)}>🪪 Make PDF</button>
         </Card>
-        <Card title="Staff">
+        <Card title="Staff and management">
           <Field label="Who"><select className="input" value={type} onChange={e => setType(e.target.value)}>
-            <option value="">All staff</option><option value="teaching">Teachers</option><option value="non_teaching">Office and support</option><option value="driver">Drivers</option><option value="attendant">Bus attendants</option></select></Field>
+            <option value="">Everyone</option><option value="management">Chairman, directors and admin</option>
+            {(staff.data?.roles || []).filter((r: any) => !['Chairman', 'Director', 'Administrator'].includes(r.role)).map((r: any) => <option key={r.role} value={r.role}>{r.role} ({r.count})</option>)}</select></Field>
           <button className="btn-primary mt-3" onClick={() => go('/api/id-cards/staff.pdf' + qs({ staff_type: type }))}>🪪 Make PDF</button>
         </Card>
       </div>
-      <p className="text-sm text-slate-500">Cards without a photo show the person's initials. Add photos from each student's profile page (Students → Profile).</p>
+      <Card title="Staff cards" actions={<div className="flex flex-wrap gap-1">{(staff.data?.roles || []).filter((r: any) => r.count).map((r: any) => <span key={r.role} className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-white" style={{ background: r.band }}>{r.role} {r.count}</span>)}</div>}>
+        <input className="input mb-3" placeholder="Search a name or role" value={find} onChange={e => setFind(e.target.value)} />
+        {staff.isLoading ? <Spinner /> : staff.error ? <ErrorBox error={staff.error} /> :
+          <div className="divide-y divide-slate-100">{shown.map((c: any) => (
+            <div key={c.id} className="flex items-center gap-3 py-2">
+              <Avatar name={c.name} src={c.photo} size={36} />
+              <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{c.name}</div><div className="truncate text-xs text-slate-500">{c.line1} · {c.code}</div></div>
+              <span className="hidden rounded-full px-2 py-0.5 text-[10px] font-semibold text-white sm:inline" style={{ background: c.band }}>{c.role}</span>
+              <button className="btn-ghost btn-sm" onClick={async () => { try { setOpen(await api.get(`/api/id-cards/staff/${c.id}`)) } catch (e: any) { toast('error', e.message) } }}>View</button>
+              <button className="btn-ghost btn-sm" onClick={() => go('/api/id-cards/staff.pdf' + (c.user_id ? qs({ users: c.user_id }) : qs({ ids: c.id })))}>Print</button>
+              {c.id > 0 && can('staff:write') && <PickPhotos label={c.photo ? 'Photo ✓' : 'Add photo'} busy={busy === c.id} onFiles={async f => {
+                setBusy(c.id)
+                try { const up = await uploadImage(f[0], 'staff', 600); await api.put(`/api/profiles/staff/${c.id}/photo`, { url: up.url }); toast('success', 'Photo saved'); staff.refetch() }
+                catch (e: any) { toast('error', e.message) } finally { setBusy(0) }
+              }} />}
+            </div>))}
+            {!shown.length && <p className="py-3 text-sm text-slate-500">No one matches.</p>}
+          </div>}
+        <p className="mt-3 text-xs text-slate-500">To change a name, designation or employee ID, edit the person on the <Link className="text-brand-600" to="/hr/staff">Staff page</Link>. The card updates by itself.</p>
+      </Card>
+      <p className="text-sm text-slate-500">Cards without a photo show the person's initials. Add student photos from each student's profile page (Students → Profile).</p>
+      <Modal open={!!open} title="ID card" onClose={() => setOpen(null)}>{open && <IdCardView c={open} />}</Modal>
     </div>
   )
 }

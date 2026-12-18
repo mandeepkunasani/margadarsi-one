@@ -98,7 +98,32 @@ def test_id_cards_verify_and_pdfs(client, school):
     spdf = client.get(f"/api/students/id-cards.pdf?section_id={school['s10'].id}", headers=admin)
     assert spdf.status_code == 200 and spdf.content.startswith(b"%PDF")
     me = client.get("/api/id-cards/me", headers=login(client, "teacher")).json()
-    assert me and me[0]["kind"] == "t"
+    assert me and me[0]["kind"] == "t" and me[0]["role"] == "Teacher" and me[0]["band"].startswith("#")
+    listing = client.get("/api/id-cards/staff", headers=admin).json()
+    roles = {c["role"] for c in listing["cards"]}
+    assert {"Teacher", "Driver"} <= roles
+    one = listing["cards"][0]
+    assert client.get(f"/api/id-cards/staff/{one['id']}", headers=admin).json()["qr_svg"].startswith("<svg")
+    drv = client.get("/api/id-cards/staff.pdf?staff_type=Driver", headers=admin)
+    assert drv.status_code == 200 and drv.content.startswith(b"%PDF")
+    assert client.get("/api/id-cards/staff", headers=parent).status_code == 403
+    # the administrator has no staff record, so gets a management card
+    mine = client.get("/api/id-cards/me", headers=admin).json()
+    if mine:
+        v = urlparse(mine[0]["verify"]).path.split("/")
+        assert client.get(f"/api/public/verify/{v[2]}/{v[3]}/{v[4]}").json()["valid"] is True
+
+
+def test_alumni_entries_need_a_name(client, school):
+    admin = login(client, "admin")
+    bad = client.post("/api/achievements", headers=admin, json={"title": "Scientist, ISRO", "category": "alumni", "name_text": ""})
+    assert bad.status_code == 422
+    ok = client.post("/api/achievements", headers=admin, json={"title": "Scientist, ISRO", "category": "alumni", "name_text": "A Kumar", "class_label": "2012"})
+    assert ok.status_code == 201, ok.text
+    wall = client.get("/api/wall/achievements", headers=admin).json()
+    a = next(x for x in wall if x["id"] == ok.json()["id"])
+    assert a["class"] == "Batch of 2012" and a["name"] == "A Kumar"
+    assert not client.get("/api/public/site").json().get("achievements")
 
 
 def test_diary_posting_rules_and_parent_feed(client, school):
