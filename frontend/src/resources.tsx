@@ -299,7 +299,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
   notices: {
     title: 'Notices & circulars', endpoint: '/api/comms/notices', module: 'notices',
     subtitle: 'Leave audience empty for everyone. Use “Send” to notify the audience; emergency notices also go by SMS/WhatsApp when configured.',
-    columns: [{ key: 'title', label: 'Title' }, { key: 'kind', label: 'Type', type: 'badge' }, { key: 'audience_roles', label: 'Roles' }, { key: 'is_public', label: 'Website', type: 'bool' }, { key: 'read_count', label: 'Read by' }, { key: 'created_at', label: 'Created', type: 'date' }],
+    columns: [{ key: 'title', label: 'Title' }, { key: 'kind', label: 'Type', type: 'badge' }, { key: 'audience', label: 'Audience' }, { key: 'is_public', label: 'Website', type: 'bool' }, { key: 'read_count', label: 'Read by' }, { key: 'created_at', label: 'Created', type: 'date' }],
     fields: [f('title', 'Title', 'text', { required: true, full: true }), f('body', 'Message', 'textarea', { required: true }),
       f('kind', 'Type', 'select', { options: [['announcement', 'Announcement'], ['circular', 'Circular'], ['holiday', 'Holiday'], ['emergency', 'Emergency']], default: 'announcement' }),
       f('audience_roles', 'Audience roles (JSON list, e.g. ["parent","teacher"])', 'json', { default: [] }), f('grade_ids', 'Only these grades', 'refs', { ref: refs.grade }), f('section_ids', 'Only these sections', 'refs', { ref: refs.section }),
