@@ -242,10 +242,17 @@ def test_admin_can_add_and_edit_marks_even_after_approval(client, school, db):
     assert client.post("/api/exams/marks", headers=th, json=body).status_code == 409
     sheet = client.get(f"/api/exams/marks-sheet?assessment_id={a['id']}&section_id={school['s10'].id}&subject_id={school['math'].id}", headers=ah).json()
     assert sheet["locked"] is False and sheet["admin_override"] is True
+    # the saved mark comes back pre-filled, and the class shows up in the admin's list for this exam
+    assert sheet["rows"][0]["marks_obtained"] == 18 and sheet["entered"] == 1 and sheet["has_paper"] is True
+    opts = client.get(f"/api/exams/marks-options?assessment_id={a['id']}", headers=ah).json()
+    assert [(o["section_id"], o["subject_id"], o["entered"]) for o in opts] == [(school["s10"].id, school["math"].id, 1)]
+    # changing an approved mark needs a reason
+    assert client.post("/api/exams/marks", headers=ah, json=body).status_code == 422
+    body["reason"] = "Re-totalled after the paper was approved"
     assert client.post("/api/exams/marks", headers=ah, json=body).status_code == 200
     cards = client.get(f"/api/exams/report-cards?assessment_id={a['id']}", headers=ah).json()
     assert [c["total_obtained"] for c in cards] == [21]
     logs = db.query(AuditLog).filter(AuditLog.entity == "marks").all()
     assert {l.action for l in logs} >= {"create", "update"}
     upd = [l for l in logs if l.action == "update"][0]
-    assert upd.before["marks"] == 18 and upd.after["marks"] == 21 and "approved" in upd.reason and upd.user_id
+    assert upd.before["marks"] == 18 and upd.after["marks"] == 21 and upd.reason == "Re-totalled after the paper was approved" and upd.user_id

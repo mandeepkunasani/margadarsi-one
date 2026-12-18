@@ -1,12 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fmtDateTime } from '../api'
-import { Card, Empty, ErrorBox, Field, PageHeader, Spinner, Stat, useToast } from '../components/ui'
+import { Card, Empty, ErrorBox, Field, PageHeader, Spinner, Stat, useConfirm, useToast } from '../components/ui'
 
 // Leaders message every parent or chosen classes; a class teacher messages the parents of their own class.
 export function ParentMessages() {
   const toast = useToast()
+  const confirmBox = useConfirm()
+  const [problem, setProblem] = useState('')
   const classes = useQuery({ queryKey: ['my-classes'], queryFn: () => api.get('/api/comms/my-classes') })
   const [picked, setPicked] = useState<number[]>([])
   const [title, setTitle] = useState('')
@@ -14,21 +16,26 @@ export function ParentMessages() {
   const [wa, setWa] = useState(true)
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState<any>(null)
-  const preview = useQuery({ queryKey: ['broadcast-preview', picked], queryFn: () => api.get(`/api/comms/broadcast/preview?section_ids=${picked.join(',')}`) })
+  const preview = useQuery({ queryKey: ['broadcast-preview', picked], queryFn: () => api.get(`/api/comms/broadcast/preview?section_ids=${picked.join(',')}`), placeholderData: keepPreviousData })
   const history = useQuery({ queryKey: ['broadcasts'], queryFn: () => api.get('/api/comms/broadcasts') })
-  if (classes.isLoading || preview.isLoading) return <Spinner />
+  if (classes.isLoading || (preview.isLoading && !preview.data)) return <Spinner />
   if (preview.isError) return <ErrorBox error={preview.error} />
   const p: any = preview.data
   const list: any[] = (classes.data as any[] || []).filter(c => p.can_message_all || c.i_am_class_teacher)
   const toggle = (id: number) => setPicked(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id])
   const send = async () => {
-    if (!confirm(`Send this message to the parents of ${p.classes} (${p.families} families)?`)) return
+    // Say plainly what is missing instead of leaving the button dead.
+    if (title.trim().length < 2) { setProblem('Please type a title for the message.'); return }
+    if (body.trim().length < 2) { setProblem('Please type the message.'); return }
+    setProblem('')
+    // In-app confirm box: the phone browser's own pop-up can be blocked inside apps, which made the button look dead.
+    if (!(await confirmBox({ title: 'Send to parents?', message: `This goes to the parents of ${p.classes} (${p.families} families) in the parent portal.` }))) return
     setSending(true)
     try {
-      const r = await api.post('/api/comms/broadcast', { title, body, section_ids: picked, send_whatsapp: wa })
-      setResult(r); setTitle(''); setBody(''); history.refetch()
+      const r = await api.post('/api/comms/broadcast', { title: title.trim(), body: body.trim(), section_ids: picked, send_whatsapp: wa })
+      setResult(r); setTitle(''); setBody(''); setPicked([]); history.refetch()
       toast('success', 'Message sent to parents')
-    } catch (e: any) { toast('error', e.message) } finally { setSending(false) }
+    } catch (e: any) { setProblem(`Not sent: ${e.message}`); toast('error', e.message) } finally { setSending(false) }
   }
   return (
     <div className="space-y-6">
@@ -53,12 +60,13 @@ export function ParentMessages() {
           <Field label="Title" required><input className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Parent–teacher meeting on Saturday" /></Field>
           <Field label="Message" required><textarea className="input min-h-[140px]" value={body} onChange={e => setBody(e.target.value)} /></Field>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={wa} onChange={e => setWa(e.target.checked)} /> Also send on WhatsApp{p.whatsapp !== 'configured' ? ' (once it is switched on)' : ''}</label>
-          <button className="btn-primary" disabled={sending || title.trim().length < 2 || body.trim().length < 2} onClick={send}>{sending ? 'Sending…' : `Send to ${p.families} families`}</button>
+          {problem && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{problem}</p>}
+          <button type="button" className="btn-primary w-full sm:w-auto" disabled={sending} onClick={send}>{sending ? 'Sending…' : `Send to ${p.families} families`}</button>
         </div>
       </Card>
       {result && (
         <Card title="Sent">
-          <p className="text-sm">Sent to the parents of {result.classes}: {result.portal_notified} in the portal. WhatsApp: {result.whatsapp}.</p>
+          <p className="text-sm text-emerald-800">✓ Sent to the parents of {result.classes}. It is on the parent portal's notice board{result.portal_notified ? `, and ${result.portal_notified} parents with a login got a notification` : ' (no parent has a portal login yet, so nobody got a phone notification)'}. WhatsApp: {result.whatsapp}.</p>
           <a className="btn-ghost mt-3 inline-block" href={result.share_link} target="_blank" rel="noreferrer">Open in WhatsApp to post in a group</a>
         </Card>)}
       <Card title="Messages sent before">

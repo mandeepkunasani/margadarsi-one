@@ -162,38 +162,48 @@ export function MarksEntry() {
   const s = useStructure()
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !can('exams:write') })
   const ex = useQuery({ queryKey: ['assessments-open'], queryFn: () => api.get('/api/exams/assessments?page_size=100'), enabled: can('exams:read') })
+  const [aid, setAid] = useState<number | ''>(params.get('aid') ? Number(params.get('aid')) : '')
+  // Office staff see only the classes and subjects that have a paper in the chosen exam, with how many marks are already in.
+  const mo = useQuery({ queryKey: ['marks-options', aid], queryFn: () => api.get('/api/exams/marks-options?assessment_id=' + aid), enabled: can('exams:write') && !!aid })
   const options = can('exams:write')
-    ? (s.data?.sections || []).flatMap((sec: any) => (s.data?.subjects || []).map((sub: any) => ({ key: `${sec.id}-${sub.id}`, section_id: sec.id, subject_id: sub.id, label: `${sec.label} · ${sub.name}` })))
+    ? (mo.data || []).map((o: any) => ({ ...o, label: `${o.label}${o.entered ? ` (${o.entered} entered)` : ''}` }))
     : (t.data?.classes || []).filter((c: any) => c.subject_id).map((c: any) => ({ key: `${c.section_id}-${c.subject_id}`, section_id: c.section_id, subject_id: c.subject_id, label: `${c.section} · ${c.subject}` }))
   const exams = ex.data?.items?.length ? ex.data.items : t.data?.exams_open || []
-  const [aid, setAid] = useState<number | ''>(params.get('aid') ? Number(params.get('aid')) : '')
   const [cls, setCls] = useState(params.get('section_id') && params.get('subject_id') ? `${params.get('section_id')}-${params.get('subject_id')}` : '')
   const pick = options.find((o: any) => o.key === cls)
   const q = useQuery({ queryKey: ['sheet', aid, cls], queryFn: () => api.get('/api/exams/marks-sheet' + qs({ assessment_id: aid, section_id: pick?.section_id, subject_id: pick?.subject_id })), enabled: !!aid && !!pick })
   const [rows, setRows] = useState<any[]>([])
   const [corr, setCorr] = useState<any>(null)
+  const [reason, setReason] = useState('')
   const toast = useToast()
-  useEffect(() => { if (q.data) setRows(q.data.rows) }, [q.data])
+  useEffect(() => { if (q.data) { setRows(q.data.rows); setReason('') } }, [q.data])
+  const changed = q.data ? rows.filter(r => { const o = q.data.rows.find((x: any) => x.student_id === r.student_id); return o && (o.marks_obtained !== r.marks_obtained || o.is_absent !== r.is_absent || (o.remarks || '') !== (r.remarks || '')) }).length : 0
+  const needReason = !!q.data?.admin_override && changed > 0
   const save = async () => {
-    try { await api.post('/api/exams/marks', { assessment_id: aid, section_id: pick.section_id, subject_id: pick.subject_id, entries: rows.map(r => ({ student_id: r.student_id, marks_obtained: r.marks_obtained, is_absent: r.is_absent, remarks: r.remarks })) }); toast('success', 'Marks saved'); q.refetch() }
+    if (needReason && !reason.trim()) { toast('error', 'Please write the reason for changing these marks'); return }
+    try { await api.post('/api/exams/marks', { assessment_id: aid, section_id: pick.section_id, subject_id: pick.subject_id, reason: reason.trim(), entries: rows.map(r => ({ student_id: r.student_id, marks_obtained: r.marks_obtained, is_absent: r.is_absent, remarks: r.remarks })) }); toast('success', 'Marks saved'); q.refetch(); mo.refetch() }
     catch (e: any) { toast('error', e.message) }
   }
   return (
     <div>
       <PageHeader title="Marks entry" subtitle={can('exams:write') ? 'Enter or change marks for any class and subject. Every change is kept in the audit history.' : 'Every change is kept in the audit history. After approval, use a correction request.'}
-        actions={<><select className="input w-44" value={aid} onChange={e => setAid(Number(e.target.value))}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
+        actions={<><select className="input w-44" value={aid} onChange={e => { setAid(Number(e.target.value)); if (can('exams:write')) setCls('') }}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
           <select className="input w-56" value={cls} onChange={e => setCls(e.target.value)}><option value="">Class & subject</option>{options.map((o: any) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></>} />
-      {!aid || !pick ? <div className="card"><Empty title="Choose an exam, class and subject" /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
+      {!aid || !pick ? <div className="card"><Empty title={aid && can('exams:write') && mo.data && !mo.data.length ? 'This exam has no papers in the exam timetable yet' : 'Choose an exam, class and subject'} /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="card">
           <div className="border-b p-3 text-sm">Max marks <b>{q.data.max_marks}</b> · pass <b>{q.data.pass_marks}</b> {q.data.locked && <span className="ml-2"><Badge value="approved" /> locked</span>}
-            {q.data.admin_override && <span className="ml-2"><Badge value="approved" /> Approved exam: as admin you can still change these marks, and each change is recorded with your name and the time.</span>}</div>
+            · <b>{q.data.entered}</b> of {rows.length} entered
+            {q.data.admin_override && <span className="ml-2"><Badge value={q.data.status} /> These are the {q.data.status} marks. As admin you can change them; give a reason, and each change is recorded with your name and the time.</span>}
+            {!q.data.has_paper && <span className="ml-2 text-amber-700">This subject has no paper in this exam's timetable.</span>}</div>
           <SimpleTable rows={rows} columns={[{ key: 'roll_number', label: 'Roll' }, { key: 'name', label: 'Student' },
             { key: 'm', label: 'Marks', render: r => <input type="number" min={0} max={q.data.max_marks} step="0.5" className={`input w-24 ${r.marks_obtained > q.data.max_marks ? 'border-red-500' : ''}`} disabled={q.data.locked || r.is_absent}
               value={r.marks_obtained ?? ''} onChange={e => setRows(rs => rs.map(x => x.student_id === r.student_id ? { ...x, marks_obtained: e.target.value === '' ? null : Number(e.target.value) } : x))} /> },
             { key: 'ab', label: 'Absent', render: r => <input type="checkbox" disabled={q.data.locked} checked={r.is_absent} onChange={e => setRows(rs => rs.map(x => x.student_id === r.student_id ? { ...x, is_absent: e.target.checked } : x))} /> },
             { key: 'rm', label: 'Remarks', render: r => <input className="input w-48" disabled={q.data.locked} value={r.remarks || ''} onChange={e => setRows(rs => rs.map(x => x.student_id === r.student_id ? { ...x, remarks: e.target.value } : x))} /> },
             { key: 'c', label: '', render: r => q.data.locked && r.mark_id && <button className="btn-ghost btn-sm" onClick={() => setCorr(r)}>Request correction</button> }]} />
-          {!q.data.locked && <div className="border-t p-3 text-right"><button className="btn-primary" onClick={save}>Save marks</button></div>}
+          {!q.data.locked && <div className="flex flex-wrap items-center justify-end gap-2 border-t p-3">
+            {q.data.admin_override && <input className={`input min-w-0 flex-1 ${needReason && !reason.trim() ? 'border-amber-500' : ''}`} placeholder={changed ? `Reason for changing ${changed} mark${changed > 1 ? 's' : ''} (required)` : 'Reason for any change'} value={reason} onChange={e => setReason(e.target.value)} />}
+            <button className="btn-primary" disabled={needReason && !reason.trim()} onClick={save}>Save marks</button></div>}
         </div>
       )}
       <Modal open={!!corr} title={`Correction — ${corr?.name}`} onClose={() => setCorr(null)}>

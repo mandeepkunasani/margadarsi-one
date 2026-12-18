@@ -48,6 +48,30 @@ def _check_marks_access(db, p, section_id, subject_id):
         raise HTTPException(403, "You are not assigned to teach this subject in this class")
 
 
+@router.get("/marks-options", summary="Classes and subjects that have a paper in this exam, with how many marks are in")
+def marks_options(assessment_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.can("exams:write"):
+        raise HTTPException(403, "Office staff only")
+    a = db.get(Assessment, assessment_id)
+    if not a:
+        raise HTTPException(404, "Exam not found")
+    scheds = db.scalars(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id)).all()
+    by_grade: dict[int, set[int]] = {}
+    for sc in scheds:
+        by_grade.setdefault(sc.grade_id, set()).add(sc.subject_id)
+    secs = sorted(db.scalars(select(Section).where(Section.grade_id.in_(list(by_grade) or [-1]))).all(), key=lambda s: (s.grade.order, s.name))
+    subs = {s.id: s.name for s in db.scalars(select(Subject).where(Subject.id.in_({x for v in by_grade.values() for x in v} or {-1})))}
+    counts = dict(((r[0], r[1]), r[2]) for r in db.execute(
+        select(Student.section_id, Mark.subject_id, func.count(Mark.id)).join(Student, Student.id == Mark.student_id)
+        .where(Mark.assessment_id == a.id, (Mark.marks_obtained.is_not(None)) | Mark.is_absent).group_by(Student.section_id, Mark.subject_id)))
+    out = []
+    for sec in secs:
+        for sid in sorted(by_grade.get(sec.grade_id, ()), key=lambda i: subs.get(i, "")):
+            out.append({"key": f"{sec.id}-{sid}", "section_id": sec.id, "subject_id": sid, "label": f"{sec.label} · {subs.get(sid, '')}",
+                        "entered": counts.get((sec.id, sid), 0)})
+    return out
+
+
 @router.get("/marks-sheet", summary="Marks entry sheet for one exam, class and subject")
 def marks_sheet(assessment_id: int, section_id: int, subject_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
     _check_marks_access(db, p, section_id, subject_id)
@@ -62,6 +86,8 @@ def marks_sheet(assessment_id: int, section_id: int, subject_id: int, db: Sessio
     return {"assessment": to_dict(a), "max_marks": sch.max_marks if sch else 100, "pass_marks": sch.pass_marks if sch else 35,
             "locked": a.status in ("approved", "published") and not p.has_role("super_admin"),
             "admin_override": a.status in ("approved", "published") and p.has_role("super_admin"),
+            "has_paper": sch is not None, "status": a.status,
+            "entered": sum(1 for m in marks.values() if m.marks_obtained is not None or m.is_absent),
             "rows": [{"student_id": s.id, "name": s.full_name, "roll_number": s.roll_number,
                       "mark_id": marks[s.id].id if s.id in marks else None,
                       "marks_obtained": marks[s.id].marks_obtained if s.id in marks else None,
@@ -93,7 +119,17 @@ def _save_marks(db: Session, p: Principal, body: MarksIn, request: Request) -> d
     if locked and not p.has_role("super_admin"):
         raise HTTPException(409, "Marks are locked for this exam. Submit a correction request instead.")
     # The admin may change anything, even after approval; each such change is kept in the audit log with a reason.
-    reason = body.reason or ("Admin edit after marks were approved" if locked else "")
+    reason = body.reason.strip()
+    if locked and not reason:
+        changed = False
+        for e in body.entries:
+            m = db.scalar(select(Mark).where(Mark.assessment_id == a.id, Mark.student_id == e.student_id, Mark.subject_id == body.subject_id))
+            cur = (m.marks_obtained, m.is_absent) if m else (None, False)
+            if cur != ((None if e.is_absent else e.marks_obtained), e.is_absent):
+                changed = True
+                break
+        if changed:
+            raise HTTPException(422, f"These marks are already {a.status}. Please give a reason for the change.")
     office = p.can("exams:write")
     sch = db.scalar(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id, ExamSchedule.grade_id == sec.grade_id,
                                                ExamSchedule.subject_id == body.subject_id))
