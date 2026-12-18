@@ -116,8 +116,10 @@ def test_payroll_with_lop_and_configurable_deductions(client, school):
                                                               "deductions": [{"name": "PF", "percent_of_basic": 12}, {"name": "PT", "amount": 200}]})
     client.post("/api/attendance/staff/mark", headers=hr, json={"date": "2026-07-06", "records": [{"staff_id": sid, "status": "absent"}]})
     client.post("/api/attendance/staff/mark", headers=hr, json={"date": "2026-07-07", "records": [{"staff_id": sid, "status": "half_day"}]})
+    assert client.post("/api/hr/staff", headers=hr, json={"first_name": "Owner", "last_name": "Director", "designation": "Director", "staff_type": "non_teaching"}).status_code in (200, 201)
     run = client.post("/api/hr/payroll/runs", headers=h, json={"year": 2026, "month": 7, "working_days": 25}).json()
     assert run["items"] == 1
+    assert "Owner Director" not in run["staff_without_salary_structure"]
     detail = client.get(f"/api/hr/payroll/runs/{run['id']}", headers=h).json()
     it = detail["items"][0]
     # LOP 1.5 of 25 days → factor 0.94

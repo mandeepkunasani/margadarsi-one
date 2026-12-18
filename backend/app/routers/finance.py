@@ -515,6 +515,9 @@ class RunIn(BaseModel):
     working_days: int | None = Field(default=None, ge=1, le=31)
 
 
+UNSALARIED_DESIGNATIONS = {"chairman", "chairman & founder", "founder", "director", "founder / director", "correspondent"}
+
+
 @hr.post("/payroll/runs", summary="Generate (or regenerate a draft) payroll run from salary structures + staff attendance")
 def generate_run(body: RunIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:write"))):
     run = db.scalar(select(PayrollRun).where(PayrollRun.year == body.year, PayrollRun.month == body.month))
@@ -535,7 +538,9 @@ def generate_run(body: RunIn, request: Request, db: Session = Depends(get_db), p
     for st in db.scalars(select(Staff).where(Staff.employment_status.in_(["active", "on_leave"]), Staff.is_archived.is_(False))):
         c = compute_payslip(db, st, body.year, body.month, wd)
         if not c:
-            missing.append(st.full_name)
+            # The school's owners (chairman, founder, directors) don't draw a salary, so they aren't listed as missing one.
+            if (st.designation or "").strip().lower() not in UNSALARIED_DESIGNATIONS:
+                missing.append(st.full_name)
             continue
         db.add(PayrollItem(run_id=run.id, staff_id=st.id, **c))
         tg += c["gross"]

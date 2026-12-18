@@ -57,6 +57,10 @@ def test_full_school_workflow(client, db):
     ok(client.post("/api/transport/route-stops", headers=A, json={"route_id": route["id"], "stop_id": stop["id"], "sequence": 1, "pickup_time": "07:50:00"}))
     ok(client.post("/api/transport/assignments", headers=A, json={"student_id": student_id, "route_id": route["id"], "pickup_stop_id": stop["id"],
                                                                  "drop_stop_id": stop["id"], "academic_year_id": year["id"]}))
+    # public website lists the route and its stops, with no bus, crew or student details
+    pub = client.get("/api/public/routes").json()
+    assert pub == [{"route_number": "R1", "name": "North", "start_location": "", "morning_start": None, "evening_start": None,
+                    "stops": [{"name": "Temple Junction", "pickup_time": "07:50", "drop_time": None}]}]
     dev = client.post("/api/transport/devices", headers=A, json={"device_uid": "TEST-GPS-1", "vehicle_id": bus["id"]}).json()
     # 10. fee invoice
     cats = client.get("/api/fees/categories", headers=A).json()["items"]

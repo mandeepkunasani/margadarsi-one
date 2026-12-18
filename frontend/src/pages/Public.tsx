@@ -32,6 +32,11 @@ function PublicShell({ children }: { children: React.ReactNode }) {
   )
 }
 
+const fmtTime = (hm: string) => {
+  const [h, m] = hm.split(':').map(Number)
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 const STAGES = [
   { icon: '🧸', title: 'Pre-primary', classes: 'LKG and UKG', subjects: ['Telugu', 'English', 'Numbers', 'EVS', 'Rhymes & Stories', 'Art', 'Physical Education'], note: 'Learning through rhymes, stories, drawing and play.' },
   { icon: '✏️', title: 'Primary', classes: 'Classes 1 to 5', subjects: ['Telugu', 'English', 'Hindi', 'Mathematics', 'EVS', 'Computers', 'Art', 'Physical Education'], note: 'Hindi and Computers begin in Class 3.' },
@@ -70,6 +75,9 @@ const PARENT_FEATURES = [
 export function Home() {
   const q = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
   const s = q.data?.school || {}
+  const [showRoutes, setShowRoutes] = useState(false)
+  const [routeQ, setRouteQ] = useState('')
+  const routes = useQuery({ queryKey: ['public-routes'], queryFn: () => api.get('/api/public/routes'), enabled: showRoutes })
   return (
     <PublicShell>
       <section className="relative overflow-hidden bg-gradient-to-br from-brand-800 via-brand-700 to-brand-900 text-white">
@@ -181,8 +189,40 @@ export function Home() {
           <h2 className="text-2xl font-semibold text-brand-800">Safe school transport</h2>
           <p className="mt-2 text-slate-600">School buses cover 23 village routes around Bantumilli, with a pickup each morning and a drop each evening.</p>
           <div className="mt-8 grid gap-5 sm:grid-cols-2 md:grid-cols-4">
-            {TRANSPORT.map(t => <div key={t.title} className="card p-6"><div className="text-3xl">{t.icon}</div><h3 className="mt-2 font-semibold text-brand-800">{t.title}</h3><p className="mt-1 text-sm text-slate-600">{t.text}</p></div>)}
+            {TRANSPORT.map((t, i) => i === 0
+              ? <button key={t.title} type="button" onClick={() => setShowRoutes(v => !v)} aria-expanded={showRoutes}
+                  className={`card p-6 text-left transition hover:shadow-md ${showRoutes ? 'ring-2 ring-brand-600' : ''}`}>
+                  <div className="text-3xl">{t.icon}</div><h3 className="mt-2 font-semibold text-brand-800">{t.title}</h3><p className="mt-1 text-sm text-slate-600">{t.text}</p>
+                  <span className="mt-3 inline-block text-sm font-semibold text-brand-700">{showRoutes ? 'Hide routes ▲' : 'See all routes and stops ▼'}</span>
+                </button>
+              : <div key={t.title} className="card p-6"><div className="text-3xl">{t.icon}</div><h3 className="mt-2 font-semibold text-brand-800">{t.title}</h3><p className="mt-1 text-sm text-slate-600">{t.text}</p></div>)}
           </div>
+          {showRoutes && (
+            <div className="mt-6">
+              {routes.isLoading && <Spinner />}
+              {routes.data && (
+                <>
+                  <input className="input mb-4 max-w-sm" placeholder="Search your village…" value={routeQ} onChange={e => setRouteQ(e.target.value)} />
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {(routes.data as any[]).filter(r => !routeQ.trim() || [r.name, r.start_location, ...r.stops.map((x: any) => x.name)].join(' ').toLowerCase().includes(routeQ.trim().toLowerCase())).map((r: any) => (
+                      <div key={r.route_number} className="card p-5">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <h3 className="text-lg font-semibold text-brand-800">{r.name}</h3>
+                          <span className="text-xs text-slate-500">{r.stops.length} stops</span>
+                        </div>
+                        {(r.morning_start || r.evening_start) && <p className="mt-1 text-xs text-slate-500">{r.morning_start && <>Morning pickup from {fmtTime(r.morning_start)}</>}{r.morning_start && r.evening_start && ' · '}{r.evening_start && <>Evening drop from {fmtTime(r.evening_start)}</>}</p>}
+                        <ol className="mt-3 space-y-1.5 text-sm">
+                          {r.stops.map((x: any, j: number) => (
+                            <li key={j} className="flex items-center justify-between gap-3 border-b border-slate-100 pb-1.5 last:border-0">
+                              <span className="flex items-center gap-2"><span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-100 text-[10px] font-semibold text-brand-800">{j + 1}</span>{x.name}</span>
+                              <span className="whitespace-nowrap text-xs text-slate-500">{x.pickup_time && fmtTime(x.pickup_time)}{x.pickup_time && x.drop_time && ' / '}{x.drop_time && fmtTime(x.drop_time)}</span>
+                            </li>))}
+                        </ol>
+                      </div>))}
+                  </div>
+                  <p className="mt-3 text-xs text-slate-500">Times are morning pickup / evening drop at each stop.</p>
+                </>)}
+            </div>)}
         </div>
       </section>
       <section id="exams" className="mx-auto max-w-6xl px-4 py-14">

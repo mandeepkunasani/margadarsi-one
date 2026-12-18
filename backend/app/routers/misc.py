@@ -477,6 +477,24 @@ def site(db: Session = Depends(get_db)):
                       "buses": db.scalar(select(func.count()).select_from(Vehicle))}}
 
 
+
+@public.get("/routes")
+def public_routes(db: Session = Depends(get_db)):
+    """Bus routes for the website: route names, stops and times only (no vehicles, crew or students)."""
+    from ..models.operations import TransportRoute
+
+    def t(v):
+        return v.strftime("%H:%M") if v else None
+
+    out = []
+    for r in db.scalars(select(TransportRoute).where(TransportRoute.status == "active", TransportRoute.is_archived.is_(False))):
+        out.append({"route_number": r.route_number, "name": r.name, "start_location": r.start_location,
+                    "morning_start": t(r.morning_start), "evening_start": t(r.evening_start),
+                    "stops": [{"name": rs.stop.name, "pickup_time": t(rs.pickup_time), "drop_time": t(rs.drop_time)}
+                              for rs in r.stops if rs.stop and not rs.is_archived]})
+    out.sort(key=lambda x: (int(x["route_number"]) if str(x["route_number"]).isdigit() else 10**6, x["route_number"]))
+    return out
+
 gallery = crud_router(GalleryItem, "/api/website/gallery", "website", search=["title", "album"])
 
 
