@@ -525,9 +525,15 @@ export function StudentsPage() {
   const [view, setView] = useState<number | null>(null)
   const [life, setLife] = useState<any>(null)
   const toast = useToast()
+  const confirm = useConfirm()
   const def = {
     ...RESOURCES.students,
-    rowActions: (r: any) => <><button className="btn-ghost btn-sm" onClick={() => setView(r.id)}>Open</button><button className="btn-ghost btn-sm" onClick={() => setLife(r)}>Promote / transfer</button></>,
+    rowActions: (r: any, refresh?: () => void) => <><button className="btn-ghost btn-sm" onClick={() => setView(r.id)}>Open</button>
+      {['transferred', 'withdrawn', 'alumni'].includes(r.status)
+        ? <button className="btn-ghost btn-sm text-emerald-700" onClick={async () => {
+            if (!(await confirm({ title: `Undo for ${r.full_name}?`, message: `${r.full_name} becomes active again in ${r.section_label || 'the same class'} with the same roll number. Any transfer certificate issued is cancelled.` }))) return
+            try { const x = await api.post(`/api/students/${r.id}/undo-exit`, {}); toast('success', `${r.full_name} is active again in ${x.section}`); refresh?.() } catch (e: any) { toast('error', e.message) } }}>Undo {r.status === 'alumni' ? 'passed out' : r.status === 'withdrawn' ? 'withdrawal' : 'transfer'}</button>
+        : <button className="btn-ghost btn-sm" onClick={() => setLife(r)}>Promote / transfer</button>}</>,
     headerActions: () => <><Link className="btn-ghost" to="/admissions/import">Import</Link><button className="btn-ghost" onClick={() => download('/api/students/id-cards.pdf', undefined, true)}>ID cards</button></>,
   }
   return <>
@@ -536,7 +542,7 @@ export function StudentsPage() {
     <Modal open={!!life} title={`Lifecycle — ${life?.full_name}`} onClose={() => setLife(null)}>
       <RecordForm fields={[{ name: 'action', label: 'Action', type: 'select', required: true, options: [['promote', 'Promote to next class'], ['section_change', 'Change section'], ['transfer', 'Transfer out (TC issued)'], ['withdraw', 'Withdraw'], ['alumni', 'Mark as alumni (passed out)']] },
         { name: 'to_section_id', label: 'To section (promote / change)', type: 'ref', ref: { url: '/api/academics/sections?page_size=500', label: (x: any) => x.label } }, { name: 'notes', label: 'Notes', type: 'textarea' }]}
-        initial={{}} onSubmit={async d => { await api.post('/api/students/lifecycle', { ...d, student_ids: [life.id] }); toast('success', 'Updated and recorded in history'); setLife(null) }} />
+        initial={{}} onSubmit={async d => { await api.post('/api/students/lifecycle', { ...d, student_ids: [life.id] }); toast('success', d.action === 'transfer' ? 'Transferred. If this was a mistake, use Undo transfer on the student row.' : 'Updated and recorded in history'); setLife(null) }} />
     </Modal>
   </>
 }

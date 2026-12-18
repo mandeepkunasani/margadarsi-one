@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
 from ..crud import crud_router
@@ -35,7 +35,8 @@ def _student_save(db: Session, p, s: Student, data: dict, is_new: bool):
             raise HTTPException(422, "Section not found")
         if not s.academic_year_id:
             s.academic_year_id = sec.academic_year_id
-        if is_new or "section_id" in data:
+        moved = is_new or sa_inspect(s).attrs.section_id.history.has_changes()
+        if moved:  # staying in (or returning to) one's own section never needs a new seat
             count = db.scalar(select(func.count()).select_from(Student).where(
                 Student.section_id == sec.id, Student.status == "active", Student.id != (s.id or 0)))
             if count >= sec.capacity:
@@ -184,6 +185,36 @@ def lifecycle(body: LifecycleIn, request: Request, db: Session = Depends(get_db)
           reason=body.notes, request=request)
     db.commit()
     return {"ok": True, "updated": len(done)}
+
+
+class UndoIn(BaseModel):
+    notes: str = ""
+
+
+@router.post("/{student_id}/undo-exit", summary="Undo a transfer, withdrawal or alumni mark: back to the same class and roll number")
+def undo_exit(student_id: int, body: UndoIn, request: Request, db: Session = Depends(get_db),
+              p: Principal = Depends(require("students:write"))):
+    s = db.get(Student, student_id)
+    if not s:
+        raise HTTPException(404, "Student not found")
+    if s.status not in ("transferred", "withdrawn", "alumni"):
+        raise HTTPException(400, "This student is not marked as transferred, withdrawn or passed out.")
+    before = s.status
+    s.status = "active"  # their own seat: the section limit does not apply
+    revoked = 0
+    if before == "transferred":
+        from ..models import Certificate
+        for c in db.scalars(select(Certificate).where(Certificate.student_id == s.id, Certificate.kind == "transfer",
+                                                      Certificate.revoked.is_(False))):
+            c.revoked, c.revoke_reason = True, "Transfer undone"
+            revoked += 1
+    db.add(StudentHistory(student_id=s.id, event=f"{before}_undone", academic_year_id=s.academic_year_id,
+                          from_section_id=s.section_id, to_section_id=s.section_id,
+                          notes=body.notes or "Undone; back in the same class", performed_by=p.id))
+    audit(db, p, f"{before}_undone", "students", s.id, before={"status": before}, after={"status": "active"},
+          reason=body.notes, request=request)
+    db.commit()
+    return {"ok": True, "status": "active", "certificates_cancelled": revoked, "section": s.section.label if s.section else ""}
 
 
 @router.post("/{section_id}/assign-rolls", summary="Assign roll numbers alphabetically within a section")
