@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, download, fmtDate, qs, today } from '../api'
 import { useAuth } from '../auth'
-import { Card, Empty, ErrorBox, Field, PageHeader, Spinner, useToast } from '../components/ui'
+import { Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, useToast } from '../components/ui'
 
 type Spot = { lat?: number; lng?: number; accuracy?: number; error?: string }
 
@@ -24,6 +24,7 @@ const STATE: Record<string, [string, string]> = {
   approved: ['Present', 'bg-emerald-100 text-emerald-800'], pending: ['Waiting for approval', 'bg-amber-100 text-amber-800'],
   rejected: ['Not accepted', 'bg-red-100 text-red-700'], missed: ['Missed', 'bg-red-50 text-red-600'],
   now: ['On now', 'bg-sky-100 text-sky-800'], upcoming: ['Later', 'bg-slate-100 text-slate-500'],
+  absent: ['Absent', 'bg-red-100 text-red-700'], leave: ['On leave', 'bg-violet-100 text-violet-800'],
 }
 const Pill = ({ s }: { s: string }) => { const [t, c] = STATE[s] || [s, 'bg-slate-100'] ; return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${c}`}>{t}</span> }
 const LOC_NOTE = 'Your location is checked only at the moment you mark attendance. It is not tracked, and only your distance from school is kept.'
@@ -147,9 +148,46 @@ export function StaffAttendanceBoard() {
   )
 }
 
+type Target = { staff_id: number; name: string; period_id?: number; label: string; teacher: boolean }
+
+function MarkModal({ t, on, onClose, onDone }: { t: Target | null; on: string; onClose: () => void; onDone: () => void }) {
+  const [status, setStatus] = useState('present')
+  const [whole, setWhole] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const toast = useToast()
+  const save = async () => {
+    if (!t) return
+    if (reason.trim().length < 3) { setErr('Write a short reason, at least 3 letters.'); return }
+    setBusy(true); setErr('')
+    try {
+      const r = await api.post('/api/staff-checkins/mark', { staff_id: t.staff_id, on_date: on, status, reason,
+        period_id: t.period_id && !whole ? t.period_id : null })
+      const word = status === 'present' ? 'present' : status === 'absent' ? 'absent' : 'on leave'
+      toast('success', `Saved: ${r.name} marked ${word}${t.period_id && !whole ? ' for this period' : ' for the whole day'}`)
+      setReason(''); setWhole(false); setStatus('present'); onDone(); onClose()
+    } catch (e: any) { setErr(e.message || 'Could not save. Check your connection and try again.') } finally { setBusy(false) }
+  }
+  return (
+    <Modal open={!!t} title={t ? `Mark ${t.name}` : ''} onClose={onClose}>
+      {t && <div className="space-y-3 text-sm">
+        <div className="text-slate-600">{fmtDate(on)} · {t.period_id && !whole ? t.label : 'Whole day'}</div>
+        <div className="grid grid-cols-3 gap-2">{[['present', '✓ Present'], ['absent', '✗ Absent'], ['leave', '🏖️ Leave']].map(([k, l]) =>
+          <button key={k} type="button" className={status === k ? 'btn-primary' : 'btn-ghost'} onClick={() => setStatus(k)}>{l}</button>)}</div>
+        {t.period_id && t.teacher && <label className="flex items-center gap-2"><input type="checkbox" checked={whole} onChange={e => setWhole(e.target.checked)} /> Apply to all their periods today</label>}
+        <Field label="Reason (kept in the record)"><input className="input" value={reason} placeholder="For example: taught the class, scanner not working" onChange={e => setReason(e.target.value)} /></Field>
+        {err && <div className="rounded-lg bg-red-50 p-2 text-red-700">{err}</div>}
+        <button className="btn-primary w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>}
+    </Modal>
+  )
+}
+
 function Grid({ on }: { on: string }) {
   const q = useQuery({ queryKey: ['checkin-grid', on], queryFn: () => api.get('/api/staff-checkins/grid' + qs({ on })), refetchInterval: 60000 })
   const [find, setFind] = useState('')
+  const [target, setTarget] = useState<Target | null>(null)
   if (q.isLoading) return <Spinner />
   if (q.error) return <ErrorBox error={q.error} />
   const g = q.data
@@ -161,9 +199,13 @@ function Grid({ on }: { on: string }) {
     const p = r.periods.find((x: any) => x.period_id === pid)
     if (!p) return <td key={pid} className="border-l border-slate-100 p-1 text-center text-slate-300">·</td>
     const c = { approved: 'bg-emerald-100 text-emerald-800', pending: 'bg-amber-100 text-amber-800', missed: 'bg-red-100 text-red-700',
-      rejected: 'bg-red-100 text-red-700', now: 'bg-sky-100 text-sky-800', upcoming: 'bg-slate-50 text-slate-400' }[p.state as string]
-    return <td key={pid} className="border-l border-slate-100 p-1"><div className={`rounded px-1 py-0.5 text-center text-[10px] leading-tight ${c}`} title={`${p.subject} · ${STATE[p.state]?.[0]}${p.at ? ' · ' + p.at : ''}`}>
-      {p.class.replace('Class ', '')}<br />{p.state === 'approved' ? (p.method === 'manual' ? '✓ manual' : `✓ ${p.at}`) : STATE[p.state]?.[0]}</div></td>
+      rejected: 'bg-red-100 text-red-700', now: 'bg-sky-100 text-sky-800', upcoming: 'bg-slate-50 text-slate-400',
+      absent: 'bg-red-100 text-red-700', leave: 'bg-violet-100 text-violet-800' }[p.state as string]
+    const how = p.method === 'manual' ? '✓ manual' : p.method === 'admin' ? '✓ marked' : p.method === 'register' ? '✓ register' : `✓ ${p.at}`
+    return <td key={pid} className="border-l border-slate-100 p-1"><button type="button" className={`w-full rounded px-1 py-0.5 text-center text-[10px] leading-tight ${c}`}
+      title={`${p.subject} · ${STATE[p.state]?.[0]}${p.at ? ' · ' + p.at : ''} · tap to mark`}
+      onClick={() => setTarget({ staff_id: r.staff_id, name: r.name, period_id: pid, label: `Period ${p.period} · ${p.class} · ${p.subject}`, teacher: true })}>
+      {p.class.replace('Class ', '')}<br />{p.state === 'approved' ? how : STATE[p.state]?.[0]}</button></td>
   }
   return (
     <div className="space-y-4">
@@ -172,12 +214,16 @@ function Grid({ on }: { on: string }) {
           ['Other staff checked in', `${g.totals.staff_checked_in} of ${g.totals.staff}`]].map(([l, v]) =>
           <div key={l as string} className="card p-3"><div className="text-xs text-slate-500">{l}</div><div className="text-xl font-bold">{v}</div></div>)}
       </div>
+      <div className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">To mark someone yourself, tap a period box or a <b>Mark</b> button, choose Present, Absent or Leave, write a reason and press Save. It counts straight away, no request needed.</div>
       <input className="input" placeholder="Search a name" value={find} onChange={e => setFind(e.target.value)} />
+      <MarkModal t={target} on={on} onClose={() => setTarget(null)} onDone={() => q.refetch()} />
       <Card title="Teachers, period by period">
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead><tr className="text-xs text-slate-500"><th className="p-1 text-left">Teacher</th>{g.periods.map((p: any) => <th key={p.id} className="p-1">P{p.number}<div className="font-normal">{p.time.split('–')[0]}</div></th>)}<th className="p-1">Done</th></tr></thead>
           <tbody>{t.map((r: any) => <tr key={r.staff_id} className="border-t border-slate-100">
-            <td className="whitespace-nowrap p-1 font-medium">{r.name}</td>{g.periods.map((p: any) => cell(r, p.id))}
+            <td className="whitespace-nowrap p-1 font-medium">{r.name}
+              <button className="ml-1 rounded bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-700" onClick={() => setTarget({ staff_id: r.staff_id, name: r.name, label: 'Whole day', teacher: true })}>Mark</button>
+              {r.day_status && <span className="ml-1 text-[10px] text-slate-500">{r.day_status.replace('_', ' ')}</span>}</td>{g.periods.map((p: any) => cell(r, p.id))}
             <td className="p-1 text-center text-xs font-semibold">{r.attended}/{r.scheduled}</td></tr>)}</tbody>
         </table></div>
         {!t.length && <Empty title="No teachers with periods on this day" />}
@@ -186,8 +232,9 @@ function Grid({ on }: { on: string }) {
         <div className="divide-y divide-slate-100">{o.map((r: any) => (
           <div key={r.staff_id} className="flex items-center gap-3 py-1.5 text-sm">
             <div className="flex-1">{r.name} <span className="text-xs text-slate-500">· {r.role}</span></div>
-            {r.office.at && <span className="text-xs text-slate-500">{r.office.method === 'manual' ? 'manual' : 'scanned'} {r.office.at}</span>}
+            {(r.office.at || r.office.method) && <span className="text-xs text-slate-500">{({ manual: 'manual', admin: 'marked', register: 'register', scan: 'scanned' } as any)[r.office.method] || ''} {r.office.at || ''}</span>}
             <Pill s={r.office.state === 'upcoming' ? 'upcoming' : r.office.state} />
+            <button className="btn-ghost btn-sm" onClick={() => setTarget({ staff_id: r.staff_id, name: r.name, label: 'Whole day', teacher: false })}>Mark</button>
           </div>))}</div>
       </Card>
     </div>

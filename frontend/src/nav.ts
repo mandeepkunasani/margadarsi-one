@@ -192,7 +192,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/library', label: 'Circulation', icon: '📖' }, { to: '/library/books', label: 'Catalogue', icon: '📚' }, ...COMMON_END,
   ],
   hr: [
-    { to: '/hr/staff', label: 'Staff directory', icon: '🧑‍🏫' }, { to: '/hr/import', label: 'Import staff', icon: '⬆️' }, { to: '/hr/attendance', label: 'Staff attendance', icon: '✔️' },
+    { to: '/hr/staff', label: 'Staff directory', icon: '🧑‍🏫' }, { to: '/hr/import', label: 'Import staff', icon: '⬆️' }, { to: '/hr/attendance', label: 'Staff day register', icon: '✔️' },
     { to: '/hr/attendance-records', label: 'Attendance records', icon: '🗂️' }, { to: '/leave', label: 'Leave', icon: '🏖️' },
     { to: '/accounts/salary', label: 'Salary structures', icon: '📑' }, { to: '/accounts/payroll', label: 'Payroll', icon: '🧮' }, ...COMMON_END,
   ],

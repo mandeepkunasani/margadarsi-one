@@ -126,3 +126,33 @@ def test_leaders_set_their_own_id_photo(client, school):
     adm = next(c for c in cards if c["role"] == "Administrator")
     assert client.put(f"/api/profiles/users/{adm['user_id']}/photo", headers=admin, json={"url": url}).status_code == 200
     assert client.get("/api/id-cards/students", headers=admin, params={"section_id": school["s10"].id}).status_code == 200
+
+
+def test_approvers_mark_directly_and_register_shows(client, school, day, db):
+    admin, teacher = login(client, "admin"), login(client, "teacher")
+    t, drv = school["teacher"], school["driver"]
+    # teachers can't mark others
+    assert client.post("/api/staff-checkins/mark", headers=teacher, json={"staff_id": t.id, "status": "present", "reason": "came"}).status_code == 403
+    # one period present, no request needed
+    r = client.post("/api/staff-checkins/mark", headers=admin, json={"staff_id": t.id, "status": "present", "period_id": day["p1"].id, "reason": "Saw in class"})
+    assert r.status_code == 200 and r.json()["updated"] == 1, r.text
+    g = client.get("/api/staff-checkins/grid", headers=admin).json()
+    row = next(x for x in g["teachers"] if x["staff_id"] == t.id)
+    assert [p["state"] for p in row["periods"]] == ["approved", "upcoming"] and row["periods"][0]["method"] == "admin"
+    assert db.query(StaffAttendance).filter_by(staff_id=t.id).one().status == "present"
+    # whole day on leave covers every period and the payroll register
+    r = client.post("/api/staff-checkins/mark", headers=admin, json={"staff_id": t.id, "status": "leave", "reason": "Family function"})
+    assert r.status_code == 200
+    row = next(x for x in client.get("/api/staff-checkins/grid", headers=admin).json()["teachers"] if x["staff_id"] == t.id)
+    assert [p["state"] for p in row["periods"]] == ["leave", "leave"]
+    db.expire_all()
+    assert db.query(StaffAttendance).filter_by(staff_id=t.id).one().status == "leave"
+    # a future day and a too-short reason are refused
+    assert client.post("/api/staff-checkins/mark", headers=admin, json={"staff_id": t.id, "status": "present", "on_date": "2026-12-20", "reason": "x"}).status_code == 422
+    assert client.post("/api/staff-checkins/mark", headers=admin, json={"staff_id": t.id, "status": "present", "on_date": "2026-12-15", "reason": "early"}).status_code == 400
+    # the HR day register now shows on the new board too
+    assert client.post("/api/attendance/staff/mark", headers=admin, json={"date": "2026-12-14", "records": [{"staff_id": drv.id, "status": "present"}]}).status_code == 200
+    other = next(x for x in client.get("/api/staff-checkins/grid", headers=admin).json()["others"] if x["staff_id"] == drv.id)
+    assert other["office"]["state"] == "approved" and other["office"]["method"] == "register"
+    m = next(x for x in client.get("/api/staff-checkins/month", headers=admin, params={"year": 2026, "month": 12}).json()["rows"] if x["staff_id"] == drv.id)
+    assert m["attended"] >= 1

@@ -274,14 +274,29 @@ def manual(body: ManualIn, request: Request, db: Session = Depends(get_db), p: P
     return _row(c, st, secs, subs, pers)
 
 
-def _staff_day(db: Session, st: Staff, d: date, checks: list[StaffCheckin], secs, subs, pers, now: datetime) -> dict:
-    """One staff member's day: each timetable period with its status, plus the office check-in."""
+REG_STATE = {"present": "approved", "late": "approved", "half_day": "approved", "absent": "absent", "leave": "leave"}
+
+
+def _reg(att: StaffAttendance | None) -> str:
+    """The state the day register gives, when it was marked by hand (not copied from scans)."""
+    if not att or (att.remarks or "").startswith(MARK):
+        return ""
+    return REG_STATE.get(att.status, "")
+
+
+def _staff_day(db: Session, st: Staff, d: date, checks: list[StaffCheckin], secs, subs, pers, now: datetime,
+               att: StaffAttendance | None = None) -> dict:
+    """One staff member's day: each timetable period with its status, plus the office check-in.
+    Where nobody scanned, the day register (marked by an approver or the HR register) fills the gap."""
     out = []
+    reg = _reg(att)
     for te, per in day_periods(db, st.id, d) if st.staff_type == "teaching" else []:
         c = next((x for x in checks if x.period_id == per.id and x.status != "rejected"), None) or \
             next((x for x in checks if x.period_id == per.id), None)
         if c:
             state = c.status
+        elif reg:
+            state = reg
         elif d < now.date() or (d == now.date() and now.time() > per.end_time):
             state = "missed"
         elif d == now.date() and now.time() >= per.start_time:
@@ -290,13 +305,16 @@ def _staff_day(db: Session, st: Staff, d: date, checks: list[StaffCheckin], secs
             state = "upcoming"
         out.append({"period_id": per.id, "period": per.number, "time": f"{_hm(per.start_time)}–{_hm(per.end_time)}",
                     "class": secs.get(te.section_id, ""), "subject": subs.get(te.subject_id, ""), "state": state,
-                    "checkin_id": c.id if c else None, "method": c.method if c else "", "at": c.at_time if c else ""})
+                    "checkin_id": c.id if c else None, "method": c.method if c else ("register" if reg else ""),
+                    "at": c.at_time if c else ""})
     office = next((x for x in checks if x.place == "office" and x.status != "rejected"), None) or \
         next((x for x in checks if x.place == "office"), None)
     done = sum(1 for x in out if x["state"] == "approved")
     return {"staff_id": st.id, "name": st.full_name, "role": staff_role(st), "periods": out,
             "office": {"state": office.status, "checkin_id": office.id, "method": office.method, "at": office.at_time} if office else
+            {"state": reg, "method": "register"} if reg else
             {"state": "missed" if d < now.date() or now.hour >= 12 else "upcoming"},
+            "day_status": att.status if att else "",
             "attended": done, "scheduled": len(out), "pending": sum(1 for x in out if x["state"] == "pending"),
             "missed": sum(1 for x in out if x["state"] == "missed")}
 
@@ -312,7 +330,8 @@ def mine(on: date | None = None, db: Session = Depends(get_db), p: Principal = D
     recent = db.scalars(select(StaffCheckin).where(StaffCheckin.staff_id == st.id, StaffCheckin.is_archived.is_(False))
                         .order_by(StaffCheckin.on_date.desc(), StaffCheckin.id.desc()).limit(40)).all()
     g = geo(db)
-    return {"date": d.isoformat(), "holiday": is_holiday(db, d), "day": _staff_day(db, st, d, list(checks), secs, subs, pers, now),
+    att = db.scalar(select(StaffAttendance).where(StaffAttendance.staff_id == st.id, StaffAttendance.date == d))
+    return {"date": d.isoformat(), "holiday": is_holiday(db, d), "day": _staff_day(db, st, d, list(checks), secs, subs, pers, now, att),
             "recent": [_row(c, st, secs, subs, pers) for c in recent], "teacher": st.staff_type == "teaching",
             "location_check": g["set"], "radius_m": g["radius_m"]}
 
@@ -366,6 +385,64 @@ class DecideAllIn(BaseModel):
     ids: list[int] | None = None
 
 
+class MarkIn(BaseModel):
+    staff_id: int
+    on_date: date | None = None
+    status: str = Field(pattern="^(present|absent|leave)$")
+    period_id: int | None = None  # one period; leave out for the whole day
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/mark", summary="Mark a staff member present, absent or on leave for a period or the whole day (approvers, no request needed)")
+def mark(body: MarkIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require(APPROVE))):
+    st = db.get(Staff, body.staff_id)
+    if not st or st.is_archived:
+        raise HTTPException(404, "Staff member not found")
+    now = now_local()
+    d = body.on_date or now.date()
+    if d > now.date():
+        raise HTTPException(400, "Attendance can't be marked for a future day.")
+    off = is_holiday(db, d)
+    if off:
+        raise HTTPException(400, f"That day was not a school day ({off}).")
+    periods = day_periods(db, st.id, d) if st.staff_type == "teaching" else []
+    if body.period_id:
+        hit = next((r for r in periods if r[1].id == body.period_id), None)
+        if not hit:
+            raise HTTPException(400, "That period isn't on their timetable for that day.")
+        targets = [("class", hit[1].id, hit[0].section_id, hit[0].subject_id)]
+    else:
+        targets = [("class", per.id, te.section_id, te.subject_id) for te, per in periods] + [("office", None, None, None)]
+    state = {"present": "approved", "absent": "absent", "leave": "leave"}[body.status]
+    stamp = now.strftime("%Y-%m-%d %H:%M")
+    reason = body.reason.strip()
+    changed = []
+    for place, pid, sid, subj in targets:
+        c = _existing(db, st.id, d, place, pid)
+        if not c:
+            c = StaffCheckin(staff_id=st.id, on_date=d, at_time=now.strftime("%H:%M") if d == now.date() else "", method="admin",
+                             place=place, section_id=sid, period_id=pid, subject_id=subj, location="by_approver", reason=reason)
+            db.add(c)
+        elif c.status == state:
+            continue
+        c.status, c.decided_by, c.decided_at, c.decision_note = state, p.id, stamp, reason
+        changed.append(pid or "day")
+    db.flush()
+    row = db.scalar(select(StaffAttendance).where(StaffAttendance.staff_id == st.id, StaffAttendance.date == d))
+    if body.period_id:
+        _sync_attendance(db, st.id, d)
+    else:  # whole day: the day register (used by payroll) says the same
+        if not row:
+            row = StaffAttendance(staff_id=st.id, date=d, status=body.status)
+            db.add(row)
+        row.status, row.late, row.remarks = body.status, False, f"Marked by approver: {reason}"[:250]
+    audit(db, p, "staff_attendance_mark", "staff_checkins", st.id,
+          after={"date": d.isoformat(), "status": body.status, "period_id": body.period_id, "count": len(changed)},
+          reason=reason, request=request)
+    db.commit()
+    return {"ok": True, "updated": len(changed), "status": body.status, "date": d.isoformat(), "name": st.full_name}
+
+
 @router.post("/approve-all", summary="Accept every waiting entry for a day (or the ones listed)")
 def approve_all(body: DecideAllIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require(APPROVE))):
     q = select(StaffCheckin).where(StaffCheckin.on_date == body.on, StaffCheckin.status == "pending", StaffCheckin.is_archived.is_(False))
@@ -417,7 +494,8 @@ def grid(on: date | None = None, db: Session = Depends(get_db), p: Principal = D
     by: dict[int, list] = {}
     for c in checks:
         by.setdefault(c.staff_id, []).append(c)
-    rows = [_staff_day(db, s, d, by.get(s.id, []), secs, subs, pers, now) for s in _active_staff(db)]
+    att = {a.staff_id: a for a in db.scalars(select(StaffAttendance).where(StaffAttendance.date == d))}
+    rows = [_staff_day(db, s, d, by.get(s.id, []), secs, subs, pers, now, att.get(s.id)) for s in _active_staff(db)]
     periods = sorted([x for x in pers.values() if not x.is_break], key=lambda x: x.start_time)
     teachers = [r for r in rows if r["role"] in ("Teacher", "Headmaster") and r["scheduled"]]
     others = [r for r in rows if r not in teachers]
@@ -462,9 +540,17 @@ def month(year: int, month: int, db: Session = Depends(get_db), p: Principal = D
                 sched += n
             got = sum(1 for c in mine if c.place == "class" and c.status == "approved")
             pend = sum(1 for c in mine if c.status == "pending")
+            scanned_days = {c.on_date for c in mine if c.place == "class"}
+            for x in att:  # days marked present by hand with no scans count every period of that day
+                if x.staff_id == s.id and x.date in school_days and x.date not in scanned_days and _reg(x) == "approved":
+                    got += per_dow.get((s.id, x.date.weekday()), 0) if x.date != now.date() else sum(
+                        1 for e in tt if e.staff_id == s.id and e.day_of_week == x.date.weekday()
+                        and pers.get(e.period_id) and pers[e.period_id].end_time < now.time())
         else:
             sched = len(school_days)
-            got = len({c.on_date for c in mine if c.place == "office" and c.status == "approved"})
+            got_days = {c.on_date for c in mine if c.place == "office" and c.status == "approved"}
+            got_days |= {x.date for x in att if x.staff_id == s.id and x.date in school_days and _reg(x) == "approved"}
+            got = len(got_days)
             pend = sum(1 for c in mine if c.status == "pending")
         a = [x for x in att if x.staff_id == s.id]
         out.append({"staff_id": s.id, "name": s.full_name, "role": staff_role(s), "unit": "periods" if teacher else "days",
@@ -473,7 +559,7 @@ def month(year: int, month: int, db: Session = Depends(get_db), p: Principal = D
                     "days_present": sum(1 for x in a if x.status in ("present", "late", "half_day")),
                     "days_leave": sum(1 for x in a if x.status == "leave"),
                     "by_scan": sum(1 for c in mine if c.method == "scan" and c.status == "approved"),
-                    "by_manual": sum(1 for c in mine if c.method == "manual" and c.status == "approved")})
+                    "by_manual": sum(1 for c in mine if c.method in ("manual", "admin") and c.status == "approved")})
     return {"year": year, "month": month, "school_days": len(school_days), "rows": out}
 
 

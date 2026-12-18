@@ -110,13 +110,14 @@ export function StaffAttendanceRegister() {
   useEffect(() => { if (q.data) setRows(q.data.map((r: any) => ({ ...r, status: r.status || 'present' }))) }, [q.data])
   return (
     <div>
-      <PageHeader title="Staff attendance" subtitle="Feeds loss-of-pay in payroll." actions={<input type="date" className="input w-40" value={on} max={today()} onChange={e => setOn(e.target.value)} />} />
+      <PageHeader title="Staff day register" subtitle="Whole-day marks for payroll. These also show on the Staff attendance board." actions={<input type="date" className="input w-40" value={on} max={today()} onChange={e => setOn(e.target.value)} />} />
+      <div className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">To mark a teacher period by period, use <Link to="/staff-attendance" className="font-semibold underline">Staff attendance</Link> and tap a period box.</div>
       <div className="card">{q.isLoading ? <Spinner /> : <>
         <SimpleTable rows={rows} columns={[{ key: 'name', label: 'Staff' }, { key: 'designation', label: 'Designation' },
           { key: 'status', label: 'Status', render: r => <select className="input w-36" value={r.status} onChange={e => setRows(rs => rs.map(x => x.staff_id === r.staff_id ? { ...x, status: e.target.value } : x))}>{STATUS.map(([s]) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select> },
           { key: 'late', label: 'Late', render: r => <input type="checkbox" checked={r.late} onChange={e => setRows(rs => rs.map(x => x.staff_id === r.staff_id ? { ...x, late: e.target.checked } : x))} /> },
           { key: 'early', label: 'Left early', render: r => <input type="checkbox" checked={r.early_departure} onChange={e => setRows(rs => rs.map(x => x.staff_id === r.staff_id ? { ...x, early_departure: e.target.checked } : x))} /> }]} />
-        <div className="border-t p-3 text-right"><button className="btn-primary" onClick={async () => { await api.post('/api/attendance/staff/mark', { date: on, records: rows }); toast('success', 'Saved'); q.refetch() }}>Save</button></div>
+        <div className="border-t p-3 text-right"><button className="btn-primary" onClick={async () => { try { const r = await api.post('/api/attendance/staff/mark', { date: on, records: rows }); toast('success', `Saved for ${r.count} staff`); q.refetch() } catch (e: any) { toast('error', e.message || 'Could not save') } }}>Save</button></div>
       </>}</div>
     </div>
   )
