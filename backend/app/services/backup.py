@@ -42,7 +42,7 @@ def make_backup(db: Session, kind: str = "nightly", user_id: int | None = None):
             tables += 1
             cols = [c.name for c in t.columns]
             gz.write((json.dumps({"$table": t.name, "columns": cols}) + "\n").encode())
-            res = conn.execution_options(stream_results=True).execute(t.select())
+            res = conn.execute(t.select().execution_options(stream_results=True))
             for chunk in res.partitions(2000):
                 for r in chunk:
                     gz.write((json.dumps(list(r), default=_enc, separators=(",", ":")) + "\n").encode())

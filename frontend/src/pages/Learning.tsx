@@ -549,11 +549,9 @@ export function InsightsPage() {
 export function FeedbackPage() {
   const { hasRole } = useAuth()
   const leader = hasRole(...LEADERS)
-  const [tab, setTab] = useState(leader ? 'all' : 'send')
   return <div className="space-y-4">
-    <PageHeader title="Feedback box" subtitle="Send a suggestion, a complaint or a word of praise to the school. You can choose to stay anonymous." />
-    {leader && <Tabs tabs={[{ key: 'all', label: 'All feedback' }, { key: 'send', label: 'Send feedback' }]} value={tab} onChange={setTab} />}
-    {tab === 'all' && leader ? <AllFeedback /> : <SendFeedback />}
+    <PageHeader title="Complaints and feedback" subtitle={leader ? 'Complaints, suggestions and praise from parents, students and staff. Write how each was resolved and close it; the sender sees your note.' : 'Send a complaint, a suggestion or a word of praise to the school. You can choose to stay anonymous.'} />
+    {leader ? <AllFeedback /> : <SendFeedback />}
   </div>
 }
 
@@ -605,11 +603,11 @@ function AllFeedback() {
         <div className="text-xs text-slate-500">{open.kind} · {open.category} · from {open.from_name} ({open.from_role}) · {fmtDateTime(open.created_at)}</div>
         <p className="whitespace-pre-line text-sm">{open.body}</p>
         {open.anonymous ? <p className="text-xs text-slate-500">Sent anonymously, so a reply can't reach the sender.</p> :
-          <Field label="Reply to the sender"><textarea className="input" rows={3} value={open.response || ''} onChange={e => setOpen({ ...open, response: e.target.value })} /></Field>}
+          <Field label="How it was resolved (the sender sees this)"><textarea className="input" rows={3} value={open.response || ''} onChange={e => setOpen({ ...open, response: e.target.value })} /></Field>}
         {open.handled_by_name && <p className="text-xs text-slate-500">Last handled by {open.handled_by_name}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <button className="btn-secondary" onClick={() => save({ status: 'in_progress', response: open.response ?? '' })}>Mark being looked at</button>
-          <button className="btn-primary" onClick={() => save({ status: 'closed', response: open.response ?? '' })}>Close</button>
+          <button className="btn-primary" onClick={() => save({ status: 'closed', response: open.response ?? '' })}>Resolve and close</button>
         </div>
       </div>}
     </Modal>

@@ -125,6 +125,8 @@ def test_insights_and_feedback(client, school, db):
     assert len(client.get("/api/learn/feedback/mine", headers=parent).json()) == 1
     assert client.get("/api/learn/feedback", headers=parent).status_code == 403
     admin = login(client, "admin")
+    assert client.post("/api/learn/feedback", headers=admin, json={"subject": "Test", "body": "Leaders don't raise"}).status_code == 403
+    assert client.patch(f"/api/learn/feedback/{fid}", headers=admin, json={"status": "closed", "response": ""}).status_code == 422
     items = client.get("/api/learn/feedback", headers=admin).json()["items"]
     assert {i["from_name"] for i in items} >= {"Anonymous"}
     assert client.patch(f"/api/learn/feedback/{fid}", headers=admin, json={"status": "closed", "response": "Thank you"}).json()["status"] == "closed"

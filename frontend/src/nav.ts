@@ -49,7 +49,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/gallery', label: 'Photo gallery', icon: '🖼️' },
     { to: '/insights', label: 'Results insights', icon: '📈' },
     { to: '/lesson-plans', label: 'Lesson plans', icon: '🗒️' },
-    { to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' },
+    { to: '/feedback', label: 'Complaints & feedback', icon: '📮', section: 'Communication' },
     { to: '/notices/manage', label: 'Announcements', icon: '📢', section: 'Communication' },
     { to: '/comms/parents', label: 'Message parents', icon: '📲', section: 'Communication' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥', section: 'Communication' },
@@ -90,7 +90,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/comms/parents', label: 'Message parents', icon: '📲', section: 'Communication' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥', section: 'Communication' },
     { to: '/principal/events', label: 'Events & holidays', icon: '🎉', section: 'Communication' },
-    { to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' },
+    { to: '/feedback', label: 'Complaints & feedback', icon: '📮', section: 'Communication' },
     { to: '/reports', label: 'Reports', icon: '📊', section: 'Communication' },
     ...COMMON_END.slice(1),
   ],
@@ -254,6 +254,6 @@ export function navFor(roles: string[]): NavItem[] {
   // Every staff member can ask for leave; the headmaster approves it.
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/leave')) out.push({ to: '/leave', label: 'Leave request', icon: '🏖️' })
   // Everyone can send a suggestion or complaint.
-  if (!seen.has('/feedback')) out.push({ to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' })
+  if (!seen.has('/feedback')) out.push({ to: '/feedback', label: 'Complaints & feedback', icon: '📮', section: 'Communication' })
   return out
 }

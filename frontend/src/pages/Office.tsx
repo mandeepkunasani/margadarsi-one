@@ -175,7 +175,7 @@ function SignatureCard({ q }: { q: any }) {
     <Card title="Headmaster's signature">
       <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">This signature is placed on every certificate when it is made, with the words "Digitally signed by Headmaster" and the date. Only the headmaster or the administrator can change it, and each change is recorded.</p>
       {q.isLoading ? <Spinner /> : d.set ? <div className="mb-4">
-        <div className="inline-block rounded-xl border bg-white p-3 dark:border-slate-600"><img src={d.image} alt="Headmaster's signature" className="h-20 max-w-full object-contain" /></div>
+        <div className="keep-light inline-block rounded-xl border bg-white p-3"><img src={d.image} alt="Headmaster's signature" className="h-20 max-w-full object-contain" /></div>
         <div className="mt-1 text-xs text-slate-500">Headmaster {d.name} · set on {fmtDate(d.set_on)}{d.set_by ? ` by ${d.set_by}` : ''}</div>
       </div> : <div className="mb-4 text-sm font-medium text-amber-700">No signature yet. Certificates wait until one is added.</div>}
       <div className="flex flex-wrap gap-2">

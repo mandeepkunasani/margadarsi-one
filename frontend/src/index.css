@@ -109,7 +109,7 @@ html.dark .keep-light img { opacity: 1 }
 }
 .modal-panel { background-clip: padding-box }
 .modal-body { background: inherit }
-.dark .modal-body > div > .flex.justify-end:last-child, .dark .modal-body > div > div:last-child > .flex.justify-end:last-child { border-top-color: rgb(51 65 85); background: rgb(30 41 59) }
+.dark .modal-body > div > .flex.justify-end:last-child, .dark .modal-body > div > div:last-child > .flex.justify-end:last-child { border-top-color: #22385a; background: #12233a }
 @media (min-width: 640px) { .modal-body > div > .flex.justify-end:last-child, .modal-body > div > div:last-child > .flex.justify-end:last-child { margin-left: -1.25rem; margin-right: -1.25rem; padding-left: 1.25rem; padding-right: 1.25rem } }
 /* No page may be wider than the phone. */
 html, body { overflow-x: hidden }

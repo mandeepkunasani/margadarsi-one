@@ -952,13 +952,15 @@ def _role_word(p: Principal) -> str:
 
 @router.post("/feedback")
 def feedback_add(body: FeedbackIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if p.has_role(*FEEDBACK_ADMINS):
+        _403("School leaders resolve complaints. Parents, students and staff raise them from their own portals.")
     if body.kind not in ("suggestion", "complaint", "praise"):
         raise HTTPException(422, "Choose suggestion, complaint or praise")
     f = Feedback(user_id=None if body.anonymous else p.id, from_role=_role_word(p), anonymous=body.anonymous,
                  kind=body.kind, category=body.category.strip()[:40] or "General", subject=body.subject.strip(), body=body.body.strip())
     db.add(f)
     db.flush()
-    notify(db, staff_with_roles(db, ["super_admin"]), f"New {f.kind}: {f.subject}",
+    notify(db, staff_with_roles(db, list(FEEDBACK_ADMINS)), f"New {f.kind}: {f.subject}",
            f"From {'someone who chose to stay anonymous' if f.anonymous else (p.user.full_name or 'a user')} ({f.from_role})",
            "feedback", link="/feedback", channels=(), loop=getattr(request.app.state, "loop", None))
     if not body.anonymous:
@@ -1009,10 +1011,12 @@ def feedback_edit(fid: int, body: FeedbackEdit, request: Request, db: Session = 
         f.closed_on = date.today() if f.status == "closed" else None
     if body.response is not None:
         f.response = body.response.strip()[:4000]
+    if f.status == "closed" and not f.anonymous and len((f.response or "").strip()) < 3:
+        raise HTTPException(422, "Write how it was resolved before closing it")
     f.handled_by = p.id
     if f.user_id and (body.status or body.response):
         notify(db, [f.user_id], f"Your {f.kind} was updated: {f.subject}",
-               ({"open": "Open", "in_progress": "Being looked at", "closed": "Closed"}[f.status])
+               ({"open": "Open", "in_progress": "Being looked at", "closed": "Resolved and closed"}[f.status])
                + (f". Reply: {f.response[:300]}" if f.response else ""), "feedback", link="/feedback",
                channels=(), loop=getattr(request.app.state, "loop", None))
     audit(db, p, "update", "feedback", f.id, after={"status": f.status}, request=request)

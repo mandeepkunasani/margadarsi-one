@@ -7,6 +7,7 @@ import { AuthProvider } from './auth'
 import { ConfirmProvider, ToastProvider } from './components/ui'
 import SearchableSelects from './components/SearchableSelects'
 import './index.css'
+import './theme-dark.css'
 import { applyTheme } from './pages/Extras'
 
 applyTheme()
