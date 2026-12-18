@@ -14,10 +14,12 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..crud import crud_router
 from ..db import get_db
-from ..deps import Principal, audit, current, require, staff_for, to_dict
-from ..models import (Assessment, Book, Certificate, ExamSchedule, GatePass, Grade, Guardian, LeaveRequest, LibraryLoan,
+from ..deps import Principal, audit, current, parent_student_ids, require, staff_for, student_for, to_dict
+from ..models import (Assessment, Book, Certificate, CertificateRequest, ExamSchedule, GatePass, Grade, Guardian, LeaveRequest, LibraryLoan, Role, UserRoleAssignment,
                       Period, SchoolProfile, Section, Staff, StaffAttendance, Student, StudentGuardian, SubstituteAssignment,
                       Subject, SystemSetting, TimetableEntry, Visitor)
+from ..services.certpdf import build_certificate, clean_signature, date_in_words
+from ..services.gps import staff_with_roles
 from ..services.notify import notify
 from .attendance import guardian_user_ids
 from .checkins import now_local
@@ -283,30 +285,140 @@ def _cert_text(db: Session, c: Certificate) -> tuple[str, str]:
     return KINDS[c.kind][1], text.replace(", ,", ",").replace(",  ", ", ").replace(" , ", ", ")
 
 
+SIG_KEY = "headmaster_signature"
+CERT_LEADERS = ["super_admin", "principal", "chairman", "director"]
+
+
+def _signature(db: Session) -> dict | None:
+    v = _setting(db, SIG_KEY, None)
+    return v if isinstance(v, dict) and v.get("image") else None
+
+
+def _school_info(db: Session) -> dict:
+    sp = db.scalar(select(SchoolProfile))
+    name = sp.name if sp else settings.SCHOOL_NAME
+    addr = (sp.address if sp and sp.address else "") or ", ".join(
+        x for x in [sp.village if sp else "", (sp.district + " District") if sp and sp.district else "", sp.state if sp else "",
+                    sp.pincode if sp else ""] if x)
+    return {"name": name, "tagline": f"English Medium · {sp.board}" if sp and sp.board else "", "address": addr,
+            "phone": sp.phone if sp else "", "email": sp.email if sp else "", "udise": sp.udise_code if sp else "",
+            "village": (sp.village if sp else "") or "Bantumilli",
+            "seal_bottom": " - ".join(x for x in [(sp.village if sp else "") or "Bantumilli", sp.pincode if sp else ""] if x), "short": name.replace(" High School", "").replace(" School", "")}
+
+
+def _tc_rows(db: Session, c: Certificate) -> list[tuple[str, str]]:
+    s = db.get(Student, c.student_id)
+    y = _year(db)
+    _rel, father = _father(db, s.id)
+    f = c.fields or {}
+    return [("Name of the pupil", s.full_name),
+            ("Name of the father / guardian", father),
+            ("Date of birth (in figures)", _fmt(s.dob)),
+            ("Date of birth (in words)", date_in_words(s.dob)),
+            ("Admission number", s.admission_number),
+            ("Date of admission", _fmt(s.admission_date)),
+            ("Class in which the pupil was studying at the time of leaving", f"Class {s.section.label}" if s.section else ""),
+            ("Academic year", y.name if y else ""),
+            ("Whether qualified for promotion to a higher class", f.get("promotion") or ""),
+            ("Whether all dues to the school have been paid", f.get("fees") or ""),
+            ("Conduct and character", (f.get("conduct") or "good").capitalize()),
+            ("Date on which the pupil left the school", f.get("leaving_date") or _fmt(c.issued_on)),
+            ("Reason for leaving", f.get("reason") or "At the parent's request"),
+            ("Date of issue of this certificate", _fmt(c.issued_on)),
+            ("Remarks", f.get("remarks") or "")]
+
+
 def cert_pdf(db: Session, c: Certificate, request) -> io.BytesIO:
-    from reportlab.graphics import renderPDF  # noqa: F401
-    from reportlab.graphics.barcode.qr import QrCodeWidget
-    from reportlab.graphics.shapes import Drawing
-    from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
-    from ..services.pdf import _build, _header, styles
     title, text = _cert_text(db, c)
-    school = db.scalar(select(SchoolProfile))
-    story = _header(title, school)
-    story += [Paragraph(f"Certificate No. <b>{c.serial_no}</b> &nbsp;&nbsp; Date: <b>{_fmt(c.issued_on)}</b>", styles["Normal"]),
-              Spacer(1, 8 * mm), Paragraph(text, styles["BodyText"]), Spacer(1, 18 * mm)]
-    w = QrCodeWidget(cert_verify_url(request, c.serial_no))
-    b = w.getBounds()
-    size = 26 * mm
-    qr = Drawing(size, size, transform=[size / (b[2] - b[0]), 0, 0, size / (b[3] - b[1]), 0, 0])
-    qr.add(w)
-    t = Table([[qr, Paragraph("Scan to check this certificate is genuine.", styles["Normal"]), Paragraph("<br/><br/>Headmaster", styles["Normal"])]],
-              colWidths=[32 * mm, 80 * mm, 60 * mm])
-    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "BOTTOM")]))
-    story.append(t)
-    if c.revoked:
-        story += [Spacer(1, 6 * mm), Paragraph("<font color='red'><b>CANCELLED</b></font>", styles["Heading2"])]
-    return _build(story)
+    s = db.get(Student, c.student_id)
+    f = c.fields or {}
+    sig = _signature(db)
+    signer = None
+    if f.get("signed_by"):
+        signer = {"name": f["signed_by"], "signed_on": date.fromisoformat(f.get("signed_on") or c.issued_on.isoformat()),
+                  "image": sig.get("image") if sig else None}
+    body = rows = None
+    if c.kind == "transfer":
+        rows = _tc_rows(db, c)
+    else:
+        body = text
+        rows = [("Name of the student", s.full_name), ("Admission number", s.admission_number),
+                ("Class and section", f"Class {s.section.label}" if s.section else ""), ("Date of birth", _fmt(s.dob))]
+    return build_certificate(title=title, school=_school_info(db), serial=c.serial_no, issued_on=c.issued_on,
+                             admission_number=s.admission_number, body_html=body, rows=rows,
+                             qr_url=cert_verify_url(request, c.serial_no), signer=signer, cancelled=c.revoked)
+
+
+# ───────────── the headmaster's signature ─────────────
+# The headmaster's signature goes on every certificate. The headmaster or the administrator sets it; each change is logged.
+class SignatureIn(BaseModel):
+    image: str = Field(min_length=30, max_length=8_000_000)  # a data URL: a photo of the signature or one drawn on screen
+
+
+def _sig_store(db: Session) -> dict:
+    v = _setting(db, SIG_KEY, {})
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def _clean_upload(image: str) -> str:
+    import base64
+    if not image.startswith("data:image/") or "," not in image:
+        raise HTTPException(422, "Send a picture of the signature.")
+    try:
+        png = clean_signature(base64.b64decode(image.split(",", 1)[1], validate=False))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception:
+        raise HTTPException(422, "That picture could not be read. Try a JPG or PNG photo of the signature.")
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def _user_name(db: Session, uid: int) -> str:
+    from ..models import User
+    u = db.get(User, uid)
+    return u.full_name if u else ""
+
+
+@router.get("/signature", summary="Whether the headmaster's signature is set for certificates")
+def get_signature(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not (p.can("certificates:read") or p.has_role("principal")):
+        raise HTTPException(403, "Not available for your role")
+    st = _sig_store(db)
+    see = p.has_role("principal") or "super_admin" in p.roles
+    out = {"set": bool(st.get("image")), "name": st.get("name", ""), "set_on": st.get("set_on", ""), "set_at": st.get("set_at", ""),
+           "set_by": st.get("set_by_name", ""), "can_set": see}
+    if see:
+        out["image"] = st.get("image", "")
+    return out
+
+
+@router.put("/signature", summary="Headmaster or administrator: set the headmaster's signature used on certificates")
+def put_signature(body: SignatureIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not (p.has_role("principal") or "super_admin" in p.roles):
+        raise HTTPException(403, "Only the headmaster or the administrator can set the signature for certificates.")
+    img = _clean_upload(body.image)
+    now = now_local()
+    from ..models import User
+    hm = db.scalar(select(User).join(UserRoleAssignment, UserRoleAssignment.user_id == User.id).join(Role)
+                   .where(Role.code == "principal", User.status == "active"))
+    who = _user_name(db, p.id)
+    st = {"image": img, "user_id": hm.id if hm else p.id, "name": (hm.full_name if hm else who) or "Headmaster",
+          "set_on": now.date().isoformat(), "set_at": now.isoformat(timespec="minutes"), "set_by": p.id, "set_by_name": who}
+    _put_setting(db, SIG_KEY, st, "The headmaster's signature, placed on every certificate")
+    audit(db, p, "update", "system_settings", SIG_KEY, after={"name": st["name"], "set_by": who, "set_at": st["set_at"]}, request=request)
+    db.commit()
+    return {"ok": True, "image": img}
+
+
+@router.delete("/signature", summary="Remove the headmaster's signature; certificates then wait until a new one is added")
+def del_signature(request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not (p.has_role("principal") or "super_admin" in p.roles):
+        raise HTTPException(403, "Only the headmaster or the administrator can remove the signature.")
+    st: dict = {}
+    _put_setting(db, SIG_KEY, st, "The headmaster's signature, placed on every certificate")
+    audit(db, p, "delete", "system_settings", SIG_KEY, request=request)
+    db.commit()
+    return {"ok": True}
 
 
 def _cert_out(db: Session, c: Certificate, request=None) -> dict:
@@ -334,21 +446,38 @@ class CertIn(BaseModel):
     conduct: str = Field(default="", max_length=60)
     leaving_date: str = Field(default="", max_length=20)
     reason: str = Field(default="", max_length=200)
+    promotion: str = Field(default="", max_length=120)
+    fees: str = Field(default="", max_length=120)
+    remarks: str = Field(default="", max_length=200)
 
 
-@router.post("/certificates", summary="Issue a certificate with the next serial number")
-def issue_cert(body: CertIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:write"))):
+SIG_PENDING = ("Signature pending: the headmaster has to add their signature once, in My signature, "
+               "before certificates can be issued.")
+
+
+def _issue(db: Session, p: Principal, body: CertIn, request: Request) -> Certificate:
     s = db.get(Student, body.student_id) or _404("Student not found")
+    sig = _signature(db)
+    if not sig:
+        raise HTTPException(409, SIG_PENDING)
     d = body.issued_on or now_local().date()
     pre = f"{KINDS[body.kind][0]}/{d.year}/"
     last = db.scalar(select(func.max(Certificate.serial_no)).where(Certificate.serial_no.like(pre + "%")))
     n = int(last.rsplit("/", 1)[1]) + 1 if last else 1
-    fields = {k: v for k, v in {"conduct": body.conduct, "leaving_date": body.leaving_date, "reason": body.reason}.items() if v}
+    fields = {k: v for k, v in {"conduct": body.conduct, "leaving_date": body.leaving_date, "reason": body.reason,
+                                "promotion": body.promotion, "fees": body.fees, "remarks": body.remarks}.items() if v}
+    fields.update(signed_by=sig.get("name") or "Headmaster", signed_on=now_local().date().isoformat())
     c = Certificate(serial_no=f"{pre}{n:04d}", kind=body.kind, student_id=s.id, issued_on=d, purpose=body.purpose,
                     fields=fields, issued_by=p.id)
     db.add(c)
     db.flush()
     audit(db, p, "issue", "certificates", c.id, after={"serial": c.serial_no, "kind": c.kind, "student_id": s.id}, request=request)
+    return c
+
+
+@router.post("/certificates", summary="Issue a certificate with the next serial number, signed by the headmaster")
+def issue_cert(body: CertIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:write"))):
+    c = _issue(db, p, body, request)
     db.commit()
     return _cert_out(db, c, request)
 
@@ -372,6 +501,158 @@ def cert_revoke(cid: int, body: RevokeIn, request: Request, db: Session = Depend
     audit(db, p, "revoke", "certificates", c.id, reason=body.reason, request=request)
     db.commit()
     return {"ok": True}
+
+
+# ───────────── certificates asked for online by parents and students ─────────────
+STATUS_WORDS = {"requested": "Requested", "in_progress": "Being prepared", "ready": "Ready", "rejected": "Not issued"}
+
+
+def _family_ids(db: Session, p: Principal) -> set[int]:
+    ids = set(parent_student_ids(db, p))
+    me = student_for(db, p)
+    if me:
+        ids.add(me.id)
+    return ids
+
+
+def _family_users(db: Session, sid: int) -> set[int]:
+    uids = set(guardian_user_ids(db, sid))
+    s = db.get(Student, sid)
+    if s and s.user_id:
+        uids.add(s.user_id)
+    return uids
+
+
+def _req_out(db: Session, r: CertificateRequest) -> dict:
+    s = db.get(Student, r.student_id)
+    c = db.get(Certificate, r.certificate_id) if r.certificate_id else None
+    return {**to_dict(r), "kind_label": KINDS[r.kind][1], "status_label": STATUS_WORDS.get(r.status, r.status),
+            "student": s.full_name if s else "", "admission_number": s.admission_number if s else "",
+            "section": s.section.label if s and s.section else "", "requested_by_name": _user_name(db, r.requested_by) if r.requested_by else "",
+            "serial_no": c.serial_no if c else "", "certificate_revoked": bool(c and c.revoked)}
+
+
+class ReqIn(BaseModel):
+    student_id: int
+    kind: str = Field(pattern=r"^(transfer|bonafide|study)$")
+    purpose: str = Field(default="", max_length=200)
+    reason: str = Field(default="", max_length=300)
+
+
+@router.post("/certificate-requests", summary="Parent or student: ask the school for a certificate")
+def request_cert(body: ReqIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if body.student_id not in _family_ids(db, p):
+        raise HTTPException(403, "You can ask only for your own child's certificate.")
+    if body.kind == "transfer" and len(body.reason.strip()) < 3:
+        raise HTTPException(422, "Please say why the child is leaving, for the transfer certificate.")
+    open_one = db.scalar(select(CertificateRequest.id).where(CertificateRequest.student_id == body.student_id, CertificateRequest.kind == body.kind,
+                                                             CertificateRequest.status.in_(["requested", "in_progress"]),
+                                                             CertificateRequest.is_archived.is_(False)))
+    if open_one:
+        raise HTTPException(409, "This certificate has already been asked for and the office is working on it.")
+    r = CertificateRequest(student_id=body.student_id, kind=body.kind, purpose=body.purpose.strip(), reason=body.reason.strip(),
+                           status="requested", requested_by=p.id)
+    db.add(r)
+    db.flush()
+    s = db.get(Student, body.student_id)
+    notify(db, staff_with_roles(db, CERT_LEADERS), f"{KINDS[r.kind][1]} asked for",
+           f"{s.full_name} ({s.section.label if s.section else ''}): {r.purpose or 'no purpose given'}", "certificates",
+           link="/office/certificates", channels=(), loop=_loop(request))
+    audit(db, p, "create", "certificate_requests", r.id, after={"kind": r.kind, "student_id": r.student_id}, request=request)
+    db.commit()
+    return _req_out(db, r)
+
+
+@router.get("/my-certificates", summary="Parent or student: certificates issued to my children and the ones I asked for")
+def my_certs(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    ids = _family_ids(db, p)
+    if not ids:
+        return {"certificates": [], "requests": []}
+    certs = db.scalars(select(Certificate).where(Certificate.student_id.in_(ids), Certificate.is_archived.is_(False))
+                       .order_by(Certificate.id.desc())).all()
+    reqs = db.scalars(select(CertificateRequest).where(CertificateRequest.student_id.in_(ids), CertificateRequest.is_archived.is_(False))
+                      .order_by(CertificateRequest.id.desc())).all()
+    return {"certificates": [_cert_out(db, c) for c in certs], "requests": [_req_out(db, r) for r in reqs]}
+
+
+@router.get("/my-certificates/{cid}/pdf", summary="Parent or student: download one of my child's certificates")
+def my_cert_pdf(cid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    c = db.get(Certificate, cid) or _404()
+    if c.student_id not in _family_ids(db, p) or c.is_archived:
+        _404()
+    buf = cert_pdf(db, c, request)
+    return StreamingResponse(buf, media_type="application/pdf",
+                             headers={"Content-Disposition": f'inline; filename="{c.serial_no.replace("/", "-")}.pdf"'})
+
+
+@router.get("/certificate-requests", summary="Office: certificates parents and students asked for")
+def list_requests(status: str | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:read"))):
+    stmt = select(CertificateRequest).where(CertificateRequest.is_archived.is_(False)).order_by(CertificateRequest.id.desc()).limit(300)
+    if status == "open":
+        stmt = stmt.where(CertificateRequest.status.in_(["requested", "in_progress"]))
+    elif status:
+        stmt = stmt.where(CertificateRequest.status == status)
+    return [_req_out(db, r) for r in db.scalars(stmt)]
+
+
+def _req_for_office(db: Session, rid: int) -> CertificateRequest:
+    r = db.get(CertificateRequest, rid) or _404("Request not found")
+    if r.status in ("ready", "rejected"):
+        raise HTTPException(409, "This request is already closed.")
+    return r
+
+
+@router.post("/certificate-requests/{rid}/start", summary="Office: mark a request as being prepared")
+def start_request(rid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:write"))):
+    r = _req_for_office(db, rid)
+    r.status, r.handled_by = "in_progress", p.id
+    notify(db, _family_users(db, r.student_id), f"{KINDS[r.kind][1]} is being prepared", "The school office is working on it.",
+           "certificates", link="/my-certificates", channels=(), loop=_loop(request))
+    audit(db, p, "start", "certificate_requests", r.id, request=request)
+    db.commit()
+    return _req_out(db, r)
+
+
+class ReqIssueIn(BaseModel):
+    purpose: str | None = Field(default=None, max_length=200)
+    conduct: str = Field(default="", max_length=60)
+    leaving_date: str = Field(default="", max_length=20)
+    reason: str | None = Field(default=None, max_length=200)
+    promotion: str = Field(default="", max_length=120)
+    fees: str = Field(default="", max_length=120)
+    remarks: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/certificate-requests/{rid}/issue", summary="Office: make the certificate, signed by the headmaster, and tell the family")
+def issue_request(rid: int, body: ReqIssueIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:write"))):
+    r = _req_for_office(db, rid)
+    c = _issue(db, p, CertIn(kind=r.kind, student_id=r.student_id, purpose=body.purpose if body.purpose is not None else r.purpose,
+                              conduct=body.conduct, leaving_date=body.leaving_date,
+                              reason=(body.reason if body.reason is not None else r.reason)[:200], promotion=body.promotion,
+                              fees=body.fees, remarks=body.remarks), request)
+    r.status, r.handled_by, r.certificate_id, r.note = "ready", p.id, c.id, body.note.strip()
+    notify(db, _family_users(db, r.student_id), f"{KINDS[r.kind][1]} is ready",
+           f"Certificate {c.serial_no} is ready to download in Certificates." + (f" {r.note}" if r.note else ""),
+           "certificates", link="/my-certificates", channels=(), loop=_loop(request))
+    audit(db, p, "issue", "certificate_requests", r.id, after={"certificate": c.serial_no}, request=request)
+    db.commit()
+    return {**_req_out(db, r), "certificate": _cert_out(db, c, request)}
+
+
+class ReqRejectIn(BaseModel):
+    note: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/certificate-requests/{rid}/reject", summary="Office: say no to a request, with the reason")
+def reject_request(rid: int, body: ReqRejectIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("certificates:write"))):
+    r = _req_for_office(db, rid)
+    r.status, r.handled_by, r.note = "rejected", p.id, body.note.strip()
+    notify(db, _family_users(db, r.student_id), f"{KINDS[r.kind][1]} not issued", r.note, "certificates",
+           link="/my-certificates", channels=(), loop=_loop(request))
+    audit(db, p, "reject", "certificate_requests", r.id, reason=r.note, request=request)
+    db.commit()
+    return _req_out(db, r)
 
 
 @router.get("/certificate-templates", summary="Wording of each certificate")

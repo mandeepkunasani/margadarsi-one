@@ -11,9 +11,11 @@ ACTIONS = ["read", "write", "approve", "export"]
 ROLES: dict[str, dict] = {
     "super_admin": {"name": "Super Administrator", "permissions": ["*"]},
     "chairman": {"name": "Chairman", "permissions": [
-        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve"]},
+        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve",
+        "certificates:*"]},
     "director": {"name": "Founder / Director", "permissions": [
-        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve"]},
+        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve",
+        "certificates:*"]},
     "principal": {"name": "Headmaster / Principal", "permissions": [
         "academics:*", "students:*", "guardians:read", "staff:read", "attendance:*", "staff_attendance:read",
         "timetable:*", "exams:*", "staff_checkin:approve", "homework:read", "leave:*", "discipline:*", "notices:*", "events:*",

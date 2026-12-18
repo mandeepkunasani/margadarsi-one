@@ -1,13 +1,13 @@
 // Office tools: substitute teachers, certificates, exam hall tickets and seating, gate passes and visitors.
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, download, fmtDate, today } from '../api'
 import { useAuth } from '../auth'
 import ResourcePage, { RecordForm } from '../components/ResourcePage'
 import { Badge, Card, Empty, ErrorBox, Modal, PageHeader, SimpleTable, Spinner, Stat, Tabs, useConfirm, useToast } from '../components/ui'
 import { refs } from '../resources'
-import type { ResourceDef } from '../components/ResourcePage'
+import type { FieldDef, ResourceDef } from '../components/ResourcePage'
 import { useStructure } from './Academic'
 
 // ───────── substitute teachers ─────────
@@ -70,17 +70,24 @@ export function CertificatesPage() {
   const [kind, setKind] = useState('')
   const [search, setSearch] = useState('')
   const q = useQuery({ queryKey: ['certs', kind, search], queryFn: () => api.get(`/api/office/certificates?kind=${kind}&q=${encodeURIComponent(search)}`) })
+  const sig = useQuery({ queryKey: ['hm-signature'], queryFn: () => api.get('/api/office/signature') })
+  const reqs = useQuery({ queryKey: ['cert-reqs'], queryFn: () => api.get('/api/office/certificate-requests') })
   const [issue, setIssue] = useState<string | null>(null)
   const [revoke, setRevoke] = useState<any>(null)
   const toast = useToast()
   const print = (c: any) => download(`/api/office/certificates/${c.id}/pdf`, `${c.serial_no.replace(/\//g, '-')}.pdf`, true)
+  const signed = !!sig.data?.set
+  const openReqs = (reqs.data || []).filter((r: any) => r.status === 'requested' || r.status === 'in_progress').length
   return (
     <div>
-      <PageHeader title="Certificates" subtitle="Print bonafide, study and transfer certificates. Each has a number and a QR code anyone can scan to check it is genuine."
-        actions={can('certificates:write') && <div className="flex gap-2">{KIND.map(([k, l]) => <button key={k} className="btn-primary btn-sm" onClick={() => setIssue(k)}>+ {l.split(' (')[0]}</button>)}</div>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'list', label: 'Issued' }, ...(can('settings:write') ? [{ key: 'words', label: 'Wording' }] : [])]} />
+      <PageHeader title="Certificates" subtitle="Bonafide, study and transfer certificates, signed by the headmaster, with the school seal, a date stamp and a QR code anyone can scan to check them."
+        actions={can('certificates:write') && signed && <div className="flex flex-wrap gap-2">{KIND.map(([k, l]) => <button key={k} className="btn-primary btn-sm" onClick={() => setIssue(k)}>+ {l.split(' (')[0]}</button>)}</div>} />
+      {sig.data && !signed && <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+        <b>Signature pending.</b> Certificates can be issued once the headmaster's signature is added{sig.data.can_set ? ', in the Headmaster\'s signature tab.' : '. The headmaster or the administrator can add it.'}</div>}
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'list', label: 'Issued' }, { key: 'requests', label: `Requests${openReqs ? ` (${openReqs})` : ''}` },
+        ...(sig.data?.can_set ? [{ key: 'sign', label: "Headmaster's signature" }] : []), ...(can('settings:write') ? [{ key: 'words', label: 'Wording' }] : [])]} />
       {tab === 'list' && <div className="card">
-        <div className="flex flex-wrap gap-2 border-b p-3"><input className="input max-w-xs" placeholder="Search name, admission or certificate no." onChange={e => setSearch(e.target.value)} />
+        <div className="flex flex-wrap gap-2 border-b p-3 dark:border-slate-700"><input className="input max-w-xs" placeholder="Search name, admission or certificate no." onChange={e => setSearch(e.target.value)} />
           <select className="input w-56" value={kind} onChange={e => setKind(e.target.value)}><option value="">All kinds</option>{KIND.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
         {q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty="No certificates yet" columns={[{ key: 'serial_no', label: 'No.' }, { key: 'kind_label', label: 'Kind' },
           { key: 'student', label: 'Student', render: r => `${r.student} · ${r.section}` }, { key: 'issued_on', label: 'Date', render: r => fmtDate(r.issued_on) }, { key: 'purpose', label: 'Purpose' },
@@ -88,18 +95,166 @@ export function CertificatesPage() {
           { key: 'x', label: '', render: r => <div className="flex gap-1"><button className="btn-ghost btn-sm" onClick={() => print(r)}>Print</button>
             {!r.revoked && can('certificates:write') && <button className="btn-ghost btn-sm text-red-600" onClick={() => setRevoke(r)}>Cancel</button>}</div> }]} />}
       </div>}
+      {tab === 'requests' && <RequestsTab q={reqs} signed={signed} onIssued={() => q.refetch()} print={print} />}
+      {tab === 'sign' && <SignatureCard q={sig} />}
       {tab === 'words' && <TemplatesEditor />}
       <Modal open={!!issue} title={KIND.find(k => k[0] === issue)?.[1] || ''} onClose={() => setIssue(null)}>
         {issue && <RecordForm submitText="Issue and print" initial={{ kind: issue, conduct: 'good' }} fields={[
           { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student, required: true },
           { name: 'purpose', label: 'Purpose', hint: 'For example: bank account, scholarship, passport' },
           { name: 'issued_on', label: 'Date', type: 'date' },
-          ...(issue === 'transfer' ? [{ name: 'leaving_date', label: 'Date of leaving (dd-mm-yyyy)' }, { name: 'conduct', label: 'Conduct' }, { name: 'reason', label: 'Reason for leaving' }] : [])]}
+          ...(issue === 'transfer' ? TC_FIELDS : [])]}
           onSubmit={async d => { const c = await api.post('/api/office/certificates', { ...d, kind: issue }); toast('success', `Certificate ${c.serial_no} issued`); setIssue(null); q.refetch(); print(c) }} />}
       </Modal>
       <Modal open={!!revoke} title={`Cancel ${revoke?.serial_no}`} onClose={() => setRevoke(null)}>
         <RecordForm submitText="Cancel certificate" initial={{}} fields={[{ name: 'reason', label: 'Why', required: true }]}
           onSubmit={async d => { await api.post(`/api/office/certificates/${revoke.id}/revoke`, d); toast('success', 'Cancelled. Its check page now says it is not valid.'); setRevoke(null); q.refetch() }} />
+      </Modal>
+    </div>
+  )
+}
+
+const TC_FIELDS: FieldDef[] = [{ name: 'leaving_date', label: 'Date of leaving (dd-mm-yyyy)' }, { name: 'conduct', label: 'Conduct and character' },
+  { name: 'reason', label: 'Reason for leaving' }, { name: 'promotion', label: 'Qualified for promotion?', hint: 'For example: Yes, or Result awaited' },
+  { name: 'fees', label: 'All dues paid?', hint: 'For example: Yes' }, { name: 'remarks', label: 'Remarks' }]
+
+function RequestsTab({ q, signed, onIssued, print }: { q: any; signed: boolean; onIssued: () => void; print: (c: any) => void }) {
+  const { can } = useAuth()
+  const [show, setShow] = useState('open')
+  const [make, setMake] = useState<any>(null)
+  const [no, setNo] = useState<any>(null)
+  const toast = useToast()
+  const rows = (q.data || []).filter((r: any) => show === 'all' || r.status === 'requested' || r.status === 'in_progress')
+  const act = async (fn: () => Promise<any>, msg: string) => { try { await fn(); toast('success', msg); q.refetch() } catch (e: any) { toast('error', e.message) } }
+  return (
+    <div className="card">
+      <div className="flex flex-wrap gap-2 border-b p-3 dark:border-slate-700">
+        {[['open', 'Waiting'], ['all', 'All']].map(([k, l]) => <button key={k} onClick={() => setShow(k)} className={`rounded-full px-3 py-1 text-sm ${show === k ? 'bg-brand-700 text-white' : 'bg-slate-100 dark:bg-slate-700'}`}>{l}</button>)}
+      </div>
+      {q.isLoading ? <Spinner /> : <SimpleTable rows={rows} empty="No certificate requests" columns={[
+        { key: 'created_at', label: 'Asked on', render: r => fmtDate(r.created_at) }, { key: 'kind_label', label: 'Certificate' },
+        { key: 'student', label: 'Student', render: r => `${r.student} · ${r.section}` }, { key: 'purpose', label: 'Purpose', render: r => r.purpose || r.reason || '—' },
+        { key: 'requested_by_name', label: 'Asked by' }, { key: 'status', label: 'Status', render: r => <Badge value={r.status_label} /> },
+        { key: 'x', label: '', render: r => r.status === 'ready' ? <span className="text-sm">{r.serial_no}</span> : (r.status !== 'rejected' && can('certificates:write')) ? <div className="flex flex-wrap gap-1">
+          {r.status === 'requested' && <button className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/api/office/certificate-requests/${r.id}/start`), 'Marked as being prepared')}>Start</button>}
+          <button className="btn-primary btn-sm" disabled={!signed} title={signed ? '' : 'Signature pending'} onClick={() => setMake(r)}>Make certificate</button>
+          <button className="btn-ghost btn-sm text-red-600" onClick={() => setNo(r)}>Say no</button></div> : <span className="text-sm text-slate-500">{r.note}</span> }]} />}
+      <Modal open={!!make} title={`${make?.kind_label} for ${make?.student}`} onClose={() => setMake(null)}>
+        {make && <RecordForm submitText="Make, sign and send to the family" initial={{ purpose: make.purpose, reason: make.reason, conduct: 'good' }} fields={[
+          { name: 'purpose', label: 'Purpose' }, ...(make.kind === 'transfer' ? TC_FIELDS : []),
+          { name: 'note', label: 'Note to the family (optional)', type: 'textarea', full: true }]}
+          onSubmit={async d => { const out = await api.post(`/api/office/certificate-requests/${make.id}/issue`, d); toast('success', `Certificate ${out.serial_no} is ready, and the family can download it`); setMake(null); q.refetch(); onIssued(); print(out.certificate) }} />}
+      </Modal>
+      <Modal open={!!no} title={`Say no to ${no?.kind_label}`} onClose={() => setNo(null)}>
+        {no && <RecordForm submitText="Send reason to the family" initial={{}} fields={[{ name: 'note', label: 'Reason', type: 'textarea', required: true, full: true }]}
+          onSubmit={async d => { await api.post(`/api/office/certificate-requests/${no.id}/reject`, d); toast('success', 'The family has been told'); setNo(null); q.refetch() }} />}
+      </Modal>
+    </div>
+  )
+}
+
+function SignatureCard({ q }: { q: any }) {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [busy, setBusy] = useState(false)
+  const [draw, setDraw] = useState(false)
+  const d = q.data || {}
+  const send = async (image: string) => {
+    setBusy(true)
+    try { await api.put('/api/office/signature', { image }); toast('success', 'Signature saved. It goes on every certificate from now on.'); setDraw(false); q.refetch() }
+    catch (e: any) { toast('error', e.message) } finally { setBusy(false) }
+  }
+  const pick = (f?: File) => {
+    if (!f) return
+    if (f.size > 6_000_000) { toast('error', 'That picture is too big. Try a smaller photo.'); return }
+    const r = new FileReader()
+    r.onload = () => send(String(r.result))
+    r.readAsDataURL(f)
+  }
+  return (
+    <Card title="Headmaster's signature">
+      <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">This signature is placed on every certificate when it is made, with the words "Digitally signed by Headmaster" and the date. Only the headmaster or the administrator can change it, and each change is recorded.</p>
+      {q.isLoading ? <Spinner /> : d.set ? <div className="mb-4">
+        <div className="inline-block rounded-xl border bg-white p-3 dark:border-slate-600"><img src={d.image} alt="Headmaster's signature" className="h-20 max-w-full object-contain" /></div>
+        <div className="mt-1 text-xs text-slate-500">Headmaster {d.name} · set on {fmtDate(d.set_on)}{d.set_by ? ` by ${d.set_by}` : ''}</div>
+      </div> : <div className="mb-4 text-sm font-medium text-amber-700">No signature yet. Certificates wait until one is added.</div>}
+      <div className="flex flex-wrap gap-2">
+        <label className={`btn-primary cursor-pointer ${busy ? 'opacity-60' : ''}`}>{d.set ? 'Change with a photo' : 'Add from a photo'}
+          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={e => pick(e.target.files?.[0])} /></label>
+        <button className="btn-ghost" onClick={() => setDraw(true)}>Sign on the screen</button>
+        {d.set && <button className="btn-ghost text-red-600" onClick={async () => { if (await confirm({ title: 'Remove the signature?', message: 'New certificates will wait until a new one is added.', confirmText: 'Remove', danger: true })) { await api.del('/api/office/signature'); q.refetch() } }}>Remove</button>}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">For a photo, sign in dark ink on plain white paper. The white is made see-through automatically.</p>
+      <Modal open={draw} title="Sign with your finger" onClose={() => setDraw(false)}>{draw && <SignPad busy={busy} onSave={send} />}</Modal>
+    </Card>
+  )
+}
+
+function SignPad({ onSave, busy }: { onSave: (img: string) => void; busy: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const last = useRef<{ x: number; y: number } | null>(null)
+  const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    const c = ref.current!
+    const w = c.parentElement!.clientWidth
+    c.width = w * 2; c.height = 200 * 2
+    c.style.width = `${w}px`; c.style.height = '200px'
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
+    ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'
+  }, [])
+  const pos = (e: React.PointerEvent) => { const r = ref.current!.getBoundingClientRect(); return { x: (e.clientX - r.left) * 2, y: (e.clientY - r.top) * 2 } }
+  const clear = () => { const c = ref.current!; const ctx = c.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); setDirty(false) }
+  return (
+    <div>
+      <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white" style={{ touchAction: 'none' }}>
+        <canvas ref={ref} className="block w-full"
+          onPointerDown={e => { (e.target as HTMLElement).setPointerCapture(e.pointerId); last.current = pos(e) }}
+          onPointerMove={e => { if (!last.current) return; const p = pos(e); const ctx = ref.current!.getContext('2d')!; ctx.beginPath(); ctx.moveTo(last.current.x, last.current.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last.current = p; setDirty(true) }}
+          onPointerUp={() => { last.current = null }} onPointerCancel={() => { last.current = null }} />
+      </div>
+      <div className="mt-3 flex justify-end gap-2"><button className="btn-ghost" onClick={clear}>Clear</button>
+        <button className="btn-primary" disabled={!dirty || busy} onClick={() => onSave(ref.current!.toDataURL('image/png'))}>Save signature</button></div>
+    </div>
+  )
+}
+
+/** Parents and students: certificates already issued, and asking the school for a new one. */
+export function MyCertificatesPage() {
+  const q = useQuery({ queryKey: ['my-certs'], queryFn: () => api.get('/api/office/my-certificates') })
+  const kids = useQuery({ queryKey: ['my-kids-certs'], queryFn: () => api.get('/api/dashboard/parent').catch(() => null) })
+  const me = useQuery({ queryKey: ['dash', 'student'], queryFn: () => api.get('/api/dashboard/student').catch(() => null) })
+  const [ask, setAsk] = useState(false)
+  const toast = useToast()
+  const children: any[] = kids.data?.children?.length ? kids.data.children.map((c: any) => ({ id: c.id ?? c.student_id, name: c.name ?? c.full_name }))
+    : me.data?.student ? [{ id: me.data.student.id, name: me.data.student.full_name || me.data.student.name }] : []
+  const d = q.data || { certificates: [], requests: [] }
+  return (
+    <div>
+      <PageHeader title="Certificates" subtitle="Download certificates the school has issued, or ask for a new one. The office prepares it and you are told here when it is ready."
+        actions={<button className="btn-primary" disabled={!children.length} onClick={() => setAsk(true)}>Ask for a certificate</button>} />
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Issued certificates">
+          {d.certificates.length ? <div className="divide-y dark:divide-slate-700">{d.certificates.map((c: any) => <div key={c.id} className="flex items-center justify-between gap-2 py-2">
+            <div className="min-w-0"><div className="font-medium">{c.kind_label}</div><div className="text-xs text-slate-500">{c.student} · No. {c.serial_no} · {fmtDate(c.issued_on)}</div></div>
+            {c.revoked ? <Badge value="cancelled" /> : <button className="btn-primary btn-sm shrink-0" onClick={() => download(`/api/office/my-certificates/${c.id}/pdf`, `${c.serial_no.replace(/\//g, '-')}.pdf`, true)}>Download</button>}
+          </div>)}</div> : <Empty title="No certificates yet" />}
+        </Card>
+        <Card title="My requests">
+          {d.requests.length ? <div className="divide-y dark:divide-slate-700">{d.requests.map((r: any) => <div key={r.id} className="py-2">
+            <div className="flex items-center justify-between gap-2"><div className="font-medium">{r.kind_label}</div><Badge value={r.status_label} /></div>
+            <div className="text-xs text-slate-500">{r.student} · asked on {fmtDate(r.created_at)}{r.purpose ? ` · ${r.purpose}` : ''}</div>
+            {r.note && <div className="mt-1 text-sm text-slate-600 dark:text-slate-300">School: {r.note}</div>}
+          </div>)}</div> : <Empty title="You haven't asked for any certificate" />}
+        </Card>
+      </div>}
+      <Modal open={ask} title="Ask for a certificate" onClose={() => setAsk(false)}>
+        {ask && <RecordForm submitText="Send to the school" initial={{ student_id: String(children[0]?.id ?? ''), kind: 'bonafide' }} fields={[
+          ...(children.length > 1 ? [{ name: 'student_id', label: 'Child', type: 'select', options: children.map(c => [String(c.id), c.name] as [string, string]), required: true } as FieldDef] : []),
+          { name: 'kind', label: 'Certificate', type: 'select', required: true, options: KIND },
+          { name: 'purpose', label: 'What is it for?', hint: 'For example: scholarship, bank account, passport' },
+          { name: 'reason', label: 'Reason for leaving (transfer certificate only)', type: 'textarea', full: true }] as FieldDef[]}
+          onSubmit={async v => { await api.post('/api/office/certificate-requests', { ...v, student_id: Number(v.student_id || children[0]?.id) }); toast('success', 'Sent. The school office will prepare it.'); setAsk(false); q.refetch() }} />}
       </Modal>
     </div>
   )

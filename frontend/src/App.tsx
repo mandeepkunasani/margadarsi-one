@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { ReactNode, useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth'
 import Layout from './components/Layout'
@@ -10,14 +10,14 @@ import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
-import { CertificatesPage, ExamPrintPage, GatePage, MySubstitutions, SubstitutesPage, VerifyCertificate } from './pages/Office'
+import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, MySubstitutions, SubstitutesPage, VerifyCertificate } from './pages/Office'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
 import { ClassTeacherUpdate, ParentMessages, StaffMessages } from './pages/Comms'
 import { MeetingPage } from './pages/Meeting'
 import { CheckinScan, MyStaffAttendance, StaffAttendanceBoard } from './pages/StaffCheckin'
-import { AchievementsPage, DiaryPage, GalleryManager, GalleryPage, IdCardsPrint, MyChildProfile, MyIdCards, StaffStudentProfile, VerifyCard } from './pages/Extras'
+import { AchievementsPage, applyTheme, DiaryPage, GalleryManager, GalleryPage, IdCardsPrint, MyChildProfile, MyIdCards, StaffStudentProfile, VerifyCard } from './pages/Extras'
 import { BackupsPage, FeedbackPage, HealthPage, InsightsPage, LessonPlansPage, ParentMeetingPage, StaffMeetingsPage, TestsPage } from './pages/Learning'
 import { RESOURCES } from './resources'
 
@@ -38,9 +38,18 @@ function Allow({ roles, perm, children }: { roles?: string[]; perm?: string; chi
 
 const R = (key: string) => <ResourcePage key={key} def={RESOURCES[key]} />
 
+const PUBLIC_PATHS = /^\/($|apply|login|register|activate|forgot-password|verify)/
+function ThemeByPage() {
+  const loc = useLocation()
+  // the public website and sign-in pages are designed in the light school colours, so they stay light
+  useEffect(() => { if (PUBLIC_PATHS.test(loc.pathname)) document.documentElement.classList.remove('dark'); else applyTheme() }, [loc.pathname])
+  return null
+}
+
 export default function App() {
   const { user } = useAuth()
-  return (
+  return (<>
+    <ThemeByPage />
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/apply" element={<Apply />} />
@@ -75,6 +84,7 @@ export default function App() {
         <Route path="/my-attendance" element={<MyStaffAttendance />} />
         <Route path="/my-substitutions" element={<MySubstitutions />} />
         <Route path="/office/substitutes" element={<Allow perm="timetable:read"><SubstitutesPage /></Allow>} />
+        <Route path="/my-certificates" element={<Allow roles={['parent', 'student']}><MyCertificatesPage /></Allow>} />
         <Route path="/office/certificates" element={<Allow perm="certificates:read"><CertificatesPage /></Allow>} />
         <Route path="/office/exam-papers" element={<Allow perm="exams:read"><ExamPrintPage /></Allow>} />
         <Route path="/office/gate" element={<Allow perm="gate:read"><GatePage /></Allow>} />
@@ -204,5 +214,6 @@ export default function App() {
         <Route path="*" element={<div className="card"><Empty title="Page not found" /></div>} />
       </Route>
     </Routes>
+  </>
   )
 }

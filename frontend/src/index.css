@@ -31,6 +31,7 @@ main > * { animation: mo-show .2s ease-out both }
 @media (prefers-reduced-motion: reduce) { .fade-in, .pop-in, .ring-anim, main > * { animation: none } }
 
 /* ── dark mode: one switch in the header; keeps the school colours ── */
+html { color-scheme: light }
 html.dark { color-scheme: dark }
 html.dark body { background: #0b1626; color: #dbe4ef }
 html.dark .card, html.dark .bg-white, html.dark header.sticky { background-color: #12233a !important; border-color: #22385a !important }
@@ -47,7 +48,7 @@ html.dark .text-slate-500 { color: #93a5bc !important }
 html.dark .text-slate-400 { color: #7488a3 !important }
 html.dark .fill-slate-800, html.dark .fill-slate-700 { fill: #e6edf6 }
 html.dark .fill-slate-500, html.dark .fill-slate-400 { fill: #93a5bc }
-html.dark .text-slate-100 { color: #22385a !important }
+html.dark svg .text-slate-100, html.dark svg.text-slate-100 { color: #22385a !important }
 html.dark .input, html.dark select, html.dark textarea { background-color: #0f1e33 !important; border-color: #2c4669 !important; color: #e6edf6 !important }
 html.dark .btn-ghost { background-color: #17304f !important; color: #dbe4ef !important; border-color: #2c4669 !important }
 html.dark .btn-ghost:hover, html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-100:hover { background-color: #1d3a5f !important }
@@ -67,6 +68,33 @@ html.dark .th { color: #93a5bc }
 html.dark tr:hover td { background-color: #17304f }
 html.dark .leaflet-tile-pane { filter: brightness(.8) contrast(1.1) }
 html.dark img { opacity: .95 }
+/* dark text colours that would vanish on the dark background */
+html.dark .text-brand-800, html.dark .text-brand-900 { color: #b9d4f3 !important }
+html.dark .text-emerald-800, html.dark .text-emerald-900 { color: #86efac !important }
+html.dark .text-sky-800, html.dark .text-sky-900, html.dark .text-sky-700 { color: #7dd3fc !important }
+html.dark .text-violet-600, html.dark .text-violet-700, html.dark .text-violet-800 { color: #c4b5fd !important }
+html.dark .text-red-800, html.dark .text-red-500 { color: #fca5a5 !important }
+html.dark .text-teal-700, html.dark .text-teal-800 { color: #5eead4 !important }
+html.dark .text-pink-700, html.dark .text-pink-800 { color: #f9a8d4 !important }
+html.dark .text-slate-950, html.dark .text-black, html.dark .text-gray-900, html.dark .text-gray-800 { color: #eef3f9 !important }
+html.dark .bg-sky-50, html.dark .bg-violet-50, html.dark .bg-teal-50, html.dark .bg-pink-50, html.dark .bg-indigo-50 { background-color: #12294a !important }
+html.dark .bg-white\/80, html.dark .bg-white\/90 { background-color: rgba(18, 35, 58, .9) !important }
+html.dark .border-sky-200, html.dark .border-emerald-200, html.dark .border-amber-200, html.dark .border-amber-300, html.dark .border-red-200, html.dark .border-red-300, html.dark .border-violet-200, html.dark .border-teal-200, html.dark .border-pink-200, html.dark .border-brand-100, html.dark .border-amber-100 { border-color: #2c4669 !important }
+html.dark .from-teal-100, html.dark .from-brand-50, html.dark .from-brand-100 { --tw-gradient-from: #1a2d48 var(--tw-gradient-from-position) !important; --tw-gradient-to: #12233a var(--tw-gradient-to-position) !important }
+html.dark .to-teal-50, html.dark .to-brand-200 { --tw-gradient-to: #1b3a61 var(--tw-gradient-to-position) !important }
+html.dark .leaflet-popup-content-wrapper, html.dark .leaflet-popup-tip { background: #12233a; color: #dbe4ef }
+html.dark option, html.dark optgroup { background-color: #0f1e33; color: #e6edf6 }
+html.dark input::placeholder, html.dark textarea::placeholder { color: #7488a3 }
+html.dark .prose, html.dark .prose strong, html.dark .prose h1, html.dark .prose h2, html.dark .prose h3 { color: #dbe4ef }
+/* printed sheets, ID cards and certificates keep their own light design */
+html.dark .keep-light, html.dark .keep-light * { color-scheme: light }
+html.dark .keep-light.bg-white, html.dark .keep-light .bg-white { background-color: #fff !important }
+html.dark .keep-light .text-slate-800 { color: #1e293b !important }
+html.dark .keep-light .text-slate-600 { color: #475569 !important }
+html.dark .keep-light .text-slate-500 { color: #64748b !important }
+html.dark .keep-light .border-slate-100 { border-color: #f1f5f9 !important }
+html.dark .keep-light .bg-slate-100 { background-color: #f1f5f9 !important }
+html.dark .keep-light img { opacity: 1 }
 @media print { html.dark body { background: #fff; color: #000 } }
 
 /* Pop-ups: a sheet that fills the phone screen, with the title on top and the last row of buttons always in view. */

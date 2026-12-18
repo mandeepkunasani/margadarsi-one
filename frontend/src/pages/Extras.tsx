@@ -458,7 +458,7 @@ export function AchievementsPage() {
 // ───────── digital ID cards ─────────
 export function IdCardView({ c }: { c: any }) {
   return (
-    <div className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200 pop-in">
+    <div className="keep-light mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-200 pop-in">
       <div className={`px-4 py-3 text-center text-white ${c.band ? '' : 'bg-gradient-to-r from-brand-900 to-brand-700'}`} style={c.band ? { background: `linear-gradient(90deg, ${c.band}, ${c.band}cc)` } : undefined}>
         <div className="text-sm font-bold tracking-wide">MARGADARSI HIGH SCHOOL</div>
         <div className="text-[11px] text-white/80">Bantumilli · {c.role || (c.kind === 's' ? 'Student' : 'Staff')} ID card</div>

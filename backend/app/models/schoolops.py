@@ -35,6 +35,20 @@ class Certificate(Entity):
     revoke_reason: Mapped[str] = mapped_column(String(200), default="")
 
 
+class CertificateRequest(Entity):
+    """A parent or student asking the office for a certificate online; the office makes it, or says why not."""
+    __tablename__ = "certificate_requests"
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(15))  # transfer|bonafide|study
+    purpose: Mapped[str] = mapped_column(String(200), default="")
+    reason: Mapped[str] = mapped_column(String(300), default="")  # why leaving, for a transfer certificate
+    status: Mapped[str] = mapped_column(String(15), default="requested", index=True)  # requested|in_progress|ready|rejected
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default="")  # the office's note back to the family
+    certificate_id: Mapped[int | None] = mapped_column(ForeignKey("certificates.id"), nullable=True)
+
+
 class GatePass(Entity):
     """A child taken home before the end of the day, with who collected them."""
     __tablename__ = "gate_passes"

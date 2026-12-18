@@ -51,9 +51,27 @@ def test_substitute_flow(client, school, day, db):
     assert client.get("/api/office/substitutes", headers=head, params={"on_date": d}).json()["covered"] == 1
 
 
+def _sig_png() -> str:
+    import base64, io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (400, 140), "white")
+    ImageDraw.Draw(im).line([(20, 100), (120, 30), (220, 110), (380, 40)], fill="black", width=6)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def _set_sig(client):
+    r = client.put("/api/office/signature", headers=login(client, "admin"), json={"image": _sig_png()})
+    assert r.status_code == 200, r.text
+
+
 def test_certificate_issue_print_verify_revoke(client, school, db):
     office, t = login(client, "admissions"), login(client, "teacher")
     assert client.post("/api/office/certificates", headers=t, json={"kind": "bonafide", "student_id": school["st1"].id}).status_code == 403
+    r = client.post("/api/office/certificates", headers=office, json={"kind": "bonafide", "student_id": school["st1"].id})
+    assert r.status_code == 409 and "Signature pending" in r.json()["detail"]
+    _set_sig(client)
     c = client.post("/api/office/certificates", headers=office, json={"kind": "bonafide", "student_id": school["st1"].id,
                                                                       "purpose": "bank account"}).json()
     assert c["serial_no"].startswith("BC/") and c["serial_no"].endswith("/0001")
@@ -75,6 +93,55 @@ def test_certificate_issue_print_verify_revoke(client, school, db):
     assert client.put("/api/office/certificate-templates", headers=admin, json={"templates": {"study": "Certified that {name} studies here."}}).status_code == 200
     s = client.post("/api/office/certificates", headers=office, json={"kind": "study", "student_id": school["st1"].id}).json()
     assert client.get(f"/api/office/certificates/{s['id']}/pdf", headers=office).status_code == 200
+    tc = client.post("/api/office/certificates", headers=office, json={"kind": "transfer", "student_id": school["st1"].id,
+                                                                       "reason": "family moving", "promotion": "Yes"}).json()
+    assert tc["fields"]["signed_by"] and client.get(f"/api/office/certificates/{tc['id']}/pdf", headers=office).content.startswith(b"%PDF")
+
+
+def test_signature_who_can_set(client, school, db):
+    assert client.put("/api/office/signature", headers=login(client, "teacher"), json={"image": _sig_png()}).status_code == 403
+    assert client.put("/api/office/signature", headers=login(client, "admissions"), json={"image": _sig_png()}).status_code == 403
+    assert client.put("/api/office/signature", headers=login(client, "principal"), json={"image": _sig_png()}).status_code == 200
+    blank = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+    assert client.put("/api/office/signature", headers=login(client, "admin"), json={"image": blank}).status_code == 422
+    g = client.get("/api/office/signature", headers=login(client, "admissions")).json()
+    assert g["set"] and "image" not in g
+    g = client.get("/api/office/signature", headers=login(client, "admin")).json()
+    assert g["image"].startswith("data:image/png") and g["set_by"]
+    assert client.delete("/api/office/signature", headers=login(client, "admin")).status_code == 200
+    assert not client.get("/api/office/signature", headers=login(client, "admin")).json()["set"]
+
+
+def test_certificate_requests_online(client, school, db):
+    _set_sig(client)
+    par, other, stu = login(client, "9000000201"), login(client, "9000000202"), login(client, "student1")
+    st1 = school["st1"].id
+    assert client.post("/api/office/certificate-requests", headers=other, json={"student_id": st1, "kind": "bonafide"}).status_code == 403
+    assert client.post("/api/office/certificate-requests", headers=par, json={"student_id": st1, "kind": "transfer"}).status_code == 422
+    r = client.post("/api/office/certificate-requests", headers=par, json={"student_id": st1, "kind": "bonafide", "purpose": "scholarship"})
+    assert r.status_code == 200 and r.json()["status"] == "requested"
+    assert client.post("/api/office/certificate-requests", headers=stu, json={"student_id": st1, "kind": "bonafide"}).status_code == 409
+    rid = r.json()["id"]
+    hm = login(client, "principal")
+    lst = client.get("/api/office/certificate-requests?status=open", headers=hm).json()
+    assert [x["id"] for x in lst] == [rid]
+    assert client.post(f"/api/office/certificate-requests/{rid}/issue", headers=par, json={}).status_code == 403
+    assert client.post(f"/api/office/certificate-requests/{rid}/start", headers=hm).json()["status"] == "in_progress"
+    done = client.post(f"/api/office/certificate-requests/{rid}/issue", headers=login(client, "director"), json={"note": "Collect the stamped copy if needed"}).json()
+    assert done["status"] == "ready" and done["serial_no"].startswith("BC/")
+    mine = client.get("/api/office/my-certificates", headers=stu).json()
+    assert mine["requests"][0]["status_label"] == "Ready" and len(mine["certificates"]) == 1
+    cid = mine["certificates"][0]["id"]
+    assert client.get(f"/api/office/my-certificates/{cid}/pdf", headers=par).content.startswith(b"%PDF")
+    assert client.get(f"/api/office/my-certificates/{cid}/pdf", headers=other).status_code == 404
+    assert client.get("/api/office/my-certificates", headers=other).json()["certificates"] == []
+    r2 = client.post("/api/office/certificate-requests", headers=par, json={"student_id": st1, "kind": "study"}).json()
+    assert client.post(f"/api/office/certificate-requests/{r2['id']}/reject", headers=hm, json={"note": "Please visit the office"}).json()["status"] == "rejected"
+    assert client.post(f"/api/office/certificate-requests/{r2['id']}/issue", headers=hm, json={}).status_code == 409
+    from app.models import Notification, User
+    uid = db.scalar(select(User.id).where(User.username == "9000000201"))
+    titles = [n.title for n in db.scalars(select(Notification).where(Notification.user_id == uid))]
+    assert any("ready" in t for t in titles) and any("not issued" in t for t in titles)
 
 
 def test_seating_and_hall_tickets(client, school, db):
