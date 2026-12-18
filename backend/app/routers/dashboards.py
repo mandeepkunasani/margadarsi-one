@@ -16,6 +16,11 @@ from ..models import (AcademicYear, AdmissionApplication, Assessment, Attendance
                       TransportAlert, TransportTrip, User, Vehicle, OtherIncome, Refund)
 from ..services.fees import money, student_outstanding
 
+
+def _signed(url):
+    from .extras import signed
+    return signed(url)
+
 router = APIRouter(prefix="/api/dashboard", tags=["dashboards"])
 
 
@@ -276,7 +281,8 @@ def child_overview(db: Session, s: Student, viewer: Principal) -> dict:
     show_fees = viewer.has_role("parent") or viewer.has_role("student") or viewer.can("fees:read")
     from ..models import Book
     return {
-        "student": to_dict(s, exclude={"medical_notes"}, extra={"full_name": s.full_name, "section_label": s.section.label if s.section else ""}),
+        "student": to_dict(s, exclude={"medical_notes"}, extra={"full_name": s.full_name, "section_label": s.section.label if s.section else "",
+                                                                       "photo_url": _signed(s.photo_url)}),
         "attendance": {"last_90_days": dict(att), "days": tot, "today": today_att,
                        "percentage": round(100 * (att["present"] + att["late"] + 0.5 * att["half_day"]) / tot, 1) if tot else None},
         "results": [{"id": c.id, "exam": exams.get(c.assessment_id, ""), "percentage": c.percentage, "grade": c.overall_grade,
@@ -299,7 +305,7 @@ def student_dash(db: Session = Depends(get_db), p: Principal = Depends(current))
 def parent_dash(db: Session = Depends(get_db), p: Principal = Depends(current)):
     ids = parent_student_ids(db, p)
     kids = db.scalars(select(Student).where(Student.id.in_(ids or [-1])).order_by(Student.first_name)).all()
-    return {"children": [{"id": k.id, "name": k.full_name, "section_label": k.section.label if k.section else "", "photo_url": k.photo_url} for k in kids]}
+    return {"children": [{"id": k.id, "name": k.full_name, "section_label": k.section.label if k.section else "", "photo_url": _signed(k.photo_url)} for k in kids]}
 
 
 @router.get("/child/{student_id}", summary="One child's overview (parent of that child, the student, or staff)")

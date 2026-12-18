@@ -5,6 +5,7 @@ import { api, fmtDate, inr } from '../api'
 import { useAuth } from '../auth'
 import { Logo } from '../components/Layout'
 import { Field, Spinner } from '../components/ui'
+import { AchievementTile, AlbumGrid } from './Extras'
 import { LEADERSHIP, MESSAGES, SCHOOL_NAME, SCHOOL_PHONE, telHref } from '../schoolContacts'
 
 function PublicShell({ children }: { children: React.ReactNode }) {
@@ -294,9 +295,15 @@ export function Home() {
               <a className="hover:underline" href={telHref(c.phone)}>{c.phone}</a> · <a className="break-all hover:underline" href={`mailto:${c.email}`}>{c.email}</a></div>))}</div>
         </div>
       </section>
+      {q.data?.achievements?.length > 0 && (
+        <section className="mx-auto max-w-6xl px-4 py-14"><h2 className="text-xl font-semibold text-brand-800">🏆 Our achievers</h2>
+          <p className="mt-1 text-sm text-slate-500">Toppers, sports winners and stars of the week at {SCHOOL_NAME}.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{q.data.achievements.map((a: any) => <AchievementTile key={a.id} a={a} />)}</div>
+        </section>)}
       {q.data?.gallery?.length > 0 && (
-        <section className="mx-auto max-w-6xl px-4 py-14"><h2 className="text-xl font-semibold text-brand-800">Gallery</h2>
-          <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">{q.data.gallery.map((g: any) => <figure key={g.id}><img src={g.image_url} alt={g.title} className="aspect-video w-full rounded-lg object-cover" /><figcaption className="mt-1 text-xs text-slate-500">{g.caption || g.title}</figcaption></figure>)}</div>
+        <section className="mx-auto max-w-6xl px-4 py-14"><h2 className="text-xl font-semibold text-brand-800">📸 Gallery</h2>
+          <p className="mb-4 mt-1 text-sm text-slate-500">Moments from school events. Tap a photo to see it full size.</p>
+          <AlbumGrid albums={albumsOf(q.data.gallery)} />
         </section>)}
     </PublicShell>
   )
@@ -540,4 +547,14 @@ export function ForgotPassword() {
       {step === 3 && <div><div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">Password changed.</div><Link to="/login" className="btn-primary mt-4 w-full">Sign in</Link></div>}
     </AuthCard>
   )
+}
+
+function albumsOf(items: any[]) {
+  const m = new Map<string, { album: string; date: string | null; photos: any[] }>()
+  for (const g of items) {
+    const k = g.album || 'School life'
+    if (!m.has(k)) m.set(k, { album: k, date: g.event_date || null, photos: [] })
+    m.get(k)!.photos.push(g)
+  }
+  return [...m.values()]
 }

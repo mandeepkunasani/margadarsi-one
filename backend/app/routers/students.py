@@ -325,7 +325,7 @@ def verify_doc(doc_id: int, request: Request, db: Session = Depends(get_db), p: 
 
 
 @router.get("/id-cards.pdf", summary="ID cards for a section or chosen students")
-def id_cards(section_id: int | None = None, ids: str | None = None, db: Session = Depends(get_db),
+def id_cards(request: Request, section_id: int | None = None, ids: str | None = None, db: Session = Depends(get_db),
              p: Principal = Depends(require("students:read"))):
     stmt = select(Student).where(Student.status == "active", Student.is_archived.is_(False))
     if section_id:
@@ -333,8 +333,8 @@ def id_cards(section_id: int | None = None, ids: str | None = None, db: Session 
     if ids:
         stmt = stmt.where(Student.id.in_([int(x) for x in ids.split(",") if x.strip().isdigit()]))
     rows = db.scalars(stmt.order_by(Student.roll_number, Student.first_name).limit(200)).all()
-    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
-    buf = id_card_pdf(db.scalar(select(SchoolProfile)), rows, y.name if y else "")
+    from .extras import students_pdf
+    buf = students_pdf(db, request, rows)
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="id_cards.pdf"'})
 
 

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import SessionLocal
-from .routers import academics, admin, attendance, auth, dashboards, exams, finance, misc, students, transport
+from .routers import academics, admin, attendance, auth, dashboards, exams, extras, finance, misc, students, transport
 from .services.infra import ensure_storage, limiter
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -90,7 +90,8 @@ for r in [auth.router, admin.router, admin.roles_router, admin.settings_router,
           transport.maintenance, transport.fuel, transport.geofences, transport.alerts_crud, transport.ws_router,
           misc.library, misc.books, misc.inventory, misc.items, misc.suppliers, misc.asset_maint, misc.comms, misc.notices,
           misc.files, misc.public, misc.gallery, misc.meetings,
-          dashboards.router, dashboards.reports]:
+          dashboards.router, dashboards.reports,
+          extras.media, extras.profiles, extras.gallery_api, extras.achievements, extras.wall, extras.ids, extras.diary]:
     app.include_router(r)
 
 

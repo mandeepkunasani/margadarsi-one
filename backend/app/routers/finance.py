@@ -481,6 +481,8 @@ def _fee_head(name: str) -> str:
         return "Uniform fees"
     if "book" in n:
         return "Books fees"
+    if "board" in n:
+        return "Board exam fees (AP Board)"
     if "exam" in n:
         return "Exam fees"
     if "application" in n:
@@ -489,7 +491,7 @@ def _fee_head(name: str) -> str:
 
 
 _BREAKDOWN_HEADS = [("School fee (Term 1 + Term 2)", ("term 1", "term 2")), ("Books", ("book",)), ("Uniform", ("uniform",)),
-                    ("Exam", ("exam",)), ("Application", ("application",))]
+                    ("Board exam", ("board",)), ("Exam", ("exam",)), ("Application", ("application",))]
 
 
 def standard_fees_by_class(db: Session, year_id: int | None) -> tuple[list[str], list[dict]]:
@@ -966,7 +968,10 @@ def upi_claim(body: UpiClaimIn, request: Request, db: Session = Depends(get_db),
 
 @router.get("/upi/claims", summary="UPI payments sent by parents, newest first")
 def upi_claims(status: str = "pending", db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
-    rows = db.scalars(select(Payment).where(Payment.method == "upi", Payment.collected_by.is_(None), Payment.status == status)
+    # Pending ones are parents' claims waiting for the office. Confirmed and rejected show every UPI payment,
+    # including claims the office already confirmed and UPI payments the office recorded itself.
+    cond = [Payment.collected_by.is_(None)] if status == "pending" else []
+    rows = db.scalars(select(Payment).where(Payment.method == "upi", Payment.status == status, Payment.is_archived.is_(False), *cond)
                       .order_by(Payment.id.desc()).limit(300)).all()
     out = []
     for r in rows:

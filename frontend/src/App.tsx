@@ -15,6 +15,7 @@ import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, Regist
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
 import { ClassTeacherUpdate, ParentMessages, StaffMessages } from './pages/Comms'
 import { MeetingPage } from './pages/Meeting'
+import { AchievementsPage, DiaryPage, GalleryManager, GalleryPage, IdCardsPrint, MyChildProfile, MyIdCards, StaffStudentProfile, VerifyCard } from './pages/Extras'
 import { RESOURCES } from './resources'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -46,6 +47,7 @@ export default function App() {
       <Route path="/register/staff" element={<RegisterStaff />} />
       <Route path="/activate" element={<Activate />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/verify/:kind/:code/:sig" element={<VerifyCard />} />
       <Route element={<Protected><ChildProvider><Layout /></ChildProvider></Protected>}>
         <Route path="/pending" element={<div className="card"><Empty title="Your account has no role yet" hint="Please wait for the school to approve your registration." /></div>} />
         <Route path="/profile" element={<Profile />} />
@@ -54,6 +56,14 @@ export default function App() {
         <Route path="/comms/parents" element={<ParentMessages />} />
         <Route path="/comms/staff" element={<StaffMessages />} />
         <Route path="/meeting" element={<MeetingPage />} />
+        <Route path="/gallery" element={<GalleryPage />} />
+        <Route path="/achievements" element={<AchievementsPage />} />
+        <Route path="/id-card" element={<MyIdCards />} />
+        <Route path="/diary" element={<DiaryPage />} />
+        <Route path="/admin/id-cards" element={<Allow perm="students:read"><IdCardsPrint /></Allow>} />
+        <Route path="/students/:id/profile" element={<Allow perm="students:read"><StaffStudentProfile /></Allow>} />
+        <Route path="/parent/profile" element={<Allow roles={['parent']}><MyChildProfile /></Allow>} />
+        <Route path="/student/profile" element={<Allow roles={['student']}><MyChildProfile /></Allow>} />
         <Route path="/comms/teachers" element={<StaffMessages />} />
         <Route path="/comms/class-update" element={<ClassTeacherUpdate />} />
         <Route path="/notices" element={<MyNotices />} />
@@ -71,7 +81,8 @@ export default function App() {
         <Route path="/admin/integrations" element={<Allow perm="settings:read"><Integrations /></Allow>} />
         <Route path="/admin/audit" element={<Allow perm="audit:read"><Audit /></Allow>} />
         <Route path="/admin/school" element={<Allow perm="settings:write"><SchoolProfile /></Allow>} />
-        <Route path="/admin/website" element={<Allow perm="website:write">{R('gallery')}</Allow>} />
+        <Route path="/admin/website" element={<Allow perm="website:write"><GalleryManager /></Allow>} />
+        <Route path="/gallery/manage" element={<GalleryManager />} />
 
         {/* Director */}
         <Route path="/director" element={<Allow perm="reports:read"><DirectorDashboard /></Allow>} />

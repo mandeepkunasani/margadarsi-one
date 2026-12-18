@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ThemeToggle } from '../pages/Extras'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { api, ago } from '../api'
@@ -109,6 +110,7 @@ export default function Layout() {
               <option value="en">English</option><option value="te">తెలుగు</option>
             </select>
             <a href="/" target="_blank" rel="noopener" className="btn-ghost btn-sm hidden sm:inline-flex" title="Open the school website">🌐 School website</a>
+            <ThemeToggle />
             <Bell />
             <Link to="/profile" className="hidden items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 sm:flex">
               <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{user?.full_name?.[0]}</span>

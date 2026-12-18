@@ -771,7 +771,8 @@ def site(db: Session = Depends(get_db)):
                          for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.kind == "holiday",
                                                                           CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date))],
             "fees": _public_fees(db),
-            "gallery": [to_dict(g) for g in db.scalars(select(GalleryItem).where(GalleryItem.is_archived.is_(False)).order_by(GalleryItem.id.desc()).limit(24))],
+            "gallery": _x.public_gallery(db),
+            "achievements": _x.public_achievements(db),
             "grades": [{"id": g.id, "name": g.name} for g in db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order))],
             "stats": {"students": db.scalar(select(func.count()).select_from(Student).where(Student.status == "active")),
                       "teachers": db.scalar(select(func.count()).select_from(Staff).where(Staff.staff_type == "teaching", Staff.employment_status == "active")),
@@ -796,7 +797,15 @@ def public_routes(db: Session = Depends(get_db)):
     out.sort(key=lambda x: (int(x["route_number"]) if str(x["route_number"]).isdigit() else 10**6, x["route_number"]))
     return out
 
-gallery = crud_router(GalleryItem, "/api/website/gallery", "website", search=["title", "album"])
+from . import extras as _x  # noqa: E402
+
+gallery = crud_router(GalleryItem, "/api/website/gallery", "website", search=["title", "album", "caption"],
+                      serializer=_x.gallery_ser, after_change=_x.gallery_after)
+
+
+@public.get("/verify/{kind}/{code}/{sig}", summary="Check a scanned ID card: name, class or role, and whether it is valid")
+def verify_id(kind: str, code: str, sig: str, db: Session = Depends(get_db)):
+    return _x.verify_card(db, kind, code, sig)
 
 
 class EnquiryIn(BaseModel):

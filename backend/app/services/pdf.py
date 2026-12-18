@@ -179,3 +179,95 @@ def admission_form_pdf(school, student, guardians: list[tuple]) -> io.BytesIO:
         [x.full_name, rel, x.phone, x.email, x.occupation] for x, rel in guardians]
     story += [_grid(g), Spacer(1, 14 * mm), _grid([["Parent Signature", "Headmaster Signature"]], header=False)]
     return _build(story)
+
+
+def id_cards_pdf(school, cards: list[dict], kind_label: str = "Student") -> io.BytesIO:
+    """Credit-card-size ID cards (86 x 54 mm), ten to an A4 page, with photo and QR code."""
+    from reportlab.graphics import renderPDF
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas as pdfcanvas
+
+    buf = io.BytesIO()
+    c = pdfcanvas.Canvas(buf, pagesize=A4)
+    pw, ph = A4
+    cw, chh = 86 * mm, 54 * mm
+    gx, gy = 8 * mm, 4 * mm
+    left = (pw - 2 * cw - gx) / 2
+    top = ph - 12 * mm
+    name = (school.name if school else settings.SCHOOL_NAME) or settings.SCHOOL_NAME
+    place = ", ".join(x for x in [getattr(school, "city", ""), getattr(school, "state", "")] if x) if school else ""
+    gold = colors.HexColor("#d4a017")
+    if not cards:
+        c.setFont("Helvetica", 12)
+        c.drawString(20 * mm, ph - 30 * mm, "No cards to print")
+    for i, card in enumerate(cards):
+        slot = i % 10
+        if i and slot == 0:
+            c.showPage()
+        col, row = slot % 2, slot // 2
+        x = left + col * (cw + gx)
+        y = top - (row + 1) * chh - row * gy
+        c.setStrokeColor(NAVY)
+        c.setLineWidth(0.8)
+        c.roundRect(x, y, cw, chh, 3 * mm, stroke=1, fill=0)
+        # header band
+        c.setFillColor(NAVY)
+        c.roundRect(x, y + chh - 12 * mm, cw, 12 * mm, 3 * mm, stroke=0, fill=1)
+        c.rect(x, y + chh - 12 * mm, cw, 4 * mm, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawCentredString(x + cw / 2, y + chh - 5.5 * mm, name.upper()[:44])
+        c.setFont("Helvetica", 6.5)
+        c.drawCentredString(x + cw / 2, y + chh - 9.5 * mm, f"{place}  •  {kind_label} ID card".strip(" •"))
+        c.setFillColor(gold)
+        c.rect(x, y + chh - 12.8 * mm, cw, 0.8 * mm, stroke=0, fill=1)
+        # photo
+        px, py, pwid, phgt = x + 4 * mm, y + 6 * mm, 20 * mm, 25 * mm
+        drawn = False
+        if card.get("photo_bytes"):
+            try:
+                c.drawImage(ImageReader(io.BytesIO(card["photo_bytes"])), px, py, pwid, phgt,
+                            preserveAspectRatio=True, anchor="c", mask="auto")
+                drawn = True
+            except Exception:  # noqa: BLE001 - an unreadable picture falls back to initials
+                drawn = False
+        if not drawn:
+            c.setFillColor(colors.HexColor("#e8eef5"))
+            c.rect(px, py, pwid, phgt, stroke=0, fill=1)
+            initials = "".join(w[0] for w in (card.get("name") or "?").split()[:2]).upper()
+            c.setFillColor(NAVY)
+            c.setFont("Helvetica-Bold", 16)
+            c.drawCentredString(px + pwid / 2, py + phgt / 2 - 5, initials)
+        c.setStrokeColor(colors.HexColor("#c5d1de"))
+        c.rect(px, py, pwid, phgt, stroke=1, fill=0)
+        # details
+        tx = x + 27 * mm
+        c.setFillColor(colors.black)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(tx, y + 35 * mm, (card.get("name") or "")[:28])
+        c.setFont("Helvetica", 7)
+        lines = [card.get("line1"), card.get("line2"),
+                 f"ID: {card.get('code')}" if card.get("code") else "",
+                 f"Adm No: {card['adm']}" if card.get("adm") and card.get("adm") != card.get("code") else "",
+                 f"DOB: {fmt_date(card['dob'])}" if card.get("dob") else "",
+                 f"Blood group: {card['blood']}" if card.get("blood") else ""]
+        ly = y + 31 * mm
+        for ln in [ln for ln in lines if ln][:6]:
+            c.drawString(tx, ly, str(ln)[:34])
+            ly -= 3.6 * mm
+        c.setFont("Helvetica-Oblique", 6)
+        c.setFillColor(colors.HexColor("#555555"))
+        c.drawString(x + 4 * mm, y + 2.5 * mm, f"Valid for {card.get('valid') or ''}".strip())
+        # QR
+        if card.get("verify"):
+            w = QrCodeWidget(card["verify"])
+            b = w.getBounds()
+            size = 19 * mm
+            d = Drawing(size, size, transform=[size / (b[2] - b[0]), 0, 0, size / (b[3] - b[1]), 0, 0])
+            d.add(w)
+            renderPDF.draw(d, c, x + cw - size - 2.5 * mm, y + 3 * mm)
+    c.save()
+    buf.seek(0)
+    return buf

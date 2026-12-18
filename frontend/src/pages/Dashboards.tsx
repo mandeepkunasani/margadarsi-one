@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { AchievementsWall } from './Extras'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -70,6 +71,7 @@ export function DirectorDashboard() {
         <SimpleTable rows={d.teachers} columns={[{ key: 'name', label: 'Teacher' }, { key: 'periods_per_week', label: 'Periods / week' }, { key: 'homework_30d', label: 'Homework set' }, { key: 'absent_days_30d', label: 'Days absent' }]} />
       </Card>
       <Card title="Recent announcements"><ul className="space-y-2">{d.announcements.map((n: any) => <li key={n.id} className="text-sm"><Badge value={n.kind} /> <b>{n.title}</b> — {n.body.slice(0, 140)}</li>)}</ul></Card>
+      <AchievementsWall />
     </div>
   )
 }
@@ -104,6 +106,7 @@ export function AdminDashboard() {
         <SimpleTable rows={d.recent_activity} columns={[{ key: 'created_at', label: 'When', render: r => fmtDateTime(r.created_at) }, { key: 'action', label: 'Action', render: r => <Badge value={r.action} /> },
           { key: 'entity', label: 'Record' }, { key: 'entity_id', label: 'ID' }, { key: 'user_id', label: 'User #' }]} />
       </Card>
+      <AchievementsWall />
     </div>
   )
 }
@@ -133,6 +136,7 @@ export function PrincipalDashboard() {
           {d.academics && <Card title={`Latest results: ${d.academics.exam}`}><div className="text-sm">Average {pct(d.academics.average_percent)} · Pass rate {pct(d.academics.pass_percent)}</div></Card>}
         </div>
       </div>
+      <AchievementsWall />
     </div>
   )
 }

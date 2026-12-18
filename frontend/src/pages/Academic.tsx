@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AchievementsWall } from './Extras'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, download, fmtDate, fmtDateTime, qs, today } from '../api'
@@ -451,6 +452,7 @@ export function TeacherDashboard() {
           { key: 'att', label: 'Attendance', render: r => r.attendance_marked_today ? '✓ marked' : <Link className="text-brand-600" to="/teacher/attendance">mark now</Link> }]} /></Card>
       </div>
       <Card title="Recent homework"><SimpleTable rows={d.recent_homework} columns={[{ key: 'title', label: 'Title' }, { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) }]} /></Card>
+      <AchievementsWall />
     </div>
   )
 }
@@ -491,6 +493,7 @@ export function StudentProfile({ id, onClose }: { id: number | null; onClose: ()
             ['Admitted', fmtDate(d.admission_date)], ['Village', d.village], ['Mandal', d.mandal], ['District', d.district], ['PIN', d.pincode], ['Previous school', d.previous_school], ['Year', d.academic_year]].map(([k, v]) => <><dt className="text-slate-500">{k}</dt><dd>{v || '—'}</dd></>)}</dl>
           <div><div className="label">Guardians</div>{d.guardians.map((g: any) => <div key={g.id} className="mb-2 rounded-lg border p-2 text-sm"><b>{g.full_name}</b> ({g.relationship}) {g.verified ? <Badge value="verified" /> : <Badge value="pending" />}<br />📞 {g.phone} {g.guardian_code && <span className="text-xs text-slate-500">· code {g.guardian_code}</span>}</div>)}
             {can('students:read') && <div className="mt-3 flex flex-wrap gap-2">
+              <Link className="btn-primary btn-sm" to={`/students/${d.id}/profile`}>Full profile, photo &amp; ID card</Link>
               <button className="btn-ghost btn-sm" onClick={() => download(`/api/students/${d.id}/admission-form.pdf`, undefined, true)}>Admission form</button>
               <button className="btn-ghost btn-sm" onClick={() => download(`/api/students/id-cards.pdf?ids=${d.id}`, undefined, true)}>ID card</button>
               {!d.has_account && (can('users:write') || can('admissions:write')) && <button className="btn-ghost btn-sm" onClick={async () => setInvite(await api.post('/api/admin/invitations', { kind: 'student', target_id: d.id }))}>Issue student login code</button>}

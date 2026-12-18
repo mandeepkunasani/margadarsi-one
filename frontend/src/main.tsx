@@ -6,6 +6,9 @@ import App from './App'
 import { AuthProvider } from './auth'
 import { ConfirmProvider, ToastProvider } from './components/ui'
 import './index.css'
+import { applyTheme } from './pages/Extras'
+
+applyTheme()
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: (n, e: any) => n < 1 && (!e?.status || e.status >= 500), refetchOnWindowFocus: false } } })
 

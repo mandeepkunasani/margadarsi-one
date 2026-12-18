@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { AchievementsWall } from './Extras'
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, download, fmtDate, fmtDateTime, inr, qs } from '../api'
@@ -52,7 +53,8 @@ function Overview({ d }: { d: any }) {
     <div className="space-y-5">
       <div className="card flex flex-wrap items-center gap-4 p-5">
         {s.photo_url ? <img src={s.photo_url} alt="" className="h-16 w-16 rounded-full object-cover" /> : <div className="grid h-16 w-16 place-items-center rounded-full bg-brand-100 text-2xl font-bold text-brand-700">{s.first_name[0]}</div>}
-        <div><div className="text-xl font-semibold">{s.full_name}</div><div className="text-sm text-slate-500">{s.section_label} · Roll {s.roll_number ?? '—'} · Adm. {s.admission_number}</div></div>
+        <div className="flex-1"><div className="text-xl font-semibold">{s.full_name}</div><div className="text-sm text-slate-500">{s.section_label} · Roll {s.roll_number ?? '—'} · Adm. {s.admission_number}</div></div>
+        <Link className="btn-ghost btn-sm" to="profile">{t('Profile')}</Link>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label={t("Today")} value={d.attendance.today ? <Badge value={d.attendance.today} /> : 'Not marked'} icon="✔️" />
@@ -68,6 +70,7 @@ function Overview({ d }: { d: any }) {
         <Card title={t("Homework due")}>{d.homework_due.length ? <ul className="divide-y">{d.homework_due.map((h: any) => <li key={h.id} className="flex justify-between py-2 text-sm"><span>{h.title}</span><span>{fmtDate(h.due_date)} {h.submitted ? '✓' : ''}</span></li>)}</ul> : <p className="text-sm text-slate-500">Nothing due.</p>}</Card>
       </div>
       {d.library.length > 0 && <Card title={t("Library books")}>{d.library.map((l: any, i: number) => <div key={i} className="text-sm">{l.title} — due {fmtDate(l.due_date)} {l.overdue && <Badge value="late" />}</div>)}</Card>}
+      <AchievementsWall limit={4} />
     </div>
   )
 }

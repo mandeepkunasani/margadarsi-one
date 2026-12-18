@@ -2,7 +2,7 @@
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint, true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..db import Entity
@@ -466,3 +466,6 @@ class GalleryItem(Entity):
     image_url: Mapped[str] = mapped_column(String(500))
     caption: Mapped[str] = mapped_column(String(300), default="")
     album: Mapped[str] = mapped_column(String(100), default="General")
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())  # shown on the website
+    visible_to_parents: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa_true())
+    event_date: Mapped[date | None] = mapped_column(Date, nullable=True)

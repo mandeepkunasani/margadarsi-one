@@ -67,6 +67,7 @@ class Staff(Entity):
     bank_account_masked: Mapped[str] = mapped_column(String(40), default="")
     license_number: Mapped[str] = mapped_column(String(40), default="")  # drivers
     license_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    photo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")
 
     @property
     def full_name(self) -> str:

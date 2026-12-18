@@ -329,6 +329,15 @@ export function MyBus({ studentId }: { studentId?: number }) {
   const myStop = live ? (live.direction === 'pickup' ? d.pickup_stop : d.drop_stop) : d.pickup_stop
   const eta = live?.position?.eta?.[String(myStop.id)]
   const reached = live?.progress?.[String(myStop.id)]?.arrive
+  const morning = new Date().getHours() < 12
+  const nextStop = morning ? d.pickup_stop : d.drop_stop
+  const banner = live
+    ? (reached ? { tone: 'bg-emerald-50 text-emerald-800 border-emerald-200', text: `The bus has reached ${myStop.name}.` }
+      : eta != null ? { tone: 'bg-amber-50 text-amber-900 border-amber-200', text: Math.round(eta) <= 1 ? `The bus is arriving at ${myStop.name} now.` : `The bus is about ${Math.round(eta)} min from ${myStop.name}.` }
+      : { tone: 'bg-sky-50 text-sky-900 border-sky-200', text: 'The bus is on its trip. Waiting for its location.' })
+    : { tone: 'bg-slate-50 text-slate-700 border-slate-200', text: `The bus is not on a trip now. ${morning ? 'Pickup' : 'Drop'} at ${nextStop.name}${nextStop.time ? ` is at ${nextStop.time}` : ''}.` }
+  const routeView: any = live || { trip_id: 0, vehicle_id: 0, bus_code: d.vehicle?.bus_code || '', registration_number: d.vehicle?.registration_number || '', route_id: d.route.id,
+    route_number: d.route.route_number, route_name: d.route.name, direction: morning ? 'pickup' : 'drop', gps_online: false, position: null, stops: d.stops || [] }
   return (
     <div className="space-y-4">
       <div className="grid gap-3 md:grid-cols-4">
@@ -339,8 +348,9 @@ export function MyBus({ studentId }: { studentId?: number }) {
           value={!live ? 'Not on trip' : reached ? 'Reached ✓' : eta != null ? `${Math.round(eta)} min` : 'Locating…'}
           hint={live?.position ? `Updated ${ago(live.position.recorded_at)}` : live ? 'Waiting for GPS' : 'Live location shows only during the trip'} />
       </div>
-      {live ? <LiveMap buses={[live]} highlightStopId={myStop.id} height={420} />
-        : <div className="card p-6 text-sm text-slate-600">The bus is not on a trip right now. When the driver starts the {new Date().getHours() < 12 ? 'morning pickup' : 'return'} trip, its live location and arrival time appear here, and you get a notification.</div>}
+      <div className={`fade-in rounded-xl border px-4 py-3 text-sm font-medium ${banner.tone}`}>{live && !reached && <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-500" />}{banner.text}</div>
+      <LiveMap buses={[routeView]} highlightStopId={myStop.id} height={420} />
+      {!live && <p className="text-xs text-slate-500">The map shows the route and its stops. When the driver starts the trip, the bus appears on it with a live arrival time.</p>}
       {d.events.length > 0 && <Card title="Today on the bus">{d.events.map((e: any) => <div key={e.id} className="text-sm"><Badge value={e.event} /> at {fmtDateTime(e.created_at).slice(11)}</div>)}</Card>}
       {d.driver && <div className="text-sm text-slate-500">Driver: {d.driver.name} {d.driver.phone && <a className="text-brand-600" href={`tel:${d.driver.phone}`}>📞 {d.driver.phone}</a>}</div>}
     </div>
