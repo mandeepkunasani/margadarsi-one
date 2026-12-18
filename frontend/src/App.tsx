@@ -9,7 +9,7 @@ import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamCon
 import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
-import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds } from './pages/Finance'
+import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
@@ -102,6 +102,7 @@ export default function App() {
         <Route path="/accounts/generate" element={<Allow perm="fees:write"><GenerateInvoices /></Allow>} />
         <Route path="/accounts/payments" element={<Allow perm="fees:read">{R('payments')}</Allow>} />
         <Route path="/accounts/dues" element={<Allow perm="fees:read"><Dues /></Allow>} />
+        <Route path="/accounts/upi" element={<Allow perm="fees:read"><UpiPayments /></Allow>} />
         <Route path="/accounts/refunds" element={<Allow perm="fees:read"><Refunds /></Allow>} />
         <Route path="/accounts/structures" element={<Allow perm="fees:read"><div className="space-y-8">{R('feeStructures')}{R('feeCategories')}</div></Allow>} />
         <Route path="/accounts/concessions" element={<Allow perm="fees:read">{R('concessions')}</Allow>} />

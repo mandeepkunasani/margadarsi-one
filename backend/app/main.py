@@ -117,6 +117,9 @@ if DIST.exists():
     def spa(full_path: str):
         f = DIST / full_path
         if full_path and f.is_file() and DIST in f.resolve().parents:
+            if full_path in ("sw.js", "manifest.webmanifest"):
+                media = "application/javascript" if full_path == "sw.js" else "application/manifest+json"
+                return FileResponse(f, media_type=media, headers={"Cache-Control": "no-cache"})
             return FileResponse(f)
         # Always fetch the latest page, so phones pick up new menu items after each update.
         return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache, no-store, must-revalidate"})

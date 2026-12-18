@@ -255,6 +255,7 @@ function MarksProgress() {
 function PublishPanel() {
   const ex = useQuery({ queryKey: ['assessments-all'], queryFn: () => api.get('/api/exams/assessments?page_size=100') })
   const [aid, setAid] = useState<number | ''>('')
+  const [sec, setSec] = useState<number | ''>('')
   const cards = useQuery({ queryKey: ['cards', aid], queryFn: () => api.get('/api/exams/report-cards?assessment_id=' + aid), enabled: !!aid })
   const an = useQuery({ queryKey: ['analysis', aid], queryFn: () => api.get('/api/exams/analysis?assessment_id=' + aid), enabled: !!aid })
   const toast = useToast()
@@ -269,11 +270,14 @@ function PublishPanel() {
           <button className="btn-ghost" onClick={() => act('generate', 'Report cards computed')}>1. Compute report cards</button>
           <button className="btn-ghost" disabled={['approved', 'published'].includes(a.status)} onClick={async () => { if (await confirm({ title: 'Approve marks', message: 'Marks will be locked; teachers must request corrections after this.' })) act('approve-marks', 'Marks approved') }}>2. Approve & lock marks</button>
           {a.status !== 'published' ? <button className="btn-primary" disabled={a.status !== 'approved'} onClick={async () => { if (await confirm({ title: 'Publish results', message: 'Students and parents will see report cards and receive a notification.' })) act('publish', 'Published') }}>3. Publish to parents</button>
-            : <button className="btn-ghost" onClick={() => act('unpublish', 'Unpublished')}>Unpublish</button>}</>}
+            : <button className="btn-ghost" onClick={() => act('unpublish', 'Unpublished')}>Unpublish</button>}
+          <select className="input w-40" value={sec} onChange={e => setSec(e.target.value ? Number(e.target.value) : '')}><option value="">All classes</option>
+            {[...new Map<number, string>((cards.data || []).map((c: any) => [c.section_id, c.section_label])).entries()].map(([id, l]) => <option key={id} value={id}>{l}</option>)}</select>
+          {sec && <button className="btn-ghost" onClick={() => download(`/api/exams/assessments/${aid}/report-cards.pdf?section_id=${sec}`, undefined, true)}>🖨️ Print class report cards</button>}</>}
       </div>
       {aid && an.data && <div className="mb-4 grid gap-3 md:grid-cols-4"><Stat label="Pass" value={an.data.pass_count} tone="green" /><Stat label="Fail" value={an.data.fail_count} tone="red" />
         {an.data.subjects.slice(0, 2).map((s: any) => <Stat key={s.subject} label={s.subject} value={s.average_percent + '%'} hint="class average" />)}</div>}
-      <div className="card">{!aid ? <Empty title="Select an exam" /> : cards.isLoading ? <Spinner /> : <SimpleTable rows={cards.data || []} empty="No report cards yet — compute them first" columns={[
+      <div className="card">{!aid ? <Empty title="Select an exam" /> : cards.isLoading ? <Spinner /> : <SimpleTable rows={(cards.data || []).filter((c: any) => !sec || c.section_id === sec)} empty="No report cards yet — compute them first" columns={[
         { key: 'section_label', label: 'Class' }, { key: 'roll_number', label: 'Roll' }, { key: 'student_name', label: 'Student' }, { key: 'total_obtained', label: 'Total', render: r => `${r.total_obtained}/${r.total_max}` },
         { key: 'percentage', label: '%' }, { key: 'overall_grade', label: 'Grade' }, { key: 'result', label: 'Result', render: r => <Badge value={r.result} /> }, { key: 'rank', label: 'Rank' },
         { key: 'is_published', label: 'Published', render: r => r.is_published ? '✓' : '—' },

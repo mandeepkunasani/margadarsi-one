@@ -6,7 +6,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..config import settings
 
@@ -93,10 +93,13 @@ def receipt_pdf(school, receipt, student, payment, allocations: list[tuple[str, 
     return _build(story)
 
 
-def report_card_pdf(school, card, student, assessment, year_name: str) -> io.BytesIO:
+def _report_card_story(school, card, student, assessment, year_name: str, attendance: dict | None = None) -> list:
     story = _header(f"PROGRESS REPORT — {assessment.name} ({year_name})", school)
     info = [["Student", student.full_name, "Admission No", student.admission_number],
             ["Class", student.section.label if student.section else "-", "Roll No", str(student.roll_number or "-")]]
+    if attendance and attendance.get("marked"):
+        info.append(["Attendance", f"{attendance['present']:g} of {attendance['marked']} days ({attendance['percent']:.1f}%)",
+                     "Up to", fmt_date(attendance["to"])])
     story += [_grid(info, header=False), Spacer(1, 4 * mm)]
     rows = [["Subject", "Max", "Obtained", "Grade", "Result"]]
     for s in card.subjects or []:
@@ -110,7 +113,21 @@ def report_card_pdf(school, card, student, assessment, year_name: str) -> io.Byt
               Paragraph(f"<b>Headmaster:</b> {card.principal_remarks or '-'}", styles["Normal"]),
               Spacer(1, 12 * mm),
               _grid([["Class Teacher", "Headmaster", "Parent"]], header=False)]
-    return _build(story)
+    return story
+
+
+def report_card_pdf(school, card, student, assessment, year_name: str, attendance: dict | None = None) -> io.BytesIO:
+    return _build(_report_card_story(school, card, student, assessment, year_name, attendance))
+
+
+def report_cards_pdf(school, items: list[tuple], assessment, year_name: str) -> io.BytesIO:
+    """One printable file for a whole class: items are (card, student, attendance), one page each."""
+    story: list = []
+    for i, (card, student, att) in enumerate(items):
+        if i:
+            story.append(PageBreak())
+        story += _report_card_story(school, card, student, assessment, year_name, att)
+    return _build(story or [Paragraph("No report cards yet", styles["Normal"])])
 
 
 def id_card_pdf(school, students: list, year_name: str) -> io.BytesIO:

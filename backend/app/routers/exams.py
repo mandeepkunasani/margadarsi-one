@@ -13,12 +13,12 @@ from ..crud import crud_router
 from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, parent_student_ids, require,
                     staff_for, student_for, teacher_can_subject, teacher_section_ids, to_dict)
-from ..models import (AcademicYear, Assessment, ExamSchedule, GradeScale, Homework, HomeworkAttachment, HomeworkSubmission,
+from ..models import (AcademicYear, Assessment, Attendance, ExamSchedule, GradeScale, Homework, HomeworkAttachment, HomeworkSubmission,
                       Mark, MarkCorrectionRequest, ReportCard, SchoolProfile, Section, Staff, Student, StudyMaterial, Subject,
                       TeacherAssignment, Grade)
 from ..services.infra import save_upload, sign_key
 from ..services.notify import notify
-from ..services.pdf import report_card_pdf
+from ..services.pdf import report_card_pdf, report_cards_pdf
 from .attendance import guardian_user_ids
 
 router = APIRouter(prefix="/api/exams", tags=["exams"])
@@ -381,7 +381,7 @@ def remarks(rid: int, body: RemarksIn, db: Session = Depends(get_db), p: Princip
 def _card_out(db, rc):
     s, a = db.get(Student, rc.student_id), db.get(Assessment, rc.assessment_id)
     return to_dict(rc, extra={"student_name": s.full_name, "roll_number": s.roll_number, "exam": a.name,
-                              "section_label": s.section.label if s.section else ""})
+                              "section_id": s.section_id, "section_label": s.section.label if s.section else ""})
 
 
 @router.get("/report-cards", summary="Report cards for staff (all) or for a student (published only for parents/students)")
@@ -417,7 +417,7 @@ def card_pdf(rid: int, db: Session = Depends(get_db), p: Principal = Depends(cur
             raise HTTPException(404, "Not found")
     s, a = db.get(Student, rc.student_id), db.get(Assessment, rc.assessment_id)
     y = db.get(AcademicYear, a.academic_year_id)
-    buf = report_card_pdf(db.scalar(select(SchoolProfile)), rc, s, a, y.name if y else "")
+    buf = report_card_pdf(db.scalar(select(SchoolProfile)), rc, s, a, y.name if y else "", _attendance_upto(db, a, y, [s.id]).get(s.id))
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="report_{s.admission_number.replace("/", "-")}.pdf"'})
 
 
@@ -678,3 +678,35 @@ def del_material(mid: int, db: Session = Depends(get_db), p: Principal = Depends
     m.is_archived = True
     db.commit()
     return {"ok": True}
+
+
+def _attendance_upto(db: Session, a: Assessment, y, student_ids: list[int]) -> dict[int, dict]:
+    """Daily attendance from the start of the school year to the exam's last paper (or today, if sooner)."""
+    last = db.scalar(select(func.max(ExamSchedule.exam_date)).where(ExamSchedule.assessment_id == a.id, ExamSchedule.is_archived.is_(False)))
+    to = min(last or date.today(), date.today())
+    start = getattr(y, "start_date", None) or date(to.year if to.month >= 6 else to.year - 1, 6, 1)
+    rows = db.execute(select(Attendance.student_id, Attendance.status, func.count()).where(
+        Attendance.student_id.in_(student_ids), Attendance.period_number == 0, Attendance.date >= start, Attendance.date <= to)
+        .group_by(Attendance.student_id, Attendance.status)).all()
+    out: dict[int, dict] = {}
+    for sid, st, n in rows:
+        d = out.setdefault(sid, {"present": 0.0, "marked": 0, "to": to})
+        d["marked"] += n
+        d["present"] += n if st in ("present", "late") else (0.5 * n if st == "half_day" else 0)
+    for d in out.values():
+        d["percent"] = 100 * d["present"] / d["marked"] if d["marked"] else 0
+    return out
+
+
+@router.get("/assessments/{aid}/report-cards.pdf", summary="Print every report card of a class for one exam, one page per student")
+def class_cards_pdf(aid: int, section_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("exams:read"))):
+    a = db.get(Assessment, aid) or _404()
+    y = db.get(AcademicYear, a.academic_year_id)
+    studs = {s.id: s for s in db.scalars(select(Student).where(Student.section_id == section_id))}
+    cards = db.scalars(select(ReportCard).where(ReportCard.assessment_id == aid, ReportCard.student_id.in_(list(studs)))).all()
+    cards = sorted(cards, key=lambda c: (studs[c.student_id].roll_number or 9999, studs[c.student_id].first_name))
+    att = _attendance_upto(db, a, y, list(studs))
+    buf = report_cards_pdf(db.scalar(select(SchoolProfile)), [(c, studs[c.student_id], att.get(c.student_id)) for c in cards], a, y.name if y else "")
+    sec = db.get(Section, section_id)
+    name = f"report_cards_{a.name}_{sec.label if sec else section_id}".replace(" ", "_").replace("/", "-")
+    return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}.pdf"'})

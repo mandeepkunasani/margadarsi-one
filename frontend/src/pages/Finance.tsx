@@ -203,3 +203,36 @@ export function MyPayslips() {
     { key: 'net', label: 'Net', render: r => inr(r.net) }, { key: 'payment_status', label: 'Status', render: r => <Badge value={r.payment_status} /> },
     { key: 'x', label: '', render: r => <button className="btn-ghost btn-sm" onClick={() => download(`/api/hr/payroll/items/${r.id}/payslip.pdf`, undefined, true)}>Download</button> }]} />}</div></div>
 }
+
+// Parents pay the school's UPI ID from any UPI app and send the reference; the office confirms it here and the receipt is issued.
+export function UpiPayments() {
+  const toast = useToast()
+  const [status, setStatus] = useState('pending')
+  const cfg = useQuery({ queryKey: ['school-upi'], queryFn: () => api.get('/api/fees/upi') })
+  const q = useQuery({ queryKey: ['upi-claims', status], queryFn: () => api.get('/api/fees/upi/claims' + qs({ status })) })
+  const [form, setForm] = useState<any>(null)
+  useEffect(() => { if (cfg.data && !form) setForm({ vpa: cfg.data.vpa, payee: cfg.data.payee }) }, [cfg.data])
+  const save = async () => { try { await api.put('/api/fees/upi', form); toast('success', 'UPI ID saved'); cfg.refetch() } catch (e: any) { toast('error', e.message) } }
+  const decide = async (r: any, approve: boolean) => {
+    const note = approve ? '' : (window.prompt('Why is it being rejected? The parent sees this.') ?? null)
+    if (note === null) return
+    try { const out = await api.post(`/api/fees/upi/claims/${r.id}/decide`, { approve, note }); toast('success', approve ? `Receipt ${out.receipt_no} issued` : 'Rejected'); q.refetch() } catch (e: any) { toast('error', e.message) }
+  }
+  return <div>
+    <PageHeader title="UPI payments" subtitle="Parents pay the school's UPI ID and send the reference. Check it in the school's bank account, then confirm to issue the receipt." />
+    <Card title="School UPI ID">
+      {form && <div className="grid gap-3 md:grid-cols-3">
+        <Field label="UPI ID" hint="Leave empty to turn off Pay by UPI for parents"><input className="input" value={form.vpa} onChange={e => setForm({ ...form, vpa: e.target.value })} placeholder="school@bank" /></Field>
+        <Field label="Name shown in the UPI app"><input className="input" value={form.payee} onChange={e => setForm({ ...form, payee: e.target.value })} /></Field>
+        <div className="flex items-end"><button className="btn-primary" onClick={save}>Save</button></div>
+      </div>}
+      <p className="mt-2 text-sm text-slate-500">{cfg.data?.enabled ? `Parents see "Pay by UPI" on their fee invoices, paying to ${cfg.data.vpa}.` : 'Pay by UPI is off until a UPI ID is saved.'}</p>
+    </Card>
+    <Card className="mt-4" title="Payments sent by parents" actions={<select className="input w-36" value={status} onChange={e => setStatus(e.target.value)}><option value="pending">To check</option><option value="success">Confirmed</option><option value="failed">Rejected</option></select>}>
+      {q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="Nothing to check" columns={[{ key: 'sent_on', label: 'Sent', render: r => fmtDate(r.sent_on) },
+        { key: 'student', label: 'Student' }, { key: 'admission_number', label: 'Adm. No' }, { key: 'class', label: 'Class' }, { key: 'amount', label: 'Amount', render: r => <b>{inr(r.amount)}</b> },
+        { key: 'utr', label: 'UPI reference' }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
+        { key: 'x', label: '', render: r => r.status === 'pending' && <span className="flex gap-2"><button className="btn-primary btn-sm" onClick={() => decide(r, true)}>Money received</button><button className="btn-ghost btn-sm" onClick={() => decide(r, false)}>Reject</button></span> }]} />}
+    </Card>
+  </div>
+}

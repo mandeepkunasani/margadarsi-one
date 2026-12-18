@@ -193,3 +193,42 @@ def test_class_breakdown_and_grade_filter(client, school):
     assert r.status_code == 200
     s = client.get("/api/public/site").json()
     assert "fees" in s
+
+
+def test_parent_pays_by_upi_and_office_confirms(client, school):
+    h = login(client, "9000000201")
+    acc_h = login(client, "accounts")
+    _gen(client, acc_h, school, student_ids=[school["st1"].id])
+    inv = client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()["invoices"][0]
+    body = {"student_id": school["st1"].id, "invoice_ids": [inv["id"]], "utr": "432156789012"}
+    assert client.post("/api/fees/upi/claim", headers=h, json=body).status_code == 409  # no UPI ID yet
+    assert client.put("/api/fees/upi", headers=h, json={"vpa": "x@bank"}).status_code == 403
+    assert client.put("/api/fees/upi", headers=acc_h, json={"vpa": "margadarsi@sbi", "payee": "Margadarsi High School"}).json()["enabled"]
+    r = client.post("/api/fees/upi/claim", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert client.post("/api/fees/upi/claim", headers=h, json=body).status_code in (409, 422)  # same reference twice
+    claims = client.get("/api/fees/upi/claims", headers=acc_h).json()
+    assert claims[0]["utr"] == "432156789012"
+    assert client.post(f"/api/fees/upi/claims/{claims[0]['id']}/decide", headers=h, json={"approve": True}).status_code == 403
+    out = client.post(f"/api/fees/upi/claims/{claims[0]['id']}/decide", headers=acc_h, json={"approve": True}).json()
+    assert out["receipt_no"]
+    after = client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()
+    assert [i for i in after["invoices"] if i["id"] == inv["id"]][0]["status"] == "paid"
+
+
+def test_class_report_cards_print(client, school):
+    from datetime import date as _d
+    from app.db import SessionLocal
+    from app.models import Assessment, Attendance, ReportCard
+    db = SessionLocal()
+    st = school["st1"]
+    a = Assessment(name="FA1", academic_year_id=school["year"].id, grade_ids=[], status="published")
+    db.add(a); db.flush()
+    db.add(ReportCard(assessment_id=a.id, student_id=st.id, subjects=[{"subject": "Maths", "max": 50, "obtained": 40, "grade": "A", "result": "pass"}],
+                      total_max=50, total_obtained=40, percentage=80, overall_grade="A", result="pass"))
+    db.add(Attendance(student_id=st.id, section_id=st.section_id, date=_d.today(), period_number=0, status="present"))
+    db.commit(); aid = a.id; db.close()
+    h = login(client, "principal")
+    r = client.get(f"/api/exams/assessments/{aid}/report-cards.pdf?section_id={st.section_id}", headers=h)
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    assert client.get(f"/api/exams/assessments/{aid}/report-cards.pdf?section_id={st.section_id}", headers=login(client, "9000000201")).status_code == 403

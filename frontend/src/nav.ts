@@ -64,6 +64,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/accounts/generate', label: 'Generate invoices', icon: '⚡', section: 'Fees' },
     { to: '/accounts/payments', label: 'Payments & receipts', icon: '💳', section: 'Fees' },
     { to: '/accounts/dues', label: 'Pending dues', icon: '⏳', section: 'Fees' },
+    { to: '/accounts/upi', label: 'UPI payments', icon: '📱', section: 'Fees' },
     { to: '/accounts/refunds', label: 'Refunds', icon: '↩️', section: 'Fees' },
     { to: '/accounts/structures', label: 'Fee structures', icon: '🏷️', section: 'Fees' },
     { to: '/accounts/concessions', label: 'Concessions', icon: '🎓', section: 'Fees' },

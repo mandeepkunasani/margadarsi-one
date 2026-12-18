@@ -127,7 +127,18 @@ export function ChildFees() {
 function FeesView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['fees', id], queryFn: () => api.get(`/api/fees/student/${id}`) })
   const online = useQuery({ queryKey: ['online-status'], queryFn: () => api.get('/api/fees/online/status') })
+  const upi = useQuery({ queryKey: ['school-upi'], queryFn: () => api.get('/api/fees/upi') })
+  const [upiInv, setUpiInv] = useState<any>(null)
+  const [utr, setUtr] = useState('')
   const toast = useToast()
+  const upiLink = (inv: any) => `upi://pay?pa=${encodeURIComponent(upi.data.vpa)}&pn=${encodeURIComponent(upi.data.payee)}&am=${Number(inv.balance).toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.invoice_no)}`
+  const sendUtr = async () => {
+    try {
+      await api.post('/api/fees/upi/claim', { student_id: id, invoice_ids: [upiInv.id], utr })
+      toast('success', 'Sent. The school office will check the payment and your receipt will appear here.')
+      setUpiInv(null); setUtr(''); q.refetch()
+    } catch (e: any) { toast('error', e.message) }
+  }
   const payOnline = async (inv: any) => {
     try {
       const order = await api.post('/api/fees/online/order', { student_id: id, invoice_ids: [inv.id] })
@@ -142,10 +153,21 @@ function FeesView({ id }: { id: number }) {
   if (q.isLoading) return <Spinner />
   return <>
     <div className="mb-4 grid gap-3 md:grid-cols-3"><Stat label="Outstanding" value={inr(q.data.outstanding)} tone={q.data.outstanding > 0 ? 'red' : 'green'} icon="💰" />
-      <Stat label="Online payment" value={online.data?.enabled ? 'Available' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : 'Cash / UPI / bank transfer at the office'} /></div>
+      <Stat label="Online payment" value={online.data?.enabled ? 'Available' : upi.data?.enabled ? 'Pay by UPI' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : upi.data?.enabled ? `School UPI ID: ${upi.data.vpa}` : 'Cash / UPI / bank transfer at the office'} /></div>
     <Card title="Invoices"><SimpleTable rows={q.data.invoices} columns={[{ key: 'invoice_no', label: 'Invoice' }, { key: 'title', label: 'Title' }, { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) },
       { key: 'net_amount', label: 'Amount', render: r => inr(r.net_amount) }, { key: 'balance', label: 'Balance', render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
-      { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>Pay online</button> }]} /></Card>
+      { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>Pay online</button> },
+      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => setUpiInv(r)}>Pay by UPI</button> }]} /></Card>
+    {upiInv && <Modal open title={`Pay ${inr(upiInv.balance)} by UPI`} onClose={() => setUpiInv(null)}>
+      <ol className="list-decimal space-y-2 pl-5 text-sm">
+        <li>Pay <b>{inr(upiInv.balance)}</b> to the school's UPI ID <b>{upi.data.vpa}</b> ({upi.data.payee}) from any UPI app.
+          <a className="btn-accent btn-sm ml-2 inline-block" href={upiLink(upiInv)}>Open UPI app</a></li>
+        <li>Copy the 12-digit UPI reference (UTR) from the app after paying.</li>
+        <li>Enter it below and press Send. The office checks it against the school's account and then issues your receipt.</li>
+      </ol>
+      <Field label="UPI reference (UTR)"><input className="input" value={utr} onChange={e => setUtr(e.target.value)} placeholder="e.g. 4321 5678 9012" /></Field>
+      <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6} onClick={sendUtr}>Send</button></div>
+    </Modal>}
     <Card className="mt-4" title="Receipts"><SimpleTable rows={q.data.payments} empty="No payments yet" columns={[{ key: 'paid_on', label: 'Date', render: r => fmtDate(r.paid_on) }, { key: 'amount', label: 'Amount', render: r => inr(r.amount) }, { key: 'method', label: 'Method' },
       { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'receipt_no', label: 'Receipt', render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no} ⬇</button> : '—' }]} /></Card>
   </>

@@ -19,7 +19,7 @@ from ..db import get_db
 from ..deps import Principal, assert_student_access, audit, current, require, staff_for, to_dict
 from ..models import (AcademicYear, Concession, Expense, FeeAllocation, FeeCategory, FeeInvoice, FeePlan, FeeStructure,
                       OtherIncome, Payment, PayrollItem, PayrollRun, Receipt, Refund, SalaryStructure, SchoolProfile, Section,
-                      Staff, StaffDocument, Student)
+                      Role, Staff, StaffDocument, Student, UserRoleAssignment)
 from ..services.fees import (allocate, apply_refund, complete_payment, create_invoice, invoice_items_for, late_fee_for, money,
                              reapply_concessions, recalc, student_outstanding, compute_payslip)
 from ..services.infra import save_upload
@@ -898,3 +898,108 @@ def import_staff(request: Request, file: UploadFile = File(...), dry_run: bool =
     audit(db, p, "import", "staff", None, after={"count": created, "logins": logins}, request=request)
     db.commit()
     return {"ok": True, "created": created, "logins": logins, "errors": []}
+
+
+# ── Pay by UPI: parents pay the school's UPI ID from any UPI app and send the reference; the office checks it ──
+from ..models import SystemSetting as _SS
+
+
+def _upi(db: Session) -> dict:
+    s = db.scalar(select(_SS).where(_SS.key == "school_upi"))
+    v = (s.value if s else None) or {}
+    return {"vpa": v.get("vpa", ""), "payee": v.get("payee", "") or "Margadarsi High School", "enabled": bool(v.get("vpa"))}
+
+
+@router.get("/upi", summary="The school's UPI ID for parents to pay (empty until the admin sets it)")
+def upi_get(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    return _upi(db)
+
+
+class UpiIn(BaseModel):
+    vpa: str = Field("", max_length=80, pattern=r"^$|^[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,40}$")
+    payee: str = Field("", max_length=80)
+
+
+@router.put("/upi", summary="Set the school's UPI ID (admin / accounts)")
+def upi_set(body: UpiIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:approve", "finance:write"))):
+    s = db.scalar(select(_SS).where(_SS.key == "school_upi"))
+    val = {"vpa": body.vpa.strip(), "payee": body.payee.strip()}
+    if s:
+        s.value = val
+    else:
+        db.add(_SS(key="school_upi", value=val))
+    audit(db, p, "set_upi", "system_settings", None, after=val, request=request)
+    db.commit()
+    return _upi(db)
+
+
+class UpiClaimIn(BaseModel):
+    student_id: int
+    invoice_ids: list[int]
+    utr: str = Field(min_length=6, max_length=40)
+
+
+@router.post("/upi/claim", summary="Parent reports a UPI payment with its reference number; it waits for the office to check")
+def upi_claim(body: UpiClaimIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    assert_student_access(db, p, body.student_id)
+    if not _upi(db)["enabled"]:
+        raise HTTPException(409, "The school hasn't set up UPI payments yet. Please pay at the office.")
+    utr = "".join(c for c in body.utr if c.isalnum()).upper()
+    if db.scalar(select(Payment.id).where(Payment.reference == utr, Payment.method == "upi", Payment.status.in_(["pending", "success"]))):
+        raise HTTPException(409, "This UPI reference has already been sent")
+    invs = db.scalars(select(FeeInvoice).where(FeeInvoice.id.in_(body.invoice_ids), FeeInvoice.student_id == body.student_id,
+                                               FeeInvoice.status.in_(["unpaid", "partial"]))).all()
+    if not invs:
+        raise HTTPException(422, "No unpaid invoices selected")
+    amount = sum((money(i.net_amount) - money(i.paid_amount) for i in invs), Decimal("0"))
+    pay = Payment(student_id=body.student_id, amount=amount, method="upi", reference=utr, status="pending",
+                  invoice_ids=[i.id for i in invs], notes="Paid by parent through UPI, waiting for the office to check")
+    db.add(pay)
+    db.flush()
+    office = list(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(["super_admin", "accountant"]))))
+    notify(db, office, "UPI payment to check", f"Rs. {amount} for student #{body.student_id}, reference {utr}", "fees",
+           link="/accounts/upi", channels=())
+    audit(db, p, "upi_claim", "payments", pay.id, after={"amount": float(amount), "utr": utr}, request=request)
+    db.commit()
+    return {"ok": True, "payment_id": pay.id, "amount": float(amount)}
+
+
+@router.get("/upi/claims", summary="UPI payments sent by parents, newest first")
+def upi_claims(status: str = "pending", db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    rows = db.scalars(select(Payment).where(Payment.method == "upi", Payment.collected_by.is_(None), Payment.status == status)
+                      .order_by(Payment.id.desc()).limit(300)).all()
+    out = []
+    for r in rows:
+        s = db.get(Student, r.student_id)
+        out.append({"id": r.id, "student": s.full_name if s else "", "admission_number": s.admission_number if s else "",
+                    "class": s.section.label if s and s.section else "", "amount": float(r.amount), "utr": r.reference,
+                    "sent_on": r.created_at.isoformat() if r.created_at else None, "status": r.status, "notes": r.notes})
+    return out
+
+
+class UpiDecideIn(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+@router.post("/upi/claims/{pid}/decide", summary="Office confirms the money reached the school's account (issues the receipt) or rejects it")
+def upi_decide(pid: int, body: UpiDecideIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    pay = db.get(Payment, pid)
+    if not pay or pay.method != "upi" or pay.status != "pending":
+        raise HTTPException(404, "No pending UPI payment with that number")
+    parents = guardian_user_ids(db, pay.student_id)
+    if body.approve:
+        pay.collected_by = p.id
+        pay.reconciled = True
+        pay.notes = (body.note or "UPI payment checked by the office")[:255]
+        r = complete_payment(db, pay, pay.invoice_ids)
+        notify(db, parents, f"Payment received: Rs. {pay.amount}", f"Receipt {r.receipt_no}", "fees", link="/parent/fees", channels=())
+        out = {"ok": True, "receipt_no": r.receipt_no}
+    else:
+        pay.status = "failed"
+        pay.notes = (body.note or "The office could not find this payment")[:255]
+        notify(db, parents, "UPI payment not confirmed", pay.notes, "fees", link="/parent/fees", channels=())
+        out = {"ok": True}
+    audit(db, p, "upi_decide", "payments", pid, after={"approve": body.approve}, request=request)
+    db.commit()
+    return out
