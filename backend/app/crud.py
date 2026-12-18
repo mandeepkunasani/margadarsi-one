@@ -127,7 +127,10 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
         if key not in cols:
             key = "id"
         col = getattr(model, key)
-        return stmt.order_by(col.desc() if desc else col.asc())
+        order = [col.desc() if desc else col.asc()]
+        if key != "id":  # same date or value: newest record first, so fresh entries show on page one
+            order.append(model.id.desc() if desc else model.id.asc())
+        return stmt.order_by(*order)
 
     @router.get("", summary=f"List {name}")
     def list_items(request: Request, q: str | None = None, page: int = Query(1, ge=1),
