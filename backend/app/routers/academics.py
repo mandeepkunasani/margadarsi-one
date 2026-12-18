@@ -46,6 +46,11 @@ def conflicts_for(db: Session, e: TimetableEntry) -> list[str]:
     same_slot = and_(TimetableEntry.day_of_week == e.day_of_week, TimetableEntry.period_id == e.period_id,
                      TimetableEntry.is_archived.is_(False), TimetableEntry.id != (e.id or 0))
     t = db.scalar(select(TimetableEntry).where(same_slot, TimetableEntry.staff_id == e.staff_id))
+    # Assembly is one common period for the whole school, so the same teacher
+    # (the headmaster) may hold it for every section at once.
+    subj = db.get(Subject, e.subject_id) if e.subject_id else None
+    if t and subj is not None and subj.code == "ASM" and t.subject_id == e.subject_id:
+        t = None
     if t:
         sec = db.get(Section, t.section_id)
         out.append(f"Teacher already teaches {sec.label if sec else 'another class'} in this period")
