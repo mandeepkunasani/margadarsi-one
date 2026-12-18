@@ -67,11 +67,13 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
                 exclude_write: set[str] = frozenset(), hidden_fields: set[str] = frozenset(),
                 default_sort: str = "-id", serializer: Callable | None = None,
                 before_save: Callable | None = None, scope: Callable | None = None,
+                after_change: Callable | None = None,
                 read_perm: str | None = None, write_perm: str | None = None) -> APIRouter:
     """
     module      – permission module, e.g. 'students' → students:read / students:write
     scope       – fn(db, principal, stmt) -> stmt for row-level filtering
     before_save – fn(db, principal, obj, data, is_new) for extra validation
+    after_change – fn(db, obj) run after a create, update, archive or restore, before commit
     """
     router = APIRouter(prefix=prefix, tags=[tag or module])
     Create, Update = schemas_for(model, exclude_write)
@@ -184,6 +186,8 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
             if "unique" in msg or "duplicate" in msg:
                 raise HTTPException(409, "A record with the same unique value already exists")
             raise HTTPException(422, "Related record not found or constraint violated")
+        if after_change:
+            after_change(db, obj)
         audit(db, p, "create" if is_new else "update", name, obj.id, before=before, after=ser(db, obj),
               reason=reason, request=request)
         db.commit()
@@ -211,6 +215,9 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
         if not obj:
             raise HTTPException(404, "Not found")
         obj.is_archived = True
+        if after_change:
+            db.flush()
+            after_change(db, obj)
         audit(db, p, "archive", name, obj.id, reason=reason, request=request)
         db.commit()
         return {"ok": True, "archived": item_id}
@@ -221,6 +228,9 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
         if not obj:
             raise HTTPException(404, "Not found")
         obj.is_archived = False
+        if after_change:
+            db.flush()
+            after_change(db, obj)
         audit(db, p, "restore", name, obj.id, request=request)
         db.commit()
         return {"ok": True}

@@ -21,7 +21,7 @@ from ..models import (AcademicYear, Concession, Expense, FeeAllocation, FeeCateg
                       OtherIncome, Payment, PayrollItem, PayrollRun, Receipt, Refund, SalaryStructure, SchoolProfile, Section,
                       Staff, StaffDocument, Student)
 from ..services.fees import (allocate, apply_refund, complete_payment, create_invoice, invoice_items_for, late_fee_for, money,
-                             recalc, student_outstanding, compute_payslip)
+                             reapply_concessions, recalc, student_outstanding, compute_payslip)
 from ..services.infra import save_upload
 from ..services.notify import notify
 from ..services.pdf import payslip_pdf, receipt_pdf
@@ -67,7 +67,12 @@ def _pay_ser(db, x: Payment):
 categories = crud_router(FeeCategory, "/api/fees/categories", "fees", search=["name", "code"], default_sort="name")
 structures = crud_router(FeeStructure, "/api/fees/structures", "fees", serializer=_fs_ser, default_sort="grade_id")
 plans = crud_router(FeePlan, "/api/fees/plans", "fees", search=["name"])
-concessions = crud_router(Concession, "/api/fees/concessions", "fees", serializer=_conc_ser, exclude_write={"approved_by"})
+def _conc_changed(db, c: Concession):
+    reapply_concessions(db, c.student_id, c.academic_year_id)
+
+
+concessions = crud_router(Concession, "/api/fees/concessions", "fees", serializer=_conc_ser, exclude_write={"approved_by"},
+                          after_change=_conc_changed)
 invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser,
                        before_save=_inv_save, exclude_write={"paid_amount", "invoice_no", "gross_amount", "discount_amount", "net_amount"},
                        default_sort="-issue_date")

@@ -145,3 +145,19 @@ def test_reports_match_records(client, school):
     assert sum(r["total"] for r in s) == 3
     x = client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}&fmt=xlsx", headers=a)
     assert x.content[:2] == b"PK"
+
+
+def test_concession_added_later_updates_open_dues(client, school):
+    h = login(client, "accounts")
+    sid = school["st3"].id
+    _gen(client, h, school, grade_id=school["g10"].id)
+    before = client.get(f"/api/fees/student/{sid}", headers=h).json()
+    assert before["outstanding"] == 8000
+    c = client.post("/api/fees/concessions", headers=h, json={"student_id": sid, "academic_year_id": school["year"].id,
+                                                              "percent": 25, "reason": "staff child"}).json()
+    after = client.get(f"/api/fees/student/{sid}", headers=h).json()
+    assert after["outstanding"] == 6000 and after["invoices"][0]["discount_amount"] == 2000
+    client.patch(f"/api/fees/concessions/{c['id']}", headers=h, json={"percent": 0, "fixed_amount": 500})
+    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 7500
+    client.delete(f"/api/fees/concessions/{c['id']}", headers=h)
+    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 8000

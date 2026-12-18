@@ -62,6 +62,64 @@ def invoice_items_for(db: Session, student: Student, year_id: int, category_ids:
     return items
 
 
+def reapply_concessions(db: Session, student_id: int, year_id: int) -> int:
+    """Re-work the concession discounts on a student's open (unpaid / partly paid) invoices for a year.
+
+    Concessions used to be applied only when invoices were generated, so adding, changing or removing one
+    afterwards left the dues on Collect Fees unchanged. Paid and cancelled invoices are never touched.
+    Percent concessions apply to each matching line; fixed amounts are used up line by line, oldest due first.
+    Returns the number of invoices changed."""
+    conc = db.scalars(select(Concession).where(Concession.student_id == student_id, Concession.academic_year_id == year_id,
+                                               Concession.is_archived.is_(False))).all()
+    invs = db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == student_id, FeeInvoice.academic_year_id == year_id,
+                                               FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False))
+                      .order_by(FeeInvoice.due_date, FeeInvoice.id)).all()
+    if not invs:
+        return 0
+    new_items = {}
+    for inv in invs:
+        rows = []
+        for it in inv.items or []:
+            amt = money(it.get("amount"))
+            pct = sum((Decimal(str(c.percent or 0)) for c in conc if c.category_id in (None, it.get("category_id"))), D0)
+            rows.append({**it, "discount": money(amt * pct / 100) if pct else D0})
+        new_items[inv.id] = rows
+    for c in conc:
+        left = money(c.fixed_amount or 0)
+        for inv in invs:
+            for it in new_items[inv.id]:
+                if left <= 0:
+                    break
+                if c.category_id is not None and it.get("category_id") != c.category_id:
+                    continue
+                room = money(it.get("amount")) - money(it["discount"])
+                take = min(room, left)
+                if take > 0:
+                    it["discount"] = money(it["discount"]) + take
+                    left -= take
+    changed = 0
+    for inv in invs:
+        rows = new_items[inv.id]
+        for it in rows:
+            it["discount"] = min(money(it["discount"]), money(it.get("amount")))
+        # never take the total below what has already been paid
+        gross = sum((money(it.get("amount")) for it in rows), D0)
+        excess = money(inv.paid_amount) - (gross - sum((it["discount"] for it in rows), D0) + money(inv.late_fee or 0))
+        for it in reversed(rows):
+            if excess <= 0:
+                break
+            cut = min(it["discount"], excess)
+            it["discount"] -= cut
+            excess -= cut
+        rows = [{**it, "discount": float(it["discount"])} for it in rows]
+        if rows != (inv.items or []):
+            inv.items = rows
+            recalc(inv)
+            changed += 1
+    db.flush()
+    return changed
+
+
 def create_invoice(db: Session, student: Student, year_id: int, title: str, due: date, items: list[dict]) -> FeeInvoice:
     inv = FeeInvoice(invoice_no=next_number(db, FeeInvoice, FeeInvoice.invoice_no, f"INV{date.today().year}-", 5), student_id=student.id,
                      academic_year_id=year_id, title=title, issue_date=date.today(), due_date=due, items=items, paid_amount=D0, late_fee=D0)
