@@ -14,7 +14,8 @@ from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, parent_student_ids, require,
                     staff_for, student_for, teacher_can_subject, teacher_section_ids, to_dict)
 from ..models import (AcademicYear, Assessment, ExamSchedule, GradeScale, Homework, HomeworkAttachment, HomeworkSubmission,
-                      Mark, MarkCorrectionRequest, ReportCard, SchoolProfile, Section, Student, StudyMaterial, Subject, Grade)
+                      Mark, MarkCorrectionRequest, ReportCard, SchoolProfile, Section, Staff, Student, StudyMaterial, Subject,
+                      TeacherAssignment, Grade)
 from ..services.infra import save_upload, sign_key
 from ..services.notify import notify
 from ..services.pdf import report_card_pdf
@@ -59,7 +60,8 @@ def marks_sheet(assessment_id: int, section_id: int, subject_id: int, db: Sessio
     marks = {m.student_id: m for m in db.scalars(select(Mark).where(Mark.assessment_id == a.id, Mark.subject_id == subject_id,
                                                                      Mark.student_id.in_([s.id for s in studs] or [-1])))}
     return {"assessment": to_dict(a), "max_marks": sch.max_marks if sch else 100, "pass_marks": sch.pass_marks if sch else 35,
-            "locked": a.status in ("approved", "published"),
+            "locked": a.status in ("approved", "published") and not p.has_role("super_admin"),
+            "admin_override": a.status in ("approved", "published") and p.has_role("super_admin"),
             "rows": [{"student_id": s.id, "name": s.full_name, "roll_number": s.roll_number,
                       "mark_id": marks[s.id].id if s.id in marks else None,
                       "marks_obtained": marks[s.id].marks_obtained if s.id in marks else None,
@@ -87,8 +89,12 @@ def _save_marks(db: Session, p: Principal, body: MarksIn, request: Request) -> d
     a, sec = db.get(Assessment, body.assessment_id), db.get(Section, body.section_id)
     if not a or not sec:
         raise HTTPException(404, "Exam or section not found")
-    if a.status in ("approved", "published"):
+    locked = a.status in ("approved", "published")
+    if locked and not p.has_role("super_admin"):
         raise HTTPException(409, "Marks are locked for this exam. Submit a correction request instead.")
+    # The admin may change anything, even after approval; each such change is kept in the audit log with a reason.
+    reason = body.reason or ("Admin edit after marks were approved" if locked else "")
+    office = p.can("exams:write")
     sch = db.scalar(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id, ExamSchedule.grade_id == sec.grade_id,
                                                ExamSchedule.subject_id == body.subject_id))
     mx = sch.max_marks if sch else 100
@@ -103,14 +109,21 @@ def _save_marks(db: Session, p: Principal, body: MarksIn, request: Request) -> d
         if m:
             if (m.marks_obtained, m.is_absent) != (e.marks_obtained, e.is_absent):
                 audit(db, p, "update", "marks", m.id, before={"marks": m.marks_obtained, "absent": m.is_absent},
-                      after={"marks": e.marks_obtained, "absent": e.is_absent}, reason=body.reason, request=request)
+                      after={"marks": e.marks_obtained, "absent": e.is_absent}, reason=reason, request=request)
         else:
             m = Mark(assessment_id=a.id, student_id=e.student_id, subject_id=body.subject_id)
             db.add(m)
+            if office and (e.marks_obtained is not None or e.is_absent):
+                db.flush()
+                audit(db, p, "create", "marks", m.id, after={"marks": e.marks_obtained, "absent": e.is_absent,
+                      "student_id": e.student_id, "subject_id": body.subject_id}, reason=reason, request=request)
         m.marks_obtained, m.is_absent, m.remarks, m.max_marks, m.entered_by = (None if e.is_absent else e.marks_obtained), e.is_absent, e.remarks, mx, p.id
         saved += 1
     if a.status in ("draft", "scheduled"):
         a.status = "marks_entry"
+    db.flush()
+    # Keep this class's results current so the office sees totals, grades and ranks as marks come in.
+    compute_cards(db, a, sec.id)
     db.commit()
     return {"ok": True, "saved": saved}
 
@@ -363,6 +376,30 @@ def card_pdf(rid: int, db: Session = Depends(get_db), p: Principal = Depends(cur
     y = db.get(AcademicYear, a.academic_year_id)
     buf = report_card_pdf(db.scalar(select(SchoolProfile)), rc, s, a, y.name if y else "")
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="report_{s.admission_number.replace("/", "-")}.pdf"'})
+
+
+@router.get("/progress", summary="How far marks entry has got for an exam, by class and subject")
+def progress(assessment_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("exams:read"))):
+    a = db.get(Assessment, assessment_id) or _404()
+    subj = {s.id: s.name for s in db.scalars(select(Subject))}
+    sched = db.scalars(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id, ExamSchedule.is_archived.is_(False))).all()
+    by_grade: dict[int, list[ExamSchedule]] = {}
+    for e in sched:
+        by_grade.setdefault(e.grade_id, []).append(e)
+    secs = db.scalars(select(Section).where(Section.academic_year_id == a.academic_year_id, Section.is_archived.is_(False))).all()
+    out = []
+    for sec in sorted(secs, key=lambda x: (x.grade_id, x.name)):
+        studs = list(db.scalars(select(Student.id).where(Student.section_id == sec.id, Student.status == "active")))
+        for e in sorted(by_grade.get(sec.grade_id, []), key=lambda x: x.exam_date):
+            ta = db.scalar(select(TeacherAssignment).where(TeacherAssignment.section_id == sec.id, TeacherAssignment.subject_id == e.subject_id,
+                                                           TeacherAssignment.is_archived.is_(False)))
+            st = db.get(Staff, ta.staff_id) if ta else None
+            entered = db.scalar(select(func.count()).select_from(Mark).where(
+                Mark.assessment_id == a.id, Mark.subject_id == e.subject_id, Mark.student_id.in_(studs or [-1]),
+                (Mark.marks_obtained.is_not(None)) | Mark.is_absent.is_(True))) or 0
+            out.append({"section_id": sec.id, "section": sec.label, "subject_id": e.subject_id, "subject": subj.get(e.subject_id, ""),
+                        "exam_date": e.exam_date.isoformat(), "teacher": st.full_name if st else "", "students": len(studs), "entered": entered})
+    return out
 
 
 @router.get("/analysis", summary="Subject-wise and class-wise performance for an exam")

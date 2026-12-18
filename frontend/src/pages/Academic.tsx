@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, download, fmtDate, fmtDateTime, qs, today } from '../api'
 import { useAuth } from '../auth'
 import ResourcePage, { RecordForm } from '../components/ResourcePage'
@@ -158,6 +158,7 @@ export function TimetableTable({ data, showSection }: { data: any; showSection?:
 
 export function MarksEntry() {
   const { can } = useAuth()
+  const [params] = useSearchParams()
   const s = useStructure()
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !can('exams:write') })
   const ex = useQuery({ queryKey: ['assessments-open'], queryFn: () => api.get('/api/exams/assessments?page_size=100'), enabled: can('exams:read') })
@@ -165,8 +166,8 @@ export function MarksEntry() {
     ? (s.data?.sections || []).flatMap((sec: any) => (s.data?.subjects || []).map((sub: any) => ({ key: `${sec.id}-${sub.id}`, section_id: sec.id, subject_id: sub.id, label: `${sec.label} · ${sub.name}` })))
     : (t.data?.classes || []).filter((c: any) => c.subject_id).map((c: any) => ({ key: `${c.section_id}-${c.subject_id}`, section_id: c.section_id, subject_id: c.subject_id, label: `${c.section} · ${c.subject}` }))
   const exams = ex.data?.items?.length ? ex.data.items : t.data?.exams_open || []
-  const [aid, setAid] = useState<number | ''>('')
-  const [cls, setCls] = useState('')
+  const [aid, setAid] = useState<number | ''>(params.get('aid') ? Number(params.get('aid')) : '')
+  const [cls, setCls] = useState(params.get('section_id') && params.get('subject_id') ? `${params.get('section_id')}-${params.get('subject_id')}` : '')
   const pick = options.find((o: any) => o.key === cls)
   const q = useQuery({ queryKey: ['sheet', aid, cls], queryFn: () => api.get('/api/exams/marks-sheet' + qs({ assessment_id: aid, section_id: pick?.section_id, subject_id: pick?.subject_id })), enabled: !!aid && !!pick })
   const [rows, setRows] = useState<any[]>([])
@@ -179,12 +180,13 @@ export function MarksEntry() {
   }
   return (
     <div>
-      <PageHeader title="Marks entry" subtitle="Every change is kept in the audit history. After approval, use a correction request."
+      <PageHeader title="Marks entry" subtitle={can('exams:write') ? 'Enter or change marks for any class and subject. Every change is kept in the audit history.' : 'Every change is kept in the audit history. After approval, use a correction request.'}
         actions={<><select className="input w-44" value={aid} onChange={e => setAid(Number(e.target.value))}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
           <select className="input w-56" value={cls} onChange={e => setCls(e.target.value)}><option value="">Class & subject</option>{options.map((o: any) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></>} />
       {!aid || !pick ? <div className="card"><Empty title="Choose an exam, class and subject" /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="card">
-          <div className="border-b p-3 text-sm">Max marks <b>{q.data.max_marks}</b> · pass <b>{q.data.pass_marks}</b> {q.data.locked && <span className="ml-2"><Badge value="approved" /> locked</span>}</div>
+          <div className="border-b p-3 text-sm">Max marks <b>{q.data.max_marks}</b> · pass <b>{q.data.pass_marks}</b> {q.data.locked && <span className="ml-2"><Badge value="approved" /> locked</span>}
+            {q.data.admin_override && <span className="ml-2"><Badge value="approved" /> Approved exam: as admin you can still change these marks, and each change is recorded with your name and the time.</span>}</div>
           <SimpleTable rows={rows} columns={[{ key: 'roll_number', label: 'Roll' }, { key: 'name', label: 'Student' },
             { key: 'm', label: 'Marks', render: r => <input type="number" min={0} max={q.data.max_marks} step="0.5" className={`input w-24 ${r.marks_obtained > q.data.max_marks ? 'border-red-500' : ''}`} disabled={q.data.locked || r.is_absent}
               value={r.marks_obtained ?? ''} onChange={e => setRows(rs => rs.map(x => x.student_id === r.student_id ? { ...x, marks_obtained: e.target.value === '' ? null : Number(e.target.value) } : x))} /> },
@@ -203,15 +205,40 @@ export function MarksEntry() {
 }
 
 export function ExamControl() {
-  const [tab, setTab] = useState('exams')
+  const [tab, setTab] = useState('progress')
   return (
     <div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'exams', label: 'Exams' }, { key: 'schedule', label: 'Exam timetable' }, { key: 'publish', label: 'Approve & publish' }, { key: 'corrections', label: 'Correction requests' }, { key: 'scale', label: 'Grading scale' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'progress', label: 'Marks progress' }, { key: 'exams', label: 'Exams' }, { key: 'schedule', label: 'Exam timetable' }, { key: 'publish', label: 'Approve & publish' }, { key: 'corrections', label: 'Correction requests' }, { key: 'scale', label: 'Grading scale' }]} />
+      {tab === 'progress' && <MarksProgress />}
       {tab === 'exams' && <ResourcePage def={RESOURCES.assessments} />}
       {tab === 'schedule' && <ResourcePage def={RESOURCES.schedules} />}
       {tab === 'publish' && <PublishPanel />}
       {tab === 'corrections' && <Corrections />}
       {tab === 'scale' && <ResourcePage def={RESOURCES.gradeScales} />}
+    </div>
+  )
+}
+
+function MarksProgress() {
+  const ex = useQuery({ queryKey: ['assessments-all'], queryFn: () => api.get('/api/exams/assessments?page_size=100') })
+  const [aid, setAid] = useState<number | ''>('')
+  const [only, setOnly] = useState('all')
+  const pr = useQuery({ queryKey: ['progress', aid], queryFn: () => api.get('/api/exams/progress?assessment_id=' + aid), enabled: !!aid })
+  const rows = (pr.data || []).filter((r: any) => only === 'all' || (only === 'pending' ? r.entered < r.students : r.entered >= r.students))
+  const done = (pr.data || []).filter((r: any) => r.students && r.entered >= r.students).length
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select className="input w-56" value={aid} onChange={e => setAid(Number(e.target.value))}><option value="">Select exam</option>{ex.data?.items?.map((x: any) => <option key={x.id} value={x.id}>{x.name} ({x.status})</option>)}</select>
+        <select className="input w-40" value={only} onChange={e => setOnly(e.target.value)}><option value="all">All subjects</option><option value="pending">Still to enter</option><option value="done">Entered</option></select>
+        {pr.data && <span className="text-sm text-slate-500">{done} of {pr.data.length} class subjects fully entered</span>}
+      </div>
+      {!aid ? <div className="card"><Empty title="Choose an exam to see which marks are in" /></div> : pr.isLoading ? <Spinner /> : pr.error ? <ErrorBox error={pr.error} /> : (
+        <div className="card"><SimpleTable rows={rows} columns={[{ key: 'section', label: 'Class' }, { key: 'subject', label: 'Subject' }, { key: 'teacher', label: 'Teacher' },
+          { key: 'exam_date', label: 'Exam date', render: r => r.exam_date ? fmtDate(r.exam_date) : '' },
+          { key: 'e', label: 'Entered', render: r => <span className={r.entered >= r.students && r.students ? 'text-emerald-700 font-medium' : 'text-amber-700'}>{r.entered} / {r.students}</span> },
+          { key: 'go', label: '', render: r => <Link className="btn-ghost btn-sm" to={`/teacher/marks?aid=${aid}&section_id=${r.section_id}&subject_id=${r.subject_id}`}>Open marks</Link> }]} /></div>
+      )}
     </div>
   )
 }

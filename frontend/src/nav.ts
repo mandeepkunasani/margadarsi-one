@@ -40,6 +40,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/principal/timetable', label: 'Timetable', icon: '🗓️', section: 'Academics' },
     { to: '/attendance/overview', label: 'Attendance', icon: '✔️', section: 'Academics' },
     { to: '/exams', label: 'Exams & results', icon: '📝', section: 'Academics' },
+    { to: '/teacher/marks', label: 'Marks entry', icon: '✏️', section: 'Academics' },
     { to: '/homework/report', label: 'Homework monitor', icon: '📒', section: 'Academics' },
     { to: '/leave', label: 'Leave approvals', icon: '🏖️', section: 'Academics' },
     { to: '/principal/discipline', label: 'Discipline', icon: '⚠️', section: 'Academics' },

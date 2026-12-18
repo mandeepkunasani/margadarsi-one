@@ -204,3 +204,48 @@ def test_edit_with_empty_text_fields_saves(client, school):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "approved" and r.json()["guardian_email"] == ""
     assert client.patch(f"/api/admissions/applications/{app_id}", headers=h, json={"student_name": None}).status_code == 422
+
+
+
+def test_teacher_marks_show_up_for_admin_straight_away(client, school):
+    ph = login(client, "principal")
+    a = client.post("/api/exams/assessments", headers=ph, json={"name": "UT1", "academic_year_id": school["year"].id,
+                                                                "grade_ids": [school["g10"].id]}).json()
+    client.post("/api/exams/schedules", headers=ph, json={"assessment_id": a["id"], "grade_id": school["g10"].id, "subject_id": school["math"].id,
+                                                          "exam_date": str(date.today()), "max_marks": 25, "pass_marks": 9})
+    th = login(client, "teacher")
+    r = client.post("/api/exams/marks", headers=th, json={"assessment_id": a["id"], "section_id": school["s10"].id, "subject_id": school["math"].id,
+                                                         "entries": [{"student_id": school["st1"].id, "marks_obtained": 20}]})
+    assert r.status_code == 200, r.text
+    # no manual "compute" step needed: the class's results are already there for the office
+    cards = client.get(f"/api/exams/report-cards?assessment_id={a['id']}", headers=ph).json()
+    assert [c["total_obtained"] for c in cards] == [20]
+    prog = client.get(f"/api/exams/progress?assessment_id={a['id']}", headers=ph).json()
+    row = [x for x in prog if x["section_id"] == school["s10"].id and x["subject_id"] == school["math"].id][0]
+    assert row["entered"] == 1 and row["students"] == 2 and row["teacher"]
+    assert client.get(f"/api/exams/progress?assessment_id={a['id']}", headers=th).status_code == 403
+
+
+def test_admin_can_add_and_edit_marks_even_after_approval(client, school, db):
+    from app.models import AuditLog
+    ph, ah, th = login(client, "principal"), login(client, "admin"), login(client, "teacher")
+    a = client.post("/api/exams/assessments", headers=ph, json={"name": "UT2", "academic_year_id": school["year"].id,
+                                                                "grade_ids": [school["g10"].id]}).json()
+    client.post("/api/exams/schedules", headers=ph, json={"assessment_id": a["id"], "grade_id": school["g10"].id, "subject_id": school["math"].id,
+                                                          "exam_date": str(date.today()), "max_marks": 25, "pass_marks": 9})
+    body = {"assessment_id": a["id"], "section_id": school["s10"].id, "subject_id": school["math"].id,
+            "entries": [{"student_id": school["st1"].id, "marks_obtained": 18}]}
+    assert client.post("/api/exams/marks", headers=ah, json=body).status_code == 200
+    assert client.post(f"/api/exams/assessments/{a['id']}/approve-marks", headers=ph).status_code == 200
+    # teachers are locked out after approval, the admin is not
+    body["entries"][0]["marks_obtained"] = 21
+    assert client.post("/api/exams/marks", headers=th, json=body).status_code == 409
+    sheet = client.get(f"/api/exams/marks-sheet?assessment_id={a['id']}&section_id={school['s10'].id}&subject_id={school['math'].id}", headers=ah).json()
+    assert sheet["locked"] is False and sheet["admin_override"] is True
+    assert client.post("/api/exams/marks", headers=ah, json=body).status_code == 200
+    cards = client.get(f"/api/exams/report-cards?assessment_id={a['id']}", headers=ah).json()
+    assert [c["total_obtained"] for c in cards] == [21]
+    logs = db.query(AuditLog).filter(AuditLog.entity == "marks").all()
+    assert {l.action for l in logs} >= {"create", "update"}
+    upd = [l for l in logs if l.action == "update"][0]
+    assert upd.before["marks"] == 18 and upd.after["marks"] == 21 and "approved" in upd.reason and upd.user_id
