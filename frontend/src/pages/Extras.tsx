@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 // Student profiles, photo gallery, achievements wall, digital ID cards, the daily class diary and the theme switch.
 import { useQuery } from '@tanstack/react-query'
 import { ReactNode, useEffect, useRef, useState } from 'react'
@@ -226,8 +227,8 @@ function Lightbox({ photos, index, onClose }: { photos: any[]; index: number; on
   }, [photos.length, onClose])
   const p = photos[i]
   if (!p) return null
-  return (
-    <div className="fixed inset-0 z-[1600] flex flex-col bg-black/90 fade-in" onClick={onClose}>
+  return createPortal(
+    <div className="fixed inset-0 z-[1600] flex flex-col bg-black/90" onClick={onClose}>
       <div className="flex items-center justify-between p-3 text-sm text-white/80"><span>{i + 1} / {photos.length}</span><button className="rounded px-3 py-1 text-2xl" aria-label="Close">✕</button></div>
       <div className="flex flex-1 items-center justify-center gap-2 px-2" onClick={e => e.stopPropagation()}>
         <button className="hidden rounded-full bg-white/10 px-3 py-2 text-2xl text-white disabled:opacity-20 sm:block" disabled={!i} onClick={() => setI(i - 1)} aria-label="Previous">‹</button>
@@ -237,8 +238,7 @@ function Lightbox({ photos, index, onClose }: { photos: any[]; index: number; on
         <button className="hidden rounded-full bg-white/10 px-3 py-2 text-2xl text-white disabled:opacity-20 sm:block" disabled={i >= photos.length - 1} onClick={() => setI(i + 1)} aria-label="Next">›</button>
       </div>
       {(p.caption || p.title) && <div className="p-4 text-center text-sm text-white/90">{p.caption || p.title}</div>}
-    </div>
-  )
+    </div>, document.body)
 }
 
 export function AlbumGrid({ albums, manage }: { albums: any[]; manage?: (p: any) => ReactNode }) {

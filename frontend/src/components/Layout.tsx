@@ -16,13 +16,13 @@ const ROLE_LABEL: Record<string, string> = {
   receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.', support_staff: 'Staff',
 }
 
-export function Logo({ light = false }: { light?: boolean }) {
+export function Logo({ light = false, compact = false }: { light?: boolean; compact?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5">
-      <img src="/logo.svg" alt="" className="h-9 w-9" />
-      <div className="leading-tight">
-        <div className={`text-[15px] font-bold ${light ? 'text-white' : 'text-brand-800'}`}>Margadarsi High School</div>
-        <div className={`text-[11px] ${light ? 'text-brand-200' : 'text-slate-500'}`}>Bantumilli · Krishna District</div>
+    <div className="flex min-w-0 items-center gap-2">
+      <img src="/logo.svg" alt="" className={compact ? 'h-8 w-8 shrink-0' : 'h-9 w-9 shrink-0'} />
+      <div className="min-w-0 leading-tight">
+        <div className={`truncate font-bold ${compact ? 'text-sm' : 'text-[15px]'} ${light ? 'text-white' : 'text-brand-800 dark:text-brand-100'}`}>{compact ? 'Margadarsi' : 'Margadarsi High School'}</div>
+        <div className={`truncate text-[11px] ${light ? 'text-brand-200' : 'text-slate-500'}`}>{compact ? 'High School' : 'Bantumilli · Krishna District'}</div>
       </div>
     </div>
   )
@@ -83,7 +83,16 @@ export default function Layout() {
     <div className="flex min-h-screen">
       <aside className={`fixed inset-y-0 left-0 z-[1100] w-64 transform bg-brand-900 text-brand-50 transition md:static md:translate-x-0 ${menu ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex h-16 items-center border-b border-brand-800 px-4"><Logo light /></div>
-        <nav className="h-[calc(100vh-4rem)] overflow-y-auto p-3 pb-10" aria-label="Main">
+        <nav className="h-[calc(100dvh-4rem)] overflow-y-auto p-3 pb-10" aria-label="Main">
+          <div className="mb-3 rounded-lg bg-brand-800/60 p-3 text-xs sm:hidden">
+            <b className="block text-sm text-white">{user?.full_name}</b>
+            <span className="text-brand-200">{user?.roles.map(r => ROLE_LABEL[r] || r).join(', ')}</span>
+            <div className="mt-2 flex gap-2">
+              <Link to="/profile" onClick={() => setMenu(false)} className="rounded-md bg-brand-700 px-2 py-1 text-white">My profile</Link>
+              <a href="/" target="_blank" rel="noopener" className="rounded-md bg-brand-700 px-2 py-1 text-white">🌐 Website</a>
+              <button className="ml-auto rounded-md bg-white/10 px-2 py-1 text-white" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
+            </div>
+          </div>
           {nav.map(item => {
             const head = item.section && item.section !== lastSection ? item.section : null
             lastSection = item.section
@@ -101,11 +110,11 @@ export default function Layout() {
       </aside>
       {menu && <div className="fixed inset-0 z-[1050] bg-black/30 md:hidden" onClick={() => setMenu(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-[1000] flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur">
+        <header className="sticky top-0 z-[1000] flex h-14 items-center gap-2 border-b border-slate-200 bg-white/95 px-2 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 sm:h-16 sm:gap-3 sm:px-4" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
           <button className="rounded-lg p-2 hover:bg-slate-100 md:hidden" onClick={() => setMenu(true)} aria-label="Open menu">☰</button>
-          <div className="md:hidden"><Logo /></div>
-          <div className="ml-auto flex items-center gap-2">
-            <select className="rounded-lg border border-slate-200 px-2 py-1 text-xs" value={lang} aria-label="Language"
+          <div className="min-w-0 md:hidden"><Logo compact /></div>
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+            <select data-native="1" className="w-[4.5rem] rounded-lg border border-slate-200 bg-transparent px-1 py-1 text-xs dark:border-slate-600 sm:w-auto sm:px-2" value={lang} aria-label="Language"
               onChange={e => { setLang(e.target.value); setL(e.target.value); api.patch('/api/auth/me', { preferred_language: e.target.value }).catch(() => {}) }}>
               <option value="en">English</option><option value="te">తెలుగు</option>
             </select>
@@ -117,7 +126,7 @@ export default function Layout() {
               <span className="text-left text-xs leading-tight"><b className="block text-slate-700">{user?.full_name}</b>
                 <span className="text-slate-500">{user?.roles.map(r => ROLE_LABEL[r] || r).join(', ')}</span></span>
             </Link>
-            <button className="btn-ghost btn-sm" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
+            <button className="btn-ghost btn-sm hidden sm:inline-flex" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
           </div>
         </header>
         {mustChange && <div className="bg-amber-100 px-4 py-2 text-sm text-amber-900">You're signed in with the first password the school gave you. Please set your own password under <b>Change password</b> below.</div>}

@@ -24,7 +24,9 @@
 .fade-in { animation: mo-fade .35s ease-out both }
 .pop-in { animation: mo-pop .3s ease-out both }
 .ring-anim { animation: mo-ring 1s ease-out both }
-main > * { animation: mo-fade .25s ease-out both }
+@keyframes mo-show { from { opacity: 0 } to { opacity: 1 } }
+/* opacity only: a transform here would trap fixed pop-ups inside the page on iPhone */
+main > * { animation: mo-show .2s ease-out both }
 .card { transition: box-shadow .2s, transform .2s }
 @media (prefers-reduced-motion: reduce) { .fade-in, .pop-in, .ring-anim, main > * { animation: none } }
 
@@ -66,3 +68,22 @@ html.dark tr:hover td { background-color: #17304f }
 html.dark .leaflet-tile-pane { filter: brightness(.8) contrast(1.1) }
 html.dark img { opacity: .95 }
 @media print { html.dark body { background: #fff; color: #000 } }
+
+/* Pop-ups: a sheet that fills the phone screen, with the title on top and the last row of buttons always in view. */
+.modal-panel { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px) }
+@media (min-width: 640px) { .modal-panel { max-height: calc(100dvh - 5rem) } }
+.modal-body { padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px)) }
+.modal-body > div > .flex.justify-end:last-child,
+.modal-body > div > div:last-child > .flex.justify-end:last-child {
+  position: sticky; bottom: calc(-1rem - env(safe-area-inset-bottom, 0px)); z-index: 2;
+  margin: 0 -1rem calc(-1rem - env(safe-area-inset-bottom, 0px)); padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px));
+  background: #fff; border-top: 1px solid rgb(241 245 249);
+}
+.modal-panel { background-clip: padding-box }
+.modal-body { background: inherit }
+.dark .modal-body > div > .flex.justify-end:last-child, .dark .modal-body > div > div:last-child > .flex.justify-end:last-child { border-top-color: rgb(51 65 85); background: rgb(30 41 59) }
+@media (min-width: 640px) { .modal-body > div > .flex.justify-end:last-child, .modal-body > div > div:last-child > .flex.justify-end:last-child { margin-left: -1.25rem; margin-right: -1.25rem; padding-left: 1.25rem; padding-right: 1.25rem } }
+/* No page may be wider than the phone. */
+html, body { overflow-x: hidden }
+main { min-width: 0 }
+.card { max-width: 100% }

@@ -170,7 +170,14 @@ def move(body: MoveIn, request: Request, db: Session = Depends(get_db), p: Princ
     delta = body.quantity if body.kind == "in" else (-body.quantity if body.kind == "out" else body.quantity)
     if it.quantity + delta < 0:
         raise HTTPException(409, "Stock cannot go negative")
+    was_low = it.quantity <= (it.reorder_level or 0)
     it.quantity += delta
+    if (not it.is_asset and it.reorder_level and not was_low and it.quantity <= it.reorder_level):
+        from ..services.gps import staff_with_roles
+        from ..services.notify import notify as _notify
+        _notify(db, staff_with_roles(db, ["super_admin", "accountant"]) + [p.id],
+                f"Low stock: {it.name}", f"Only {it.quantity:g} {it.unit} left (reorder level {it.reorder_level:g}).",
+                "inventory", link="/inventory", channels=())
     if body.kind == "in" and body.unit_cost:
         it.unit_cost = body.unit_cost
     m = StockMovement(**body.model_dump(exclude={"date"}), date=body.date or date.today(), recorded_by=p.id)

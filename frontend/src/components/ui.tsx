@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 
 // ── Toasts ──
@@ -110,18 +111,25 @@ export function Modal({ open, title, onClose, children, wide }: { open: boolean;
     if (open) window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [open, onClose])
+  useEffect(() => { // keep the page behind still while a pop-up is open
+    if (!open) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [open])
   if (!open) return null
-  return (
-    <div className="fixed inset-0 z-[1500] flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 pt-10" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={`card w-full ${wide ? 'max-w-4xl' : 'max-w-xl'}`}>
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-          <h3 className="font-semibold">{title}</h3>
-          <button className="rounded p-1 text-slate-400 hover:bg-slate-100" onClick={onClose} aria-label="Close">✕</button>
+  // Rendered straight into <body>, so an animated page can't trap the pop-up inside itself on iPhone.
+  return createPortal(
+    <div className="modal-backdrop fixed inset-0 z-[1500] flex items-end justify-center bg-slate-900/50 sm:items-start sm:p-4 sm:pt-10" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title}
+        className={`modal-panel flex w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl dark:bg-slate-800 sm:rounded-2xl ${wide ? 'sm:max-w-4xl' : 'sm:max-w-xl'}`}>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-700 sm:px-5">
+          <h3 className="min-w-0 truncate font-semibold">{title}</h3>
+          <button className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <div className="max-h-[75vh] overflow-y-auto p-5">{children}</div>
+        <div className="modal-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
       </div>
-    </div>
-  )
+    </div>, document.body)
 }
 type ConfirmOpts = { title: string; message: string; confirmText?: string; danger?: boolean; reason?: boolean }
 const ConfirmCtx = createContext<(o: ConfirmOpts) => Promise<string | false>>(async () => false)

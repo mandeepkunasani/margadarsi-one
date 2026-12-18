@@ -1,4 +1,24 @@
-# Nightly database backup
+# Database backups
+
+## Daily copy inside the app (works now, nothing to set up)
+
+Every day, the first time the app is awake after 1:00 AM India time, it saves a compressed copy of every table
+into its own `db_backups` table and keeps the newest 7. Render's free plan sleeps when nobody uses the app, so on
+a quiet night the copy is taken the next time someone opens it.
+
+The admin sees the copies under **Administration → Database copies**, can press **Back up now**, and can
+**Download** any copy (`.jsonl.gz`) to keep on a computer or in Google Drive. Keep a downloaded copy outside Neon
+now and then: the copies inside the app protect against mistakes in the app, not against losing the Neon account.
+
+### Restoring an app copy
+
+1. Make a new, empty database in Neon (for example `margadarsi_restore`).
+2. `cd backend && DATABASE_URL=postgresql://…/margadarsi_restore alembic upgrade head`
+3. `DATABASE_URL=postgresql://…/margadarsi_restore python3 scripts/restore_backup.py margadarsi-one-YYYY-MM-DD-HHMM.jsonl.gz`
+   (it refuses to run on a database that already has users).
+4. Check it, then point `DATABASE_URL` on Render at it.
+
+## Optional off-site copy with GitHub Actions
 
 A GitHub Actions job (`.github/workflows/nightly-backup.yml`) copies the whole
 margadarsi_one database every night at 2:00 AM India time. Each copy is encrypted

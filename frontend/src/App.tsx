@@ -18,6 +18,7 @@ import { ClassTeacherUpdate, ParentMessages, StaffMessages } from './pages/Comms
 import { MeetingPage } from './pages/Meeting'
 import { CheckinScan, MyStaffAttendance, StaffAttendanceBoard } from './pages/StaffCheckin'
 import { AchievementsPage, DiaryPage, GalleryManager, GalleryPage, IdCardsPrint, MyChildProfile, MyIdCards, StaffStudentProfile, VerifyCard } from './pages/Extras'
+import { BackupsPage, FeedbackPage, HealthPage, InsightsPage, LessonPlansPage, ParentMeetingPage, StaffMeetingsPage, TestsPage } from './pages/Learning'
 import { RESOURCES } from './resources'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -59,6 +60,14 @@ export default function App() {
         <Route path="/comms/parents" element={<ParentMessages />} />
         <Route path="/comms/staff" element={<StaffMessages />} />
         <Route path="/meeting" element={<MeetingPage />} />
+        <Route path="/tests" element={<TestsPage />} />
+        <Route path="/meetings/parents" element={<StaffMeetingsPage />} />
+        <Route path="/parent-meeting" element={<ParentMeetingPage />} />
+        <Route path="/health" element={<HealthPage />} />
+        <Route path="/lesson-plans" element={<LessonPlansPage />} />
+        <Route path="/insights" element={<InsightsPage />} />
+        <Route path="/feedback" element={<FeedbackPage />} />
+        <Route path="/admin/backups" element={<Allow roles={['super_admin']}><BackupsPage /></Allow>} />
         <Route path="/gallery" element={<GalleryPage />} />
         <Route path="/achievements" element={<AchievementsPage />} />
         <Route path="/id-card" element={<MyIdCards />} />

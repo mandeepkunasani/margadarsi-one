@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import { AuthProvider } from './auth'
 import { ConfirmProvider, ToastProvider } from './components/ui'
+import SearchableSelects from './components/SearchableSelects'
 import './index.css'
 import { applyTheme } from './pages/Extras'
 
@@ -20,6 +21,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <ToastProvider>
             <ConfirmProvider>
               <App />
+              <SearchableSelects />
             </ConfirmProvider>
           </ToastProvider>
         </AuthProvider>

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import SessionLocal
-from .routers import academics, admin, attendance, auth, dashboards, exams, checkins, extras, finance, misc, schoolops, students, transport
+from .routers import academics, admin, attendance, auth, dashboards, exams, checkins, extras, finance, misc, schoolops, students, transport, learning
 from .services.infra import ensure_storage, limiter
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -32,6 +32,10 @@ async def background_jobs():
                 loop = asyncio.get_running_loop()
                 await asyncio.to_thread(check_offline, db, loop)
                 await asyncio.to_thread(check_late, db, loop)
+                from .services.backup import make_backup, nightly_due
+                if await asyncio.to_thread(nightly_due, db):
+                    b = await asyncio.to_thread(make_backup, db)
+                    log.info(json.dumps({"event": "db_backup", "rows": b.rows, "bytes": b.size_bytes}))
                 if time.time() - last_purge > 86400:
                     n = await asyncio.to_thread(purge_old_locations, db)
                     last_purge = time.time()
@@ -92,7 +96,7 @@ for r in [auth.router, admin.router, admin.roles_router, admin.settings_router,
           misc.files, misc.public, misc.gallery, misc.meetings,
           dashboards.router, dashboards.reports,
           extras.media, extras.profiles, extras.gallery_api, extras.achievements, extras.wall, extras.ids, extras.diary, checkins.router,
-          schoolops.router, schoolops.public_certs, schoolops.visitors]:
+          schoolops.router, schoolops.public_certs, schoolops.visitors, learning.router, learning.backups]:
     app.include_router(r)
 
 

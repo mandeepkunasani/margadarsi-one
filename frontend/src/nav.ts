@@ -33,6 +33,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/admin/settings', label: 'System settings', icon: '⚙️', section: 'Administration' },
     { to: '/admin/integrations', label: 'Integrations', icon: '🔌', section: 'Administration' },
     { to: '/admin/audit', label: 'Audit & logins', icon: '🧾', section: 'Administration' },
+    { to: '/admin/backups', label: 'Database copies', icon: '💾', section: 'Administration' },
   ],
   director: [
     { to: '/director', label: 'Dashboard', icon: '🏠' },
@@ -46,6 +47,9 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/transport/alerts', label: 'Transport alerts', icon: '🚨' },
     { to: '/achievements', label: 'Achievements wall', icon: '🏆' },
     { to: '/gallery', label: 'Photo gallery', icon: '🖼️' },
+    { to: '/insights', label: 'Results insights', icon: '📈' },
+    { to: '/lesson-plans', label: 'Lesson plans', icon: '🗒️' },
+    { to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' },
     { to: '/notices/manage', label: 'Announcements', icon: '📢', section: 'Communication' },
     { to: '/comms/parents', label: 'Message parents', icon: '📲', section: 'Communication' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥', section: 'Communication' },
@@ -67,6 +71,11 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/exams', label: 'Exams & results', icon: '📝', section: 'Academics' },
     { to: '/teacher/marks', label: 'Marks entry', icon: '✏️', section: 'Academics' },
     { to: '/homework/report', label: 'Homework monitor', icon: '📒', section: 'Academics' },
+    { to: '/tests', label: 'Online tests', icon: '🧪', section: 'Academics' },
+    { to: '/lesson-plans', label: 'Lesson plans', icon: '🗒️', section: 'Academics' },
+    { to: '/insights', label: 'Results insights', icon: '📈', section: 'Academics' },
+    { to: '/health', label: 'Health records', icon: '🩺', section: 'Academics' },
+    { to: '/meetings/parents', label: 'Parent meetings', icon: '🤝', section: 'Academics' },
     { to: '/office/substitutes', label: 'Substitute teachers', icon: '🔁', section: 'Office' },
     { to: '/office/certificates', label: 'Certificates', icon: '📜', section: 'Office' },
     { to: '/office/exam-papers', label: 'Hall tickets & seating', icon: '🎫', section: 'Office' },
@@ -81,6 +90,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/comms/parents', label: 'Message parents', icon: '📲', section: 'Communication' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥', section: 'Communication' },
     { to: '/principal/events', label: 'Events & holidays', icon: '🎉', section: 'Communication' },
+    { to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' },
     { to: '/reports', label: 'Reports', icon: '📊', section: 'Communication' },
     ...COMMON_END.slice(1),
   ],
@@ -121,6 +131,11 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/my-substitutions', label: 'My substitute classes', icon: '🔁' },
     { to: '/teacher/homework', label: 'Homework', icon: '📒' },
     { to: '/teacher/marks', label: 'Marks entry', icon: '📝' },
+    { to: '/tests', label: 'Online tests', icon: '🧪' },
+    { to: '/lesson-plans', label: 'Lesson plans', icon: '🗒️' },
+    { to: '/insights', label: 'Results insights', icon: '📈' },
+    { to: '/meetings/parents', label: 'Parent meetings', icon: '🤝' },
+    { to: '/health', label: 'Health records', icon: '🩺' },
     { to: '/teacher/materials', label: 'Study materials', icon: '📚' },
     { to: '/teacher/students', label: 'My students', icon: '🎒' },
     { to: '/diary', label: 'Daily diary', icon: '📔' },
@@ -139,6 +154,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/diary', label: 'Class diary', icon: '📔' },
     { to: '/student/timetable', label: 'Timetable', icon: '🗓️' },
     { to: '/student/homework', label: 'Homework', icon: '📒' },
+    { to: '/tests', label: 'Online tests', icon: '🧪' },
     { to: '/student/materials', label: 'Study materials', icon: '📚' },
     { to: '/student/results', label: 'Report cards', icon: '🏅' },
     { to: '/student/attendance', label: 'Attendance', icon: '✔️' },
@@ -159,6 +175,9 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/parent/attendance', label: 'Attendance', icon: '✔️' },
     { to: '/parent/results', label: 'Report cards', icon: '🏅' },
     { to: '/parent/homework', label: 'Homework', icon: '📒' },
+    { to: '/tests', label: 'Online tests', icon: '🧪' },
+    { to: '/parent-meeting', label: 'Meet the teacher', icon: '🤝' },
+    { to: '/health', label: 'Health records', icon: '🩺' },
     { to: '/parent/fees', label: 'Fees', icon: '💰' },
     { to: '/parent/timetable', label: 'Timetable', icon: '🗓️' },
     { to: '/parent/library', label: 'Library', icon: '📖' },
@@ -196,7 +215,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/hr/attendance-records', label: 'Attendance records', icon: '🗂️' }, { to: '/leave', label: 'Leave', icon: '🏖️' },
     { to: '/accounts/salary', label: 'Salary structures', icon: '📑' }, { to: '/accounts/payroll', label: 'Payroll', icon: '🧮' }, ...COMMON_END,
   ],
-  nurse: [{ to: '/nurse', label: 'Student health', icon: '🩺' }, ...COMMON_END],
+  nurse: [{ to: '/nurse', label: 'Student health', icon: '🩺' }, { to: '/health', label: 'Health records', icon: '📋' }, ...COMMON_END],
   receptionist: [{ to: '/admissions/applications', label: 'Enquiries', icon: '📝' }, { to: '/students', label: 'Students', icon: '🎒' }, { to: '/office/gate', label: 'Gate pass & visitors', icon: '🚪' }, { to: '/office/certificates', label: 'Certificates', icon: '📜' }, ...COMMON_END],
   it_admin: [
     { to: '/admin/users', label: 'Users', icon: '👥' }, { to: '/admin/pending', label: 'Approvals', icon: '✅' }, { to: '/admin/settings', label: 'Settings', icon: '⚙️' },
@@ -232,5 +251,7 @@ export function navFor(roles: string[]): NavItem[] {
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/id-card')) out.push({ to: '/id-card', label: 'My ID card', icon: '🪪' })
   // Every staff member can ask for leave; the headmaster approves it.
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/leave')) out.push({ to: '/leave', label: 'Leave request', icon: '🏖️' })
+  // Everyone can send a suggestion or complaint.
+  if (!seen.has('/feedback')) out.push({ to: '/feedback', label: 'Feedback box', icon: '📮', section: 'Communication' })
   return out
 }
