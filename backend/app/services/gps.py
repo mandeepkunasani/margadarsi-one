@@ -180,5 +180,13 @@ def purge_old_locations(db: Session) -> int:
     return len(rows)
 
 
+def planned_trip_km(db: Session, route: TransportRoute) -> float:
+    """Road distance of one run on a route without GPS: school to each stop in order, out and back, with a 1.3 road factor."""
+    sl, sg, _ = school_point(db)
+    pts = [(sl, sg)] + [(rs.stop.latitude, rs.stop.longitude) for rs in route.stops]
+    one_way = sum(haversine(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])) / 1000
+    return round(one_way * 1.3 * 2, 1)
+
+
 def route_km(points: list[VehicleLocation]) -> float:
     return round(sum(haversine(a.latitude, a.longitude, b.latitude, b.longitude) for a, b in zip(points, points[1:])) / 1000, 2)

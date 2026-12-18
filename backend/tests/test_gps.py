@@ -150,3 +150,28 @@ def test_device_registration_shows_key_once(client, school):
     assert r["api_key"].startswith("gps_")
     listed = client.get("/api/transport/devices", headers=h).json()
     assert all("api_key" not in d and "api_key_hash" not in d for d in listed)
+
+
+def test_bus_running_totals_build_up_from_zero(client, school, db):
+    from datetime import date, timedelta
+    from app.models import TransportTrip
+    from app.services.gps import planned_trip_km
+    from tests.conftest import login
+    h = login(client, "admin")
+    bus, r1 = school["bus"], school["r1"]
+    def row():
+        return [v for v in client.get("/api/transport/vehicles?page_size=50", headers=h).json()["items"] if v["id"] == bus.id][0]
+    assert row()["trips_done"] == 0 and row()["km_run"] == 0
+    d0 = date.today() - timedelta(days=3)
+    for i in range(2):
+        for direction in ("pickup", "drop"):
+            db.add(TransportTrip(route_id=r1.id, vehicle_id=bus.id, trip_date=d0 + timedelta(days=i), direction=direction, status="completed"))
+    db.add(TransportTrip(route_id=r1.id, vehicle_id=bus.id, trip_date=date.today() + timedelta(days=2), direction="pickup", status="planned"))
+    db.commit()
+    per_run = planned_trip_km(db, db.get(type(r1), r1.id))
+    assert per_run > 0
+    v = row()
+    assert v["trips_done"] == 4 and v["km_run"] == round(4 * per_run) and v["running_since"] == d0.isoformat()
+    rep = client.get(f"/api/transport/reports/fleet?start={d0}&end={date.today()}", headers=h).json()
+    b = [x for x in rep if x["bus_code"] == bus.bus_code][0]
+    assert b["completed_trips"] == 4 and abs(b["km"] - 4 * per_run) < 0.5

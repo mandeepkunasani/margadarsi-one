@@ -15,7 +15,7 @@ from ..models import (FuelRecord, GPSDevice, Geofence, Guardian, PickupDropEvent
                       StudentTransportAssignment, TransportAlert, TransportRoute, TransportStop, TransportTrip, Vehicle,
                       VehicleLocation, VehicleMaintenance)
 from ..security import hash_secret, new_api_key
-from ..services.gps import eta_minutes, guardians_for_stop, ingest_point, route_km, staff_with_roles
+from ..services.gps import eta_minutes, guardians_for_stop, ingest_point, planned_trip_km, route_km, staff_with_roles
 from ..services.infra import cache, hub
 from ..services.notify import notify
 
@@ -28,8 +28,35 @@ def _veh_ser(db, v: Vehicle):
     soon = [k for k in ("insurance_expiry", "fitness_expiry", "permit_expiry", "pollution_expiry")
             if getattr(v, k) and getattr(v, k) <= today + timedelta(days=30)]
     dev = db.scalar(select(GPSDevice).where(GPSDevice.vehicle_id == v.id, GPSDevice.status == "active"))
+    run = _vehicle_running(db, v.id)
     return {"driver_name": d.full_name if d else "", "attendant_name": a.full_name if a else "", "expiring_soon": soon,
-            "gps_device_uid": dev.device_uid if dev else ""}
+            "gps_device_uid": dev.device_uid if dev else "", **run}
+
+
+def _year_start(db) -> date:
+    """Running totals count from the school's reopening day: the first trip on record this year, else 1 June."""
+    first = db.scalar(select(func.min(TransportTrip.trip_date)).where(TransportTrip.is_archived.is_(False)))
+    return first or date(date.today().year if date.today().month >= 6 else date.today().year - 1, 6, 1)
+
+
+def _vehicle_running(db, vehicle_id: int, end: date | None = None) -> dict:
+    """Trips run and km covered by a bus since reopening, starting from 0. GPS distance where recorded, else the route's planned distance."""
+    end = end or date.today()
+    start = _year_start(db)
+    km, done = 0.0, 0
+    rows = db.execute(select(TransportTrip.route_id, func.count(TransportTrip.id)).where(
+        TransportTrip.vehicle_id == vehicle_id, TransportTrip.status == "completed", TransportTrip.is_archived.is_(False),
+        TransportTrip.trip_date.between(start, end)).group_by(TransportTrip.route_id)).all()
+    for route_id, n in rows:
+        r = db.get(TransportRoute, route_id)
+        done += n
+        km += n * (planned_trip_km(db, r) if r else 0)
+    fuel = db.execute(select(func.coalesce(func.sum(FuelRecord.litres), 0), func.coalesce(func.sum(FuelRecord.cost), 0)).where(
+        FuelRecord.vehicle_id == vehicle_id, FuelRecord.is_archived.is_(False), FuelRecord.date.between(start, end))).one()
+    mc = db.scalar(select(func.coalesce(func.sum(VehicleMaintenance.cost), 0)).where(
+        VehicleMaintenance.vehicle_id == vehicle_id, VehicleMaintenance.is_archived.is_(False), VehicleMaintenance.date.between(start, end)))
+    return {"running_since": start.isoformat(), "trips_done": done, "km_run": round(km),
+            "fuel_litres_to_date": round(float(fuel[0])), "fuel_cost_to_date": float(fuel[1]), "maintenance_cost_to_date": float(mc)}
 
 
 def _route_ser(db, r: TransportRoute):
@@ -562,7 +589,16 @@ def fleet_report(start: date, end: date, fmt: str | None = None, db: Session = D
         trips = db.scalars(select(TransportTrip).where(TransportTrip.vehicle_id == v.id, TransportTrip.trip_date.between(start, end))).all()
         done = [t for t in trips if t.status == "completed"]
         km, covered, expected = 0.0, 0, 0
+        has_pts = set(db.scalars(select(VehicleLocation.trip_id).where(VehicleLocation.trip_id.in_([t.id for t in done] or [-1])).distinct()))
+        planned: dict[int, float] = {}
         for t in done:
+            if t.id not in has_pts:
+                # No GPS recorded for this run: count the route's planned road distance so totals still build up.
+                if t.route_id not in planned:
+                    r = db.get(TransportRoute, t.route_id)
+                    planned[t.route_id] = planned_trip_km(db, r) if r else 0
+                km += planned[t.route_id]
+                continue
             pts = db.scalars(select(VehicleLocation).where(VehicleLocation.trip_id == t.id).order_by(VehicleLocation.recorded_at)).all()
             km += route_km(pts)
             if t.started_at and t.ended_at:

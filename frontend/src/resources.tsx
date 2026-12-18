@@ -199,7 +199,11 @@ export const RESOURCES: Record<string, ResourceDef> = {
   vehicles: {
     title: 'Vehicles', endpoint: '/api/transport/vehicles', module: 'transport', sort: 'bus_code',
     columns: [{ key: 'bus_code', label: 'Bus' }, { key: 'registration_number', label: 'Reg. no' }, { key: 'capacity', label: 'Seats' }, { key: 'driver_name', label: 'Driver' },
-      { key: 'attendant_name', label: 'Attendant' }, { key: 'gps_device_uid', label: 'GPS device' }, { key: 'status', label: 'Status', type: 'badge' },
+      { key: 'attendant_name', label: 'Attendant' }, { key: 'gps_device_uid', label: 'GPS device' },
+      { key: 'trips_done', label: 'Trips since June', render: r => (r.trips_done ?? 0).toLocaleString('en-IN') },
+      { key: 'km_run', label: 'Km since June', render: r => `${(r.km_run ?? 0).toLocaleString('en-IN')} km` },
+      { key: 'fuel_cost_to_date', label: 'Fuel to date', type: 'money' }, { key: 'maintenance_cost_to_date', label: 'Service to date', type: 'money' },
+      { key: 'status', label: 'Status', type: 'badge' },
       { key: 'expiring_soon', label: 'Docs expiring', render: r => r.expiring_soon.length ? <span className="text-red-600">{r.expiring_soon.map((x: string) => x.replace('_expiry', '')).join(', ')}</span> : '—' }],
     fields: [f('bus_code', 'Bus ID', 'text', { required: true }), f('registration_number', 'Registration number', 'text', { required: true }), f('model', 'Model'), f('capacity', 'Capacity', 'number', { default: 40 }),
       f('driver_staff_id', 'Driver', 'ref', { ref: refs.driver }), f('attendant_staff_id', 'Attendant', 'ref', { ref: refs.attendant }),
