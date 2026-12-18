@@ -39,6 +39,7 @@ ROLES: dict[str, dict] = {
     "receptionist": {"name": "Receptionist", "permissions": [
         "admissions:read", "admissions:write", "students:read", "notices:read", "events:read"]},
     "nurse": {"name": "School Nurse", "permissions": ["students:read", "medical:*"]},
+    "support_staff": {"name": "Support Staff", "permissions": ["notices:read", "events:read"]},
     "it_admin": {"name": "IT Administrator", "permissions": ["users:*", "roles:read", "settings:*", "audit:read"]},
 }
 

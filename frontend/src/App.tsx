@@ -6,6 +6,7 @@ import ResourcePage from './components/ResourcePage'
 import { Empty, Spinner } from './components/ui'
 import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamControl, HomeworkCompletion, ImportStudents, LeavePage, Materials, MarksEntry, MyStudents,
   StaffAttendanceRegister, StudentsPage, TeacherDashboard, TeacherHomework, TimetableGrid, Workload } from './pages/Academic'
+import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds } from './pages/Finance'
@@ -62,6 +63,7 @@ export default function App() {
 
         {/* Super admin / IT */}
         <Route path="/admin" element={<Allow perm="settings:read"><AdminDashboard /></Allow>} />
+        <Route path="/admin/logins" element={<Allow roles={['super_admin']}><LoginsPage /></Allow>} />
         <Route path="/admin/users" element={<Allow perm="users:read"><Users /></Allow>} />
         <Route path="/admin/pending" element={<Allow perm="users:write"><Pending /></Allow>} />
         <Route path="/admin/roles" element={<Allow perm="roles:read">{R('roles')}</Allow>} />

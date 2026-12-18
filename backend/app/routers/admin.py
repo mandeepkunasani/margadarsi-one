@@ -23,6 +23,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 def user_row(db: Session, u: User) -> dict:
     d = to_dict(u)
+    d["notification_prefs"] = {k: v for k, v in (u.notification_prefs or {}).items() if k != "issued_password"}
     d["roles"] = u.role_codes
     return d
 
@@ -323,3 +324,164 @@ def put_profile(body: dict, request: Request, db: Session = Depends(get_db), p: 
 
 roles_router = crud_router(Role, "/api/admin/roles", "roles", search=["code", "name"], tag="admin")
 settings_router = crud_router(SystemSetting, "/api/admin/settings", "settings", search=["key"], tag="admin")
+
+
+# ── Logins for everyone: school-issued first passwords and the admin's login list ──
+import csv as _csv
+import io as _io
+import secrets as _secrets
+
+from fastapi.responses import StreamingResponse
+
+from ..deps import require_role
+from ..models import Grade, Guardian, Section, StudentGuardian
+from ..security import seal_secret, unseal_secret
+
+_LETTERS = "abcdefghjkmnpqrstuvwxyz"
+
+
+def issue_password() -> str:
+    return "".join(_secrets.choice(_LETTERS) for _ in range(4)) + "".join(_secrets.choice("23456789") for _ in range(4))
+
+
+def staff_role_code(st: Staff) -> str:
+    if st.staff_type == "teaching":
+        return "principal" if (st.designation or "").lower().startswith("headmaster") else "teacher"
+    if st.staff_type in ("driver", "attendant"):
+        return st.staff_type
+    d = (st.designation or "").lower()
+    if "librar" in d:
+        return "librarian"
+    if "account" in d:
+        return "accountant_assistant"
+    return "support_staff"
+
+
+def _new_login(db: Session, username: str, full_name: str, role_code: str, role_ids: dict) -> tuple[User, str]:
+    pw = issue_password()
+    prefs = {"must_change_password": True}
+    if settings.CREDENTIALS_KEY:
+        prefs["issued_password"] = seal_secret(pw, settings.CREDENTIALS_KEY)
+    u = User(username=username, full_name=full_name, password_hash=hash_password(pw), status="active", notification_prefs=prefs)
+    db.add(u)
+    db.flush()
+    db.add(UserRoleAssignment(user_id=u.id, role_id=role_ids[role_code]))
+    return u, pw
+
+
+def _free_username(db: Session, base: str) -> str:
+    name, n = base, 1
+    while db.scalar(select(User.id).where(User.username == name)):
+        n += 1
+        name = f"{base}{n}"
+    return name
+
+
+@router.post("/logins/create-missing", summary="Create logins for staff, parents and students who have none (a batch at a time)")
+def create_missing_logins(request: Request, limit: int = Query(60, le=200), db: Session = Depends(get_db),
+                          p: Principal = Depends(require_role("super_admin"))):
+    role_ids = {r.code: r.id for r in db.scalars(select(Role))}
+    made = 0
+    for st in db.scalars(select(Staff).where(Staff.user_id.is_(None), Staff.is_archived.is_(False)).order_by(Staff.id)):
+        if made >= limit:
+            break
+        if (st.designation or "").lower() in ("director", "chairman", "founder"):
+            continue
+        u, _ = _new_login(db, _free_username(db, (st.employee_id or f"staff{st.id}").lower()), st.full_name, staff_role_code(st), role_ids)
+        st.user_id = u.id
+        made += 1
+    for g in db.scalars(select(Guardian).where(Guardian.user_id.is_(None), Guardian.is_archived.is_(False)).order_by(Guardian.id)):
+        if made >= limit:
+            break
+        phone = "".join(c for c in (g.phone or "") if c.isdigit())[-10:]
+        u, _ = _new_login(db, _free_username(db, phone or f"parent{g.id}"), g.full_name, "parent", role_ids)
+        g.user_id = u.id
+        made += 1
+    for s in db.scalars(select(Student).where(Student.user_id.is_(None), Student.is_archived.is_(False)).order_by(Student.id)):
+        if made >= limit:
+            break
+        u, _ = _new_login(db, _free_username(db, s.admission_number.lower().replace("/", "-")), s.full_name, "student", role_ids)
+        s.user_id = u.id
+        made += 1
+    remaining = (db.scalar(select(func.count(Staff.id)).where(Staff.user_id.is_(None), Staff.is_archived.is_(False),
+                                                              func.lower(Staff.designation).notin_(["director", "chairman", "founder"]))) or 0) \
+        + (db.scalar(select(func.count(Guardian.id)).where(Guardian.user_id.is_(None), Guardian.is_archived.is_(False))) or 0) \
+        + (db.scalar(select(func.count(Student.id)).where(Student.user_id.is_(None), Student.is_archived.is_(False))) or 0)
+    if made:
+        audit(db, p, "create_logins", "users", None, after={"created": made}, request=request)
+    db.commit()
+    return {"created": made, "remaining": remaining}
+
+
+def _login_rows(db: Session, group: str | None = None, q: str | None = None) -> list[dict]:
+    users = {u.id: u for u in db.scalars(select(User))}
+    secs = {s.id: s for s in db.scalars(select(Section))}
+    grades = {g.id: g.name for g in db.scalars(select(Grade))}
+
+    def cls(sec_id):
+        s = secs.get(sec_id)
+        return f"{grades.get(s.grade_id, '')} {s.name}".strip() if s else ""
+
+    def pw(u: User):
+        prefs = u.notification_prefs or {}
+        sealed = prefs.get("issued_password")
+        if sealed and settings.CREDENTIALS_KEY:
+            return unseal_secret(sealed, settings.CREDENTIALS_KEY)
+        return None
+
+    def row(grp, u, detail):
+        changed = not (u.notification_prefs or {}).get("must_change_password")
+        return {"group": grp, "name": u.full_name, "detail": detail, "username": u.username, "password": None if changed else pw(u),
+                "changed": changed, "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+                "role": ", ".join(u.role_codes)}
+
+    out = []
+    if group in (None, "", "staff"):
+        for st in db.scalars(select(Staff).where(Staff.user_id.is_not(None), Staff.is_archived.is_(False)).order_by(Staff.staff_type, Staff.first_name)):
+            if (u := users.get(st.user_id)):
+                out.append(row("Staff", u, st.designation or st.staff_type))
+    if group in (None, "", "parent"):
+        kids: dict[int, list[str]] = {}
+        stu = {s.id: s for s in db.scalars(select(Student).where(Student.is_archived.is_(False)))}
+        for r in db.scalars(select(StudentGuardian)):
+            if (s := stu.get(r.student_id)):
+                kids.setdefault(r.guardian_id, []).append(f"{s.full_name} ({cls(s.section_id)})")
+        for g in db.scalars(select(Guardian).where(Guardian.user_id.is_not(None), Guardian.is_archived.is_(False)).order_by(Guardian.full_name)):
+            if (u := users.get(g.user_id)):
+                out.append(row("Parent", u, "Parent of " + ", ".join(kids.get(g.id, [])) if kids.get(g.id) else "Parent"))
+    if group in (None, "", "student"):
+        for s in db.scalars(select(Student).where(Student.user_id.is_not(None), Student.is_archived.is_(False)).order_by(Student.section_id, Student.first_name)):
+            if (u := users.get(s.user_id)):
+                out.append(row("Student", u, cls(s.section_id)))
+    if q:
+        ql = q.lower()
+        out = [r for r in out if ql in r["name"].lower() or ql in r["username"].lower() or ql in (r["detail"] or "").lower()]
+    return out
+
+
+@router.get("/logins", summary="Admin-only login list: usernames and school-issued first passwords not yet changed")
+def login_list(request: Request, group: str | None = None, q: str | None = None, db: Session = Depends(get_db),
+               p: Principal = Depends(require_role("super_admin"))):
+    if "super_admin" not in p.roles:
+        raise HTTPException(403, "Only the administrator can see the login list")
+    rows = _login_rows(db, group, q)
+    return {"items": rows, "total": len(rows), "changed": sum(1 for r in rows if r["changed"]),
+            "sealed": bool(settings.CREDENTIALS_KEY),
+}
+
+
+@router.get("/logins.csv", summary="Download the login list as a spreadsheet (admin only)")
+def login_list_csv(request: Request, group: str | None = None, db: Session = Depends(get_db),
+                   p: Principal = Depends(require_role("super_admin"))):
+    if "super_admin" not in p.roles:
+        raise HTTPException(403, "Only the administrator can download the login list")
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["Group", "Name", "Class / role", "Username", "First password", "Status"])
+    for r in _login_rows(db, group):
+        w.writerow([r["group"], r["name"], r["detail"], r["username"], r["password"] or "",
+                    "Own password set" if r["changed"] else "Must change at first sign-in"])
+    audit(db, p, "download_logins", "users", None, after={"group": group or "all"}, request=request)
+    db.commit()
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="margadarsi-logins-{group or "all"}.csv"'})

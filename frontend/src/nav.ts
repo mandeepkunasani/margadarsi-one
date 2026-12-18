@@ -14,6 +14,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/comms/parents', label: 'Message parents', icon: '📲' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥' },
+    { to: '/admin/logins', label: 'Logins for everyone', icon: '🔑', section: 'Administration' },
     { to: '/admin/users', label: 'Users & profiles', icon: '👥', section: 'Administration' },
     { to: '/admin/pending', label: 'Approvals', icon: '✅', section: 'Administration' },
     { to: '/admin/roles', label: 'Roles & permissions', icon: '🔐', section: 'Administration' },
@@ -157,6 +158,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/admin/users', label: 'Users', icon: '👥' }, { to: '/admin/pending', label: 'Approvals', icon: '✅' }, { to: '/admin/settings', label: 'Settings', icon: '⚙️' },
     { to: '/admin/integrations', label: 'Integrations', icon: '🔌' }, { to: '/admin/audit', label: 'Audit & logins', icon: '🧾' },
   ],
+  support_staff: [{ to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],
   accountant_assistant: [{ to: '/accounts/collect', label: 'Collect fee', icon: '💵' }, { to: '/accounts/invoices', label: 'Invoices', icon: '🧾' }, { to: '/accounts/payments', label: 'Payments', icon: '💳' }],
 }
 

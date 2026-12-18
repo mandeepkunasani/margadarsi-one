@@ -12,7 +12,7 @@ import { MeetingBanner } from '../pages/Meeting'
 const ROLE_LABEL: Record<string, string> = {
   super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accounts', admissions: 'Admissions', teacher: 'Teacher',
   student: 'Student', parent: 'Parent', transport_manager: 'Transport', driver: 'Driver', attendant: 'Attendant', librarian: 'Librarian', hr: 'HR',
-  receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.',
+  receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.', support_staff: 'Staff',
 }
 
 export function Logo({ light = false }: { light?: boolean }) {
@@ -75,6 +75,8 @@ export default function Layout() {
   const navigate = useNavigate()
   const loc = useLocation()
   useEffect(() => { connectLive(); return () => disconnectLive() }, [])
+  const mustChange = !!(user as any)?.notification_prefs?.must_change_password
+  useEffect(() => { if (mustChange && loc.pathname !== '/profile') navigate('/profile') }, [mustChange, loc.pathname, navigate])
   let lastSection: string | undefined
   return (
     <div className="flex min-h-screen">
@@ -116,6 +118,7 @@ export default function Layout() {
             <button className="btn-ghost btn-sm" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
           </div>
         </header>
+        {mustChange && <div className="bg-amber-100 px-4 py-2 text-sm text-amber-900">You're signed in with the first password the school gave you. Please set your own password under <b>Change password</b> below.</div>}
         <MeetingBanner />
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6"><ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary></main>
       </div>

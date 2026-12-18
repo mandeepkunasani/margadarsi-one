@@ -300,3 +300,26 @@ def test_only_admin_starts_staff_meeting(client, school):
     assert client.post("/api/meetings/end", headers=th).status_code == 403
     assert client.post("/api/meetings/end", headers=h).status_code == 200
     assert client.get("/api/meetings/current", headers=th).json()["live"] is False
+
+
+def test_admin_creates_logins_and_first_password_must_change(client, school, monkeypatch):
+    from app.config import settings
+    from tests.conftest import login
+    monkeypatch.setattr(settings, "CREDENTIALS_KEY", "test-key-123")
+    admin = login(client, "admin")
+    assert client.get("/api/admin/logins", headers=login(client, "principal")).status_code == 403
+    r = client.post("/api/admin/logins/create-missing?limit=200", headers=admin)
+    assert r.status_code == 200, r.text
+    lst = client.get("/api/admin/logins?group=student", headers=admin).json()
+    new = next((x for x in lst["items"] if not x["changed"]), None)
+    if new:
+        assert new["password"]
+        r = client.post("/api/auth/login", json={"username": new["username"], "password": new["password"]})
+        assert r.status_code == 200
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        assert client.get("/api/auth/me", headers=h).json()["notification_prefs"].get("must_change_password")
+        assert "issued_password" not in client.get("/api/auth/me", headers=h).json()["notification_prefs"]
+        assert client.post("/api/auth/change-password", headers=h, json={"current_password": new["password"], "new_password": "newpass123"}).status_code == 200
+        again = {x["username"]: x for x in client.get("/api/admin/logins?group=student", headers=admin).json()["items"]}
+        assert again[new["username"]]["changed"] and again[new["username"]]["password"] is None
+    assert "First password" in client.get("/api/admin/logins.csv", headers=admin).text

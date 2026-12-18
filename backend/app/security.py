@@ -99,3 +99,40 @@ def has_permission(granted: set[str], needed: str) -> bool:
         return True
     module, _, action = needed.partition(":")
     return f"{module}:*" in granted or f"*:{action}" in granted
+
+
+# ── school-issued first passwords: sealed so only the admin's login list can read them ──
+import base64 as _b64
+import hashlib as _hl
+import hmac as _hm
+import os as _os
+
+
+def _stream(key: bytes, nonce: bytes, n: int) -> bytes:
+    out = b""
+    i = 0
+    while len(out) < n:
+        out += _hm.new(key, nonce + i.to_bytes(4, "big"), _hl.sha256).digest()
+        i += 1
+    return out[:n]
+
+
+def seal_secret(plain: str, key: str) -> str:
+    k = _hl.sha256(key.encode()).digest()
+    nonce = _os.urandom(16)
+    data = plain.encode()
+    ct = bytes(a ^ b for a, b in zip(data, _stream(k, nonce, len(data))))
+    tag = _hm.new(k, b"tag" + nonce + ct, _hl.sha256).digest()[:16]
+    return _b64.urlsafe_b64encode(nonce + ct + tag).decode()
+
+
+def unseal_secret(token: str, key: str) -> str | None:
+    try:
+        k = _hl.sha256(key.encode()).digest()
+        raw = _b64.urlsafe_b64decode(token.encode())
+        nonce, ct, tag = raw[:16], raw[16:-16], raw[-16:]
+        if not _hm.compare_digest(tag, _hm.new(k, b"tag" + nonce + ct, _hl.sha256).digest()[:16]):
+            return None
+        return bytes(a ^ b for a, b in zip(ct, _stream(k, nonce, len(ct)))).decode()
+    except Exception:
+        return None

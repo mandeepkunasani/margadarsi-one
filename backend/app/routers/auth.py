@@ -24,6 +24,7 @@ HOME = {  # landing dashboard per role (first matching role wins)
     "accountant_assistant": "/accounts", "admissions": "/admissions", "transport_manager": "/transport",
     "hr": "/hr", "librarian": "/library", "it_admin": "/admin", "receptionist": "/admissions", "nurse": "/nurse",
     "teacher": "/teacher", "driver": "/driver", "attendant": "/attendant", "parent": "/parent", "student": "/student",
+    "support_staff": "/notices",
 }
 
 
@@ -46,7 +47,15 @@ def user_payload(db: Session, u: User) -> dict:
     return {"id": u.id, "username": u.username, "full_name": u.full_name, "email": u.email, "phone": u.phone,
             "roles": roles, "permissions": sorted(perms), "home": home, "mfa_enabled": u.mfa_enabled,
             "status": u.status, "preferred_language": u.preferred_language,
-            "notification_prefs": u.notification_prefs or {}}
+            "notification_prefs": {k: v for k, v in (u.notification_prefs or {}).items() if k != "issued_password"}}
+
+
+def clear_issued_password(u: User) -> None:
+    """Once someone sets their own password, the school-issued one is forgotten."""
+    prefs = dict(u.notification_prefs or {})
+    if prefs.pop("issued_password", None) is not None or prefs.pop("must_change_password", None) is not None:
+        prefs.pop("must_change_password", None)
+        u.notification_prefs = prefs
 
 
 def issue_tokens(db: Session, u: User, request: Request) -> dict:
@@ -172,6 +181,7 @@ def change_password(body: ChangePasswordIn, request: Request, p: Principal = Dep
     if probs := password_problems(body.new_password):
         raise HTTPException(422, "Password needs " + ", ".join(probs))
     p.user.password_hash = hash_password(body.new_password)
+    clear_issued_password(p.user)
     p.user.token_version += 1
     audit(db, p, "change_password", "users", p.id, request=request)
     db.commit()
@@ -242,6 +252,7 @@ def reset(body: ResetIn, db: Session = Depends(get_db)):
     if probs := password_problems(body.new_password):
         raise HTTPException(422, "Password needs " + ", ".join(probs))
     u.password_hash = hash_password(body.new_password)
+    clear_issued_password(u)
     u.token_version += 1
     u.failed_logins, u.locked_until = 0, None
     db.commit()

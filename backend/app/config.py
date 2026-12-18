@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     SMS_API_KEY: str = ""
     WHATSAPP_TOKEN: str = ""
     WHATSAPP_PHONE_ID: str = ""
+    CREDENTIALS_KEY: str = ""  # seals school-issued first passwords so only the admin can read the login list
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
