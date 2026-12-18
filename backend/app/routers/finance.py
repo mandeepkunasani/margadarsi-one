@@ -43,6 +43,15 @@ def _inv_ser(db, inv: FeeInvoice):
             "section_label": s.section.label if s and s.section else "", "balance": float(inv.balance)}
 
 
+def _inv_by_grade(stmt, val):
+    """Class-wise filter for the invoices list."""
+    try:
+        gid = int(val)
+    except ValueError:
+        raise HTTPException(422, "Invalid class")
+    return stmt.where(FeeInvoice.student_id.in_(select(Student.id).join(Section, Section.id == Student.section_id).where(Section.grade_id == gid)))
+
+
 def _inv_save(db, p, inv: FeeInvoice, data, is_new):
     if is_new:
         raise HTTPException(405, "Use /api/fees/invoices/generate or /api/fees/invoices/manual to create invoices")
@@ -75,7 +84,7 @@ concessions = crud_router(Concession, "/api/fees/concessions", "fees", serialize
                           after_change=_conc_changed)
 invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser,
                        before_save=_inv_save, exclude_write={"paid_amount", "invoice_no", "gross_amount", "discount_amount", "net_amount"},
-                       default_sort="-issue_date")
+                       default_sort="-issue_date", extra_filters={"grade_id": _inv_by_grade})
 payments = crud_router(Payment, "/api/fees/payments", "fees", search=["reference", "gateway_order_id"], serializer=_pay_ser,
                        write_perm="fees:approve", default_sort="-id")
 expenses = crud_router(Expense, "/api/finance/expenses", "finance", search=["category", "description", "vendor"], default_sort="-date", tag="finance")
@@ -472,7 +481,78 @@ def _fee_head(name: str) -> str:
         return "Uniform fees"
     if "book" in n:
         return "Books fees"
+    if "exam" in n:
+        return "Exam fees"
+    if "application" in n:
+        return "Application fees"
     return "School fees (term, tuition and other)"
+
+
+_BREAKDOWN_HEADS = [("School fee (Term 1 + Term 2)", ("term 1", "term 2")), ("Books", ("book",)), ("Uniform", ("uniform",)),
+                    ("Exam", ("exam",)), ("Application", ("application",))]
+
+
+def standard_fees_by_class(db: Session, year_id: int | None) -> tuple[list[str], list[dict]]:
+    """Per class: the usual amount one student is charged under each fee head (the most common amount, so a concession
+    doesn't skew it), plus students, money charged and collected. Transport is left out."""
+    from collections import Counter
+    from ..models import Grade
+    rows = db.execute(select(Grade.name, Grade.order, FeeInvoice.student_id, FeeInvoice.title, FeeInvoice.net_amount, FeeInvoice.paid_amount)
+                      .join(Student, Student.id == FeeInvoice.student_id).join(Section, Section.id == Student.section_id)
+                      .join(Grade, Grade.id == Section.grade_id)
+                      .where(FeeInvoice.is_archived.is_(False), FeeInvoice.status != "cancelled",
+                             *([FeeInvoice.academic_year_id == year_id] if year_id else []))).all()
+    grades: dict[str, dict] = {}
+    for gname, gorder, sid, title, net, paid in rows:
+        t = (title or "").lower()
+        if "transport" in t or "bus" in t:
+            continue
+        head = next((h for h, keys in _BREAKDOWN_HEADS if any(k in t for k in keys)), "Other")
+        g = grades.setdefault(gname, {"order": gorder, "per": {}, "charged": 0.0, "collected": 0.0})
+        g["per"].setdefault(head, {})
+        g["per"][head][sid] = g["per"][head].get(sid, 0.0) + float(net or 0)
+        g["charged"] += float(net or 0)
+        g["collected"] += float(paid or 0)
+    heads = [h for h, _ in _BREAKDOWN_HEADS if any(h in g["per"] for g in grades.values())]
+    if any("Other" in g["per"] for g in grades.values()):
+        heads.append("Other")
+    classes = []
+    for gname, g in sorted(grades.items(), key=lambda kv: kv[1]["order"]):
+        students = set().union(*[set(v) for v in g["per"].values()])
+        per = {h: (Counter(round(x, 2) for x in g["per"][h].values()).most_common(1)[0][0] if h in g["per"] else 0.0) for h in heads}
+        classes.append({"grade": gname, "students": len(students), "per_student": per, "per_student_total": round(sum(per.values()), 2),
+                        "charged": round(g["charged"], 2), "collected": round(g["collected"], 2)})
+    return heads, classes
+
+
+@router.get("/class-breakdown", summary="Fees per student by class, and transport by route", tags=["finance"])
+def class_breakdown(db: Session = Depends(get_db), p: Principal = Depends(require("finance:read", "reports:read"))):
+    """For each class: what one student is charged under each fee head (transport left out), the total per student and the
+    money collected from the class. Transport is shown separately for each route, since it depends on the stop."""
+    from ..models import StudentTransportAssignment, TransportRoute
+    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    heads, classes = standard_fees_by_class(db, y.id if y else None)
+    # transport, route by route
+    tr = db.execute(select(TransportRoute.route_number, TransportRoute.name, func.count(func.distinct(FeeInvoice.student_id)),
+                           func.min(FeeInvoice.net_amount), func.max(FeeInvoice.net_amount), func.sum(FeeInvoice.net_amount),
+                           func.sum(FeeInvoice.paid_amount))
+                    .join(StudentTransportAssignment, StudentTransportAssignment.route_id == TransportRoute.id)
+                    .join(FeeInvoice, FeeInvoice.student_id == StudentTransportAssignment.student_id)
+                    .where(StudentTransportAssignment.is_active.is_(True), StudentTransportAssignment.is_archived.is_(False),
+                           FeeInvoice.is_archived.is_(False), FeeInvoice.title.ilike("Transport%"),
+                           *( [FeeInvoice.academic_year_id == y.id] if y else []))
+                    .group_by(TransportRoute.id, TransportRoute.route_number, TransportRoute.name)).all()
+    def _rkey(r):
+        digits = "".join(ch for ch in (r[0] or "") if ch.isdigit())
+        return (int(digits) if digits else 9999, r[0] or "")
+    routes = [{"route": f"{r[0]} {r[1]}".strip() if r[1] and r[1] != r[0] else r[0], "students": int(r[2]), "min": float(r[3] or 0),
+               "max": float(r[4] or 0), "charged": float(r[5] or 0), "collected": float(r[6] or 0)} for r in sorted(tr, key=_rkey)]
+    return {"heads": heads, "classes": classes,
+            "totals": {"students": sum(c["students"] for c in classes), "charged": round(sum(c["charged"] for c in classes), 2),
+                       "collected": round(sum(c["collected"] for c in classes), 2)},
+            "routes": routes,
+            "transport_totals": {"students": sum(r["students"] for r in routes), "charged": round(sum(r["charged"] for r in routes), 2),
+                                 "collected": round(sum(r["collected"] for r in routes), 2)}}
 
 
 @router.get("/finance-summary", summary="Money collected and spent by head, month by month", tags=["finance"])

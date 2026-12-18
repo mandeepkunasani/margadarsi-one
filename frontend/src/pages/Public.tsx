@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, fmtDate } from '../api'
+import { api, fmtDate, inr } from '../api'
 import { useAuth } from '../auth'
 import { Logo } from '../components/Layout'
 import { Field, Spinner } from '../components/ui'
@@ -243,6 +243,20 @@ export function Home() {
           <div className="mt-6 flex flex-wrap gap-3"><Link to="/register/parent" className="btn-primary">Register as a parent</Link><Link to="/login" className="btn-ghost">Portal sign in</Link></div>
         </div>
       </section>
+      {(q.data?.fees?.classes || []).length > 0 && (
+        <section id="fees" className="mx-auto max-w-6xl px-4 py-14">
+          <h2 className="text-2xl font-semibold text-brand-800">Fee structure {q.data.fees.year}</h2>
+          <p className="mt-2 text-slate-600">What one student pays in a year, class by class. Bus transport is separate and depends on the stop.</p>
+          <div className="card mt-6 overflow-x-auto p-0">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="bg-brand-50 text-left text-brand-800"><tr><th className="px-4 py-3">Class</th>{q.data.fees.heads.map((h: string) => <th key={h} className="px-4 py-3 text-right">{h}</th>)}<th className="px-4 py-3 text-right">Total per year</th></tr></thead>
+              <tbody>{q.data.fees.classes.map((c: any) => <tr key={c.grade} className="border-t border-slate-100"><td className="px-4 py-2.5 font-medium">{c.grade}</td>
+                {q.data.fees.heads.map((h: string) => <td key={h} className="px-4 py-2.5 text-right tabular-nums">{c.amounts[h] ? inr(c.amounts[h]) : '–'}</td>)}
+                <td className="px-4 py-2.5 text-right font-semibold tabular-nums">{inr(c.total)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          {q.data.fees.transport && <p className="mt-4 text-sm text-slate-600">🚌 Bus transport: {inr(q.data.fees.transport.min)} to {inr(q.data.fees.transport.max)} a year, depending on how far the stop is from school.</p>}
+        </section>)}
       {(q.data?.holidays || []).length > 0 && (
         <section id="holidays" className="mx-auto max-w-6xl px-4 py-14">
           <h2 className="text-2xl font-semibold text-brand-800">Holidays 2026-27</h2>

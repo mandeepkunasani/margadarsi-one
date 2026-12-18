@@ -175,3 +175,21 @@ def test_fee_head_books():
     assert _fee_head("Books (textbooks and notebooks)") == "Books fees"
     assert _fee_head("House T-shirt") == "Uniform fees"
     assert _fee_head("Bus fee") == "Transport fees"
+
+
+def test_fee_heads_exam_application():
+    from app.routers.finance import _fee_head
+    assert _fee_head("Examination fee (FA, unit tests and Summative)") == "Exam fees"
+    assert _fee_head("Application fee") == "Application fees"
+
+
+def test_class_breakdown_and_grade_filter(client, school):
+    admin_headers = login(client, "accounts")
+    r = client.get("/api/fees/class-breakdown", headers=admin_headers)
+    assert r.status_code == 200
+    d = r.json()
+    assert "heads" in d and "classes" in d and "routes" in d
+    r = client.get("/api/fees/invoices?grade_id=1", headers=admin_headers)
+    assert r.status_code == 200
+    s = client.get("/api/public/site").json()
+    assert "fees" in s

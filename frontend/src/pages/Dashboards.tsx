@@ -253,6 +253,47 @@ export function FinanceSummary() {
           </tbody></table></div>
         <p className="mt-3 text-xs text-slate-500">Totals come straight from fee payments, other income, expenses, paid salaries and refunds, so any edit made through the links above shows here on the next refresh.</p>
       </Card>
+      <ClassFeeBreakdown />
     </div>
+  )
+}
+
+function ClassFeeBreakdown() {
+  const q = useQuery({ queryKey: ['class-breakdown'], queryFn: () => api.get('/api/fees/class-breakdown') })
+  if (q.isLoading) return <Spinner />
+  if (q.isError) return <ErrorBox error={q.error} />
+  const d: any = q.data
+  return (
+    <>
+      <Card title="Fees per student, class by class (transport not included)">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-3">Class</th><th className="py-2 text-right">Students</th>
+              {d.heads.map((h: string) => <th key={h} className="py-2 text-right">{h}</th>)}
+              <th className="py-2 text-right">Total per student</th><th className="py-2 text-right">Collected from class</th></tr></thead>
+            <tbody>
+              {d.classes.map((c: any) => <tr key={c.grade} className="border-b border-slate-100"><td className="py-1.5 pr-3 font-medium">{c.grade}</td><td className="py-1.5 text-right tabular-nums">{c.students}</td>
+                {d.heads.map((h: string) => <td key={h} className="py-1.5 text-right tabular-nums">{c.per_student[h] ? inr(c.per_student[h]) : '–'}</td>)}
+                <td className="py-1.5 text-right font-semibold tabular-nums">{inr(c.per_student_total)}</td><td className="py-1.5 text-right tabular-nums">{inr(c.collected)}</td></tr>)}
+              <tr className="border-t-2 font-semibold"><td className="py-2">All classes</td><td className="py-2 text-right tabular-nums">{d.totals.students}</td><td colSpan={d.heads.length + 1} /><td className="py-2 text-right tabular-nums">{inr(d.totals.collected)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-slate-500">Each amount is what one student in that class is charged under that head. Where a student has a concession, the class figure is the average.</p>
+      </Card>
+      <Card title="Transport fees, route by route">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-3">Route</th><th className="py-2 text-right">Students</th><th className="py-2 text-right">Fee per student</th><th className="py-2 text-right">Collected</th></tr></thead>
+            <tbody>
+              {d.routes.map((r: any) => <tr key={r.route} className="border-b border-slate-100"><td className="py-1.5 pr-3">{r.route}</td><td className="py-1.5 text-right tabular-nums">{r.students}</td>
+                <td className="py-1.5 text-right tabular-nums">{r.min === r.max ? inr(r.min) : `${inr(r.min)} to ${inr(r.max)}`}</td><td className="py-1.5 text-right tabular-nums">{inr(r.collected)}</td></tr>)}
+              <tr className="border-t-2 font-semibold"><td className="py-2">All routes</td><td className="py-2 text-right tabular-nums">{d.transport_totals.students}</td><td /><td className="py-2 text-right tabular-nums">{inr(d.transport_totals.collected)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-slate-500">The transport fee depends on how far the student's stop is from school.</p>
+      </Card>
+    </>
   )
 }

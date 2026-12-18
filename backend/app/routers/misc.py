@@ -460,6 +460,21 @@ def download(key: str, exp: int, sig: str):
 public = APIRouter(prefix="/api/public", tags=["public website"])
 
 
+def _public_fees(db: Session) -> dict:
+    """Class-wise fee structure for the website: the usual amount per student for each head, no collection figures."""
+    from ..models import FeeInvoice
+    from .finance import standard_fees_by_class
+    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    if not y:
+        return {}
+    heads, classes = standard_fees_by_class(db, y.id)
+    lo, hi = db.execute(select(func.min(FeeInvoice.net_amount), func.max(FeeInvoice.net_amount))
+                        .where(FeeInvoice.title.ilike("Transport%"), FeeInvoice.academic_year_id == y.id, FeeInvoice.is_archived.is_(False))).one()
+    return {"year": y.name, "heads": heads,
+            "classes": [{"grade": c["grade"], "amounts": c["per_student"], "total": c["per_student_total"]} for c in classes],
+            "transport": {"min": float(lo), "max": float(hi)} if lo is not None else None}
+
+
 @public.get("/site")
 def site(db: Session = Depends(get_db)):
     sp = db.scalar(select(SchoolProfile))
@@ -473,6 +488,7 @@ def site(db: Session = Depends(get_db)):
             "holidays": [{"id": e.id, "title": e.title, "start_date": e.start_date.isoformat(), "end_date": e.end_date.isoformat() if e.end_date else None}
                          for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.kind == "holiday",
                                                                           CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date))],
+            "fees": _public_fees(db),
             "gallery": [to_dict(g) for g in db.scalars(select(GalleryItem).where(GalleryItem.is_archived.is_(False)).order_by(GalleryItem.id.desc()).limit(24))],
             "grades": [{"id": g.id, "name": g.name} for g in db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order))],
             "stats": {"students": db.scalar(select(func.count()).select_from(Student).where(Student.status == "active")),

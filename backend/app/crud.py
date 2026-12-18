@@ -67,7 +67,7 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
                 exclude_write: set[str] = frozenset(), hidden_fields: set[str] = frozenset(),
                 default_sort: str = "-id", serializer: Callable | None = None,
                 before_save: Callable | None = None, scope: Callable | None = None,
-                after_change: Callable | None = None,
+                after_change: Callable | None = None, extra_filters: dict[str, Callable] | None = None,
                 read_perm: str | None = None, write_perm: str | None = None) -> APIRouter:
     """
     module      – permission module, e.g. 'students' → students:read / students:write
@@ -115,6 +115,8 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
                 except ValueError:
                     raise HTTPException(422, f"Invalid filter value for {key}")
                 stmt = stmt.where(getattr(model, key) == v)
+            elif extra_filters and key in extra_filters and val != "":
+                stmt = extra_filters[key](stmt, val)
             elif key.endswith("__gte") and key[:-5] in cols:
                 stmt = stmt.where(getattr(model, key[:-5]) >= val)
             elif key.endswith("__lte") and key[:-5] in cols:
