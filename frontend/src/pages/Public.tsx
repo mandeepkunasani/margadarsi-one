@@ -14,7 +14,7 @@ function PublicShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
           <Link to="/"><Logo /></Link>
           <nav className="ml-auto hidden gap-5 text-sm font-medium text-slate-600 md:flex">
-            <a href="/#about">About</a><a href="/#leadership">Leadership</a><a href="/#academics">Academics</a><a href="/#facilities">Facilities</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
+            <a href="/#about">About</a><a href="/#leadership">Leadership</a><a href="/#academics">Academics</a><a href="/#day">School day</a><a href="/#transport">Transport</a><a href="/#exams">Exams</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
             <Link to="/apply">Admissions</Link>
           </nav>
           <Link to="/login" className="btn-primary ml-auto md:ml-0">Portal sign in</Link>
@@ -31,6 +31,41 @@ function PublicShell({ children }: { children: React.ReactNode }) {
     </div>
   )
 }
+
+const STAGES = [
+  { icon: '🧸', title: 'Pre-primary', classes: 'LKG and UKG', subjects: ['Telugu', 'English', 'Numbers', 'EVS', 'Rhymes & Stories', 'Art', 'Physical Education'], note: 'Learning through rhymes, stories, drawing and play.' },
+  { icon: '✏️', title: 'Primary', classes: 'Classes 1 to 5', subjects: ['Telugu', 'English', 'Hindi', 'Mathematics', 'EVS', 'Computers', 'Art', 'Physical Education'], note: 'Hindi and Computers begin in Class 3.' },
+  { icon: '🔬', title: 'High school', classes: 'Classes 6 to 10', subjects: ['Telugu', 'Hindi', 'English', 'Mathematics', 'Physical Science', 'Biological Science', 'Social Studies', 'Computer Science', 'Coding Basics', 'Physical Education'], note: 'Computer Science and Coding Basics classes every week.' },
+]
+const DAY = [
+  { time: '8:00 AM', what: 'Morning assembly with the Headmaster', accent: true },
+  { time: '8:30 AM', what: 'Classes begin, 45-minute periods' },
+  { time: '10:00 AM', what: 'Short break', accent: true },
+  { time: '12:00 PM', what: 'Lunch break until 1:00 PM', accent: true },
+  { time: '3:00 PM', what: 'Short break', accent: true },
+  { time: '4:00 PM', what: 'Day ends for LKG to Class 8' },
+  { time: '5:30 PM', what: 'Day ends for Classes 9 and 10 after extra study' },
+]
+const TRANSPORT = [
+  { icon: '🗺️', title: '23 village routes', text: 'Buses reach the villages and localities around Bantumilli, with a set stop for every child.' },
+  { icon: '📍', title: 'Live GPS tracking', text: 'Parents can follow their own child’s bus live on the map in the school app.' },
+  { icon: '🧑‍✈️', title: 'Driver and attendant', text: 'Every bus has a driver and an attendant on board.' },
+  { icon: '🕓', title: 'Two evening drops', text: 'Buses leave at 4:05 PM, and at 5:35 PM for Classes 9 and 10.' },
+]
+const EXAMS = [
+  { when: 'August', name: 'FA1', text: 'First formative assessment.' },
+  { when: 'Every month', name: 'Unit tests', text: 'A short test each month to check each subject.' },
+  { when: 'January', name: 'FA2', text: 'Second formative assessment.' },
+  { when: 'First week of April', name: 'Summative', text: 'End-of-year exam for every class.' },
+]
+const PARENT_FEATURES = [
+  { icon: '📝', title: 'Homework', text: 'Daily homework for each subject, with due dates.' },
+  { icon: '📊', title: 'Marks and report cards', text: 'Exam marks, grades and report cards once published.' },
+  { icon: '🧾', title: 'Fee receipts', text: 'Fees paid and receipts, any time.' },
+  { icon: '🚌', title: 'Bus tracking', text: 'Your child’s bus and stop, live on the map.' },
+  { icon: '📅', title: 'Timetable and holidays', text: 'The class timetable and school calendar.' },
+  { icon: '📣', title: 'Notices', text: 'Announcements from the school.' },
+]
 
 export function Home() {
   const q = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
@@ -94,14 +129,77 @@ export function Home() {
       <section id="academics" className="bg-slate-50 py-14">
         <div className="mx-auto max-w-6xl px-4">
           <h2 className="text-2xl font-semibold text-brand-800">Academics</h2>
-          <p className="mt-2 text-slate-600">{s.board || 'Andhra Pradesh State Board'} curriculum taught in classes:</p>
+          <p className="mt-2 text-slate-600">{s.board || 'Andhra Pradesh State Board'} curriculum, LKG to Class 10, with sections A and B in every class.</p>
           <div className="mt-5 flex flex-wrap gap-2">{(q.data?.grades || []).map((g: any) => <span key={g.id} className="rounded-full bg-white px-4 py-1.5 text-sm shadow-sm">{g.name}</span>)}</div>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {STAGES.map(st => (
+              <div key={st.title} className="card p-6">
+                <div className="text-3xl">{st.icon}</div>
+                <h3 className="mt-2 text-lg font-semibold text-brand-800">{st.title}</h3>
+                <p className="text-sm text-slate-500">{st.classes}</p>
+                <div className="mt-4 flex flex-wrap gap-1.5">{st.subjects.map(x => <span key={x} className="rounded-md bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-800">{x}</span>)}</div>
+                {st.note && <p className="mt-4 text-sm text-slate-600">{st.note}</p>}
+              </div>))}
+          </div>
         </div>
       </section>
-      <section id="facilities" className="mx-auto max-w-6xl px-4 py-14">
-        <h2 className="text-2xl font-semibold text-brand-800">Facilities</h2>
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 md:grid-cols-3">{(s.facilities || []).map((f: string) => <div key={f} className="card p-5 font-medium">✔ {f}</div>)}</div>
+      <section id="day" className="mx-auto max-w-6xl px-4 py-14">
+        <h2 className="text-2xl font-semibold text-brand-800">A day at {SCHOOL_NAME}</h2>
+        <p className="mt-2 text-slate-600">Monday to Saturday. Every day starts together at morning assembly, led by our Headmaster.</p>
+        <div className="mt-8 grid gap-8 md:grid-cols-2">
+          <ol className="relative border-l-2 border-brand-100 pl-6">
+            {DAY.map(d => (
+              <li key={d.time} className="mb-5 last:mb-0">
+                <span className={`absolute -left-[9px] mt-1.5 h-4 w-4 rounded-full border-2 border-white ${d.accent ? 'bg-saffron-500' : 'bg-brand-600'}`} />
+                <div className="text-sm font-semibold text-brand-800">{d.time}</div>
+                <div className="text-slate-700">{d.what}</div>
+              </li>))}
+          </ol>
+          <div className="space-y-4">
+            <div className="card p-6"><div className="text-2xl">🕗</div><h3 className="mt-2 font-semibold text-brand-800">45-minute periods</h3><p className="mt-1 text-sm text-slate-600">A planned weekly timetable for every section, with a subject teacher for every subject and two short breaks plus a lunch hour.</p></div>
+            <div className="card p-6"><div className="text-2xl">📚</div><h3 className="mt-2 font-semibold text-brand-800">Extra study time for Classes 9 and 10</h3><p className="mt-1 text-sm text-slate-600">LKG to Class 8 go home at 4:00 PM. Classes 9 and 10 stay until 5:30 PM for extra study periods as they prepare for board exams.</p></div>
+          </div>
+        </div>
       </section>
+      <section id="transport" className="bg-gradient-to-br from-brand-50 to-white py-14">
+        <div className="mx-auto max-w-6xl px-4">
+          <h2 className="text-2xl font-semibold text-brand-800">Safe school transport</h2>
+          <p className="mt-2 text-slate-600">School buses cover 23 village routes around Bantumilli, with a pickup each morning and a drop each evening.</p>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 md:grid-cols-4">
+            {TRANSPORT.map(t => <div key={t.title} className="card p-6"><div className="text-3xl">{t.icon}</div><h3 className="mt-2 font-semibold text-brand-800">{t.title}</h3><p className="mt-1 text-sm text-slate-600">{t.text}</p></div>)}
+          </div>
+        </div>
+      </section>
+      <section id="exams" className="mx-auto max-w-6xl px-4 py-14">
+        <h2 className="text-2xl font-semibold text-brand-800">Exams and assessment</h2>
+        <p className="mt-2 text-slate-600">Regular checks through the year, so every child's progress is followed closely.</p>
+        <div className="mt-8 grid gap-4 md:grid-cols-4">
+          {EXAMS.map(e => <div key={e.name} className="card border-t-4 border-t-brand-600 p-5"><div className="text-xs font-semibold uppercase tracking-wide text-saffron-600">{e.when}</div><h3 className="mt-1 text-lg font-semibold text-brand-800">{e.name}</h3><p className="mt-1 text-sm text-slate-600">{e.text}</p></div>)}
+        </div>
+        <p className="mt-5 text-sm text-slate-600">Grades follow the State Board scale from A1 to E. Marks and report cards are shared with parents in the school app once results are published.</p>
+      </section>
+      <section id="parents" className="bg-slate-50 py-14">
+        <div className="mx-auto max-w-6xl px-4">
+          <h2 className="text-2xl font-semibold text-brand-800">Everything for parents in one app</h2>
+          <p className="mt-2 text-slate-600">Parents sign in to the Margadarsi One portal to follow their own child's school life.</p>
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+            {PARENT_FEATURES.map(f => <div key={f.title} className="card flex gap-4 p-5"><div className="text-2xl">{f.icon}</div><div><h3 className="font-semibold text-brand-800">{f.title}</h3><p className="mt-1 text-sm text-slate-600">{f.text}</p></div></div>)}
+          </div>
+          <div className="mt-6 flex flex-wrap gap-3"><Link to="/register/parent" className="btn-primary">Register as a parent</Link><Link to="/login" className="btn-ghost">Portal sign in</Link></div>
+        </div>
+      </section>
+      {(q.data?.events || []).some((e: any) => e.kind === 'holiday') && (
+        <section id="holidays" className="mx-auto max-w-6xl px-4 py-14">
+          <h2 className="text-2xl font-semibold text-brand-800">Holidays 2026-27</h2>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 md:grid-cols-3">{(q.data?.events || []).filter((e: any) => e.kind === 'holiday').map((e: any) => (
+            <div key={e.id} className="card flex items-center gap-4 p-5"><div className="text-3xl">🎉</div><div><b className="text-brand-800">{e.title}</b><div className="text-sm text-slate-600">{fmtDate(e.start_date)}{e.end_date && e.end_date !== e.start_date ? ` to ${fmtDate(e.end_date)}` : ''}</div></div></div>))}</div>
+          <p className="mt-4 text-sm text-slate-500">School buses do not run on holidays, Sundays or second Saturdays.</p>
+        </section>)}
+      {(s.facilities || []).length > 0 && (
+        <section id="facilities" className="mx-auto max-w-6xl px-4 py-14">
+          <h2 className="text-2xl font-semibold text-brand-800">Facilities</h2>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 md:grid-cols-3">{(s.facilities || []).map((f: string) => <div key={f} className="card p-5 font-medium">✔ {f}</div>)}</div>
+        </section>)}
       <section id="events" className="mx-auto grid max-w-6xl gap-8 px-4 py-4 md:grid-cols-2">
         <div><h2 className="text-xl font-semibold text-brand-800">Announcements</h2>
           <ul className="mt-4 space-y-3">{(q.data?.notices || []).map((n: any) => <li key={n.id} className="card p-4"><b>{n.title}</b><p className="mt-1 text-sm text-slate-600">{n.body}</p></li>)}
