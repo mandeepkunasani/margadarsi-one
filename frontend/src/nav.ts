@@ -11,6 +11,8 @@ export const NAV: Record<string, NavItem[]> = {
   super_admin: [
     { to: '/admin', label: 'Dashboard', icon: '🏠' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
+    { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
+    { to: '/id-card', label: 'My ID card & photo', icon: '🪪' },
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/comms/parents', label: 'Message parents', icon: '📲' },
     { to: '/comms/staff', label: 'Message staff', icon: '👥' },
@@ -29,6 +31,8 @@ export const NAV: Record<string, NavItem[]> = {
   ],
   director: [
     { to: '/director', label: 'Dashboard', icon: '🏠' },
+    { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
+    { to: '/id-card', label: 'My ID card & photo', icon: '🪪' },
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/reports', label: 'Reports', icon: '📊' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
@@ -44,6 +48,7 @@ export const NAV: Record<string, NavItem[]> = {
   ],
   principal: [
     { to: '/principal', label: 'Dashboard', icon: '🏠' },
+    { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
     { to: '/students', label: 'Students', icon: '🎒', section: 'People' },
     { to: '/principal/teachers', label: 'Teacher assignments', icon: '🧑‍🏫', section: 'People' },
     { to: '/principal/workload', label: 'Teacher workload', icon: '⚖️', section: 'People' },
@@ -195,7 +200,7 @@ const ADMIN_GROUPS: [string, string][] = [['director', 'Executive'], ['principal
 NAV.super_admin = [
   ...NAV.super_admin,
   ...ADMIN_GROUPS.flatMap(([role, title]) => NAV[role]
-    .filter(i => !['/notices', '/messages', '/calendar', '/director/finance', '/director/live'].includes(i.to))
+    .filter(i => !['/notices', '/messages', '/calendar', '/director/finance', '/director/live', '/staff-attendance', '/id-card'].includes(i.to))
     .map(i => ({ ...i, label: i.label === 'Dashboard' ? `${title} dashboard` : i.label, section: title }))),
   { to: '/inventory', label: 'Inventory & assets', icon: '📦', section: 'Inventory' },
   ...COMMON_END,
@@ -207,6 +212,8 @@ export function navFor(roles: string[]): NavItem[] {
   for (const r of roles) for (const item of NAV[r] || []) if (!seen.has(item.to)) { seen.add(item.to); out.push(item) }
   // Live staff meetings: every staff role and leader, never parents or students.
   if (roles.some(r => r !== 'parent' && r !== 'student')) out.push({ to: '/meeting', label: 'Staff meeting', icon: '🎥', section: 'Communication' })
+  // Staff mark their own attendance by scanning posters; leaders without a staff record don't need it.
+  if (roles.some(r => !['parent', 'student', 'chairman', 'director', 'super_admin'].includes(r))) out.push({ to: '/my-attendance', label: 'My attendance', icon: '📍' })
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/id-card')) out.push({ to: '/id-card', label: 'My ID card', icon: '🪪' })
   // Every staff member can ask for leave; the headmaster approves it.
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/leave')) out.push({ to: '/leave', label: 'Leave request', icon: '🏖️' })

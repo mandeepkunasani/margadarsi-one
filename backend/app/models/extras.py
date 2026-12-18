@@ -40,3 +40,24 @@ class DiaryEntry(Entity):
     note: Mapped[str] = mapped_column(Text, default="")
     image_url: Mapped[str] = mapped_column(String(500), default="")
     posted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class StaffCheckin(Entity):
+    """A staff member's scan of a classroom or office QR poster, or a manual entry they asked for.
+    It counts only once an approver (admin, chairman, directors or headmaster) accepts it."""
+    __tablename__ = "staff_checkins"
+    staff_id: Mapped[int] = mapped_column(ForeignKey("staff.id"), index=True)
+    on_date: Mapped[date] = mapped_column(Date, index=True)
+    at_time: Mapped[str] = mapped_column(String(5), default="")  # HH:MM, school time
+    method: Mapped[str] = mapped_column(String(10), default="scan")  # scan|manual
+    place: Mapped[str] = mapped_column(String(10), default="class")  # class|office
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id"), nullable=True, index=True)
+    period_id: Mapped[int | None] = mapped_column(ForeignKey("periods.id"), nullable=True)
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
+    distance_m: Mapped[int | None] = mapped_column(Integer, nullable=True)  # distance from the school when marked; no coordinates kept
+    location: Mapped[str] = mapped_column(String(20), default="")  # ok|unavailable|not_set|earlier_day
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)  # pending|approved|rejected
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[str] = mapped_column(String(25), default="")
+    decision_note: Mapped[str] = mapped_column(String(200), default="")

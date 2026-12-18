@@ -191,6 +191,45 @@ def student_photo(student_id: int, body: PhotoIn, request: Request, db: Session 
     return {"photo": signed(s.photo_url)}
 
 
+def _leader(db, u: User | None) -> bool:
+    codes = {a.role.code for a in (u.roles if u else []) if a.role}
+    return bool(codes & {"chairman", "director", "super_admin"})
+
+
+def _set_user_photo(db, u: User, url: str):
+    st = db.scalar(select(Staff).where(Staff.user_id == u.id, Staff.is_archived.is_(False)))
+    if st:
+        st.photo_url = url
+    u.photo_url = url
+
+
+@profiles.put("/me/photo", summary="Chairman, directors and the admin set their own ID card photo")
+def my_photo(body: PhotoIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    u = db.get(User, p.id)
+    if not _leader(db, u):
+        raise HTTPException(403, "Ask the office to change your ID card photo")
+    if body.url and not media_id(body.url):
+        raise HTTPException(422, "Upload the picture first")
+    _set_user_photo(db, u, body.url)
+    audit(db, p, "photo", "users", u.id, request=request)
+    db.commit()
+    return {"photo": signed(body.url)}
+
+
+@profiles.put("/users/{user_id}/photo", summary="The admin sets the ID photo of a chairman, director or administrator")
+def user_photo(user_id: int, body: PhotoIn, request: Request, db: Session = Depends(get_db),
+               p: Principal = Depends(require("staff:write"))):
+    u = db.get(User, user_id) or _404()
+    if not _leader(db, u):
+        raise HTTPException(400, "Use the staff or student photo instead")
+    if body.url and not media_id(body.url):
+        raise HTTPException(422, "Upload the picture first")
+    _set_user_photo(db, u, body.url)
+    audit(db, p, "photo", "users", u.id, request=request)
+    db.commit()
+    return {"photo": signed(body.url)}
+
+
 @profiles.put("/staff/{staff_id}/photo", summary="Set or clear a staff member's photo")
 def staff_photo(staff_id: int, body: PhotoIn, request: Request, db: Session = Depends(get_db),
                 p: Principal = Depends(require("staff:write"))):
@@ -390,7 +429,7 @@ def _mgmt_card(request, u: User, year: str) -> dict:
     role, title = _mgmt_role(u) or ("Administrator", "Administrator")
     code = f"MGT{u.id}"
     return {"kind": "t", "id": -u.id, "user_id": u.id, "name": u.full_name, "line1": title, "line2": "Management", "code": code,
-            "adm": "", "blood": "", "dob": None, "photo_url": "", "valid": year, "role": role, "band": ROLE_BANDS[role],
+            "adm": "", "blood": "", "dob": None, "photo_url": u.photo_url or "", "valid": year, "role": role, "band": ROLE_BANDS[role],
             "verify": verify_url(request, "t", code)}
 
 
@@ -443,6 +482,14 @@ def my_cards(request: Request, db: Session = Depends(get_db), p: Principal = Dep
     for s in db.scalars(select(Student).where(Student.id.in_(sids or {0})).order_by(Student.first_name)):
         out.append(_phone(_student_card(db, request, s, yn)))
     return out
+
+
+@ids.get("/students", summary="Students of a class with their photo, for the admin's ID card list")
+def student_cards(section_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("students:read"))):
+    rows = db.scalars(select(Student).where(Student.section_id == section_id, Student.status == "active", Student.is_archived.is_(False))
+                      .order_by(Student.roll_number, Student.first_name)).all()
+    return [{"id": s.id, "name": s.full_name, "code": s.student_code or s.admission_number, "roll": s.roll_number,
+             "photo": signed(s.photo_url)} for s in rows]
 
 
 @ids.get("/student/{student_id}", summary="One student's ID card for the phone")

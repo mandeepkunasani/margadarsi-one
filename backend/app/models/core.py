@@ -41,6 +41,7 @@ class User(Entity):
     requested_role: Mapped[str] = mapped_column(String(30), default="")  # self-registration request awaiting approval
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     notification_prefs: Mapped[dict] = mapped_column(JSON, default=dict)
+    photo_url: Mapped[str] = mapped_column(String(500), default="", server_default="")  # ID photo for leaders with no staff record
     roles: Mapped[list["UserRoleAssignment"]] = relationship(back_populates="user", cascade="all, delete-orphan", lazy="selectin",
                                                              foreign_keys="UserRoleAssignment.user_id")
 

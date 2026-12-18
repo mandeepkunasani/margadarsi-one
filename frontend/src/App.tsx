@@ -15,6 +15,7 @@ import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, Regist
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
 import { ClassTeacherUpdate, ParentMessages, StaffMessages } from './pages/Comms'
 import { MeetingPage } from './pages/Meeting'
+import { CheckinScan, MyStaffAttendance, StaffAttendanceBoard } from './pages/StaffCheckin'
 import { AchievementsPage, DiaryPage, GalleryManager, GalleryPage, IdCardsPrint, MyChildProfile, MyIdCards, StaffStudentProfile, VerifyCard } from './pages/Extras'
 import { RESOURCES } from './resources'
 
@@ -22,7 +23,7 @@ function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const loc = useLocation()
   if (loading) return <Spinner label="Opening your dashboard…" />
-  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />
+  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
   return <>{children}</>
 }
 
@@ -59,6 +60,9 @@ export default function App() {
         <Route path="/gallery" element={<GalleryPage />} />
         <Route path="/achievements" element={<AchievementsPage />} />
         <Route path="/id-card" element={<MyIdCards />} />
+        <Route path="/checkin" element={<CheckinScan />} />
+        <Route path="/my-attendance" element={<MyStaffAttendance />} />
+        <Route path="/staff-attendance" element={<Allow perm="staff_checkin:approve"><StaffAttendanceBoard /></Allow>} />
         <Route path="/diary" element={<DiaryPage />} />
         <Route path="/admin/id-cards" element={<Allow perm="students:read"><IdCardsPrint /></Allow>} />
         <Route path="/students/:id/profile" element={<Allow perm="students:read"><StaffStudentProfile /></Allow>} />

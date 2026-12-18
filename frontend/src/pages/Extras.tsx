@@ -9,7 +9,7 @@ import { useChild } from './Portal'
 
 // ───────── pictures ─────────
 /** Shrink a picture in the browser (phones take 4–12 MB photos) and store it. */
-export async function uploadImage(file: File, purpose: string, max = 1280): Promise<{ url: string; view_url: string }> {
+export async function uploadImage(file: File, purpose: string, max = 1280, aspect?: number): Promise<{ url: string; view_url: string }> {
   if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) && !/\.(jpe?g|png|webp|heic)$/i.test(file.name)) throw new Error('Please choose a photo (JPEG or PNG)')
   const src = URL.createObjectURL(file)
   try {
@@ -19,14 +19,19 @@ export async function uploadImage(file: File, purpose: string, max = 1280): Prom
       i.onerror = () => bad(new Error('This photo could not be opened. Try a JPEG or PNG.'))
       i.src = src
     })
-    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight))
+    // optional crop to a fixed shape (ID photos: 4:5 passport style), keeping the centre and a little more of the top
+    let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight
+    if (aspect) {
+      if (sw / sh > aspect) { const w = sh * aspect; sx = (sw - w) / 2; sw = w } else { const h = sw / aspect; sy = Math.max(0, (sh - h) * 0.3); sh = h }
+    }
+    const scale = Math.min(1, max / Math.max(sw, sh))
     const c = document.createElement('canvas')
-    c.width = Math.max(1, Math.round(img.naturalWidth * scale))
-    c.height = Math.max(1, Math.round(img.naturalHeight * scale))
+    c.width = Math.max(1, Math.round(sw * scale))
+    c.height = Math.max(1, Math.round(sh * scale))
     const ctx = c.getContext('2d')!
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, c.width, c.height)
-    ctx.drawImage(img, 0, 0, c.width, c.height)
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height)
     let q = 0.85
     let blob: Blob | null = null
     do {
@@ -479,15 +484,53 @@ export function IdCardView({ c }: { c: any }) {
   )
 }
 
+export const ID_ASPECT = 4 / 5
+
 export function MyIdCards() {
   const params = new URLSearchParams(location.search)
   const sid = params.get('student')
   const q = useQuery({ queryKey: ['idcards', sid], queryFn: () => sid ? api.get(`/api/id-cards/student/${sid}`).then(c => [c]) : api.get('/api/id-cards/me') })
+  const { hasRole } = useAuth()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const leader = !sid && hasRole('chairman', 'director', 'super_admin')
+  const setPhoto = async (f: File[]) => {
+    setBusy(true)
+    try { const up = await uploadImage(f[0], 'staff_photo', 600, ID_ASPECT); await api.put('/api/profiles/me/photo', { url: up.url }); toast('success', 'Photo saved on your ID card'); q.refetch() }
+    catch (e: any) { toast('error', e.message) } finally { setBusy(false) }
+  }
   return (
     <div>
-      <PageHeader title="ID card" subtitle="Show this on your phone, or ask the office for a printed card." actions={<button className="btn-ghost btn-sm" onClick={() => window.print()}>🖨️ Print</button>} />
+      <PageHeader title="ID card" subtitle="Show this on your phone, or ask the office for a printed card."
+        actions={<div className="flex gap-2">{leader && <PickPhotos label="📷 Add or change my photo" busy={busy} className="btn-primary btn-sm" onFiles={setPhoto} />}
+          <button className="btn-ghost btn-sm" onClick={() => window.print()}>🖨️ Print</button></div>} />
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : !q.data.length ? <div className="card"><Empty title="No ID card for this login" /></div> :
         <div className="grid gap-6 md:grid-cols-2">{q.data.map((c: any) => <IdCardView key={c.kind + c.id} c={c} />)}</div>}
+    </div>
+  )
+}
+
+function StudentPhotos({ section }: { section: string }) {
+  const q = useQuery({ queryKey: ['student-cards', section], queryFn: () => api.get('/api/id-cards/students' + qs({ section_id: section })) })
+  const { can } = useAuth()
+  const toast = useToast()
+  const [busy, setBusy] = useState(0)
+  if (q.isLoading) return <Spinner />
+  if (q.error) return <ErrorBox error={q.error} />
+  const missing = q.data.filter((s: any) => !s.photo).length
+  return (
+    <div className="mt-4">
+      <div className="mb-1 text-xs text-slate-500">{q.data.length} students · {missing ? `${missing} without a photo` : 'all have photos'}</div>
+      <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">{q.data.map((s: any) => (
+        <div key={s.id} className="flex items-center gap-2 py-1.5">
+          <Avatar name={s.name} src={s.photo} size={30} />
+          <div className="min-w-0 flex-1 truncate text-sm">{s.name} <span className="text-xs text-slate-400">· {s.code}</span></div>
+          {can('students:write') && <PickPhotos label={s.photo ? 'Change' : 'Add photo'} busy={busy === s.id} onFiles={async f => {
+            setBusy(s.id)
+            try { const up = await uploadImage(f[0], 'student_photo', 600, ID_ASPECT); await api.put(`/api/profiles/students/${s.id}/photo`, { url: up.url }); toast('success', 'Photo saved'); q.refetch() }
+            catch (e: any) { toast('error', e.message) } finally { setBusy(0) }
+          }} />}
+        </div>))}</div>
     </div>
   )
 }
@@ -513,6 +556,7 @@ export function IdCardsPrint() {
           <Field label="Class"><select className="input" value={section} onChange={e => setSection(e.target.value)}>
             <option value="">Choose a class</option>{(secs.data?.sections || []).map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
           <button className="btn-primary mt-3" disabled={!section} onClick={() => go(`/api/students/id-cards.pdf?section_id=${section}`)}>🪪 Make PDF</button>
+          {section && <StudentPhotos section={section} />}
         </Card>
         <Card title="Staff and management">
           <Field label="Who"><select className="input" value={type} onChange={e => setType(e.target.value)}>
@@ -531,9 +575,9 @@ export function IdCardsPrint() {
               <span className="hidden rounded-full px-2 py-0.5 text-[10px] font-semibold text-white sm:inline" style={{ background: c.band }}>{c.role}</span>
               <button className="btn-ghost btn-sm" onClick={async () => { try { setOpen(await api.get(`/api/id-cards/staff/${c.id}`)) } catch (e: any) { toast('error', e.message) } }}>View</button>
               <button className="btn-ghost btn-sm" onClick={() => go('/api/id-cards/staff.pdf' + (c.user_id ? qs({ users: c.user_id }) : qs({ ids: c.id })))}>Print</button>
-              {c.id > 0 && can('staff:write') && <PickPhotos label={c.photo ? 'Photo ✓' : 'Add photo'} busy={busy === c.id} onFiles={async f => {
+              {can('staff:write') && <PickPhotos label={c.photo ? 'Change photo' : 'Add photo'} busy={busy === c.id} onFiles={async f => {
                 setBusy(c.id)
-                try { const up = await uploadImage(f[0], 'staff', 600); await api.put(`/api/profiles/staff/${c.id}/photo`, { url: up.url }); toast('success', 'Photo saved'); staff.refetch() }
+                try { const up = await uploadImage(f[0], 'staff_photo', 600, ID_ASPECT); await api.put(c.id > 0 ? `/api/profiles/staff/${c.id}/photo` : `/api/profiles/users/${c.user_id}/photo`, { url: up.url }); toast('success', 'Photo saved'); staff.refetch() }
                 catch (e: any) { toast('error', e.message) } finally { setBusy(0) }
               }} />}
             </div>))}

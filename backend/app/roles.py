@@ -11,12 +11,12 @@ ACTIONS = ["read", "write", "approve", "export"]
 ROLES: dict[str, dict] = {
     "super_admin": {"name": "Super Administrator", "permissions": ["*"]},
     "chairman": {"name": "Chairman", "permissions": [
-        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write"]},
+        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve"]},
     "director": {"name": "Founder / Director", "permissions": [
-        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write"]},
+        "*:read", "*:export", "reports:*", "gps:view_all", "notices:write", "events:write", "staff_checkin:approve"]},
     "principal": {"name": "Headmaster / Principal", "permissions": [
         "academics:*", "students:*", "guardians:read", "staff:read", "attendance:*", "staff_attendance:read",
-        "timetable:*", "exams:*", "homework:read", "leave:*", "discipline:*", "notices:*", "events:*",
+        "timetable:*", "exams:*", "staff_checkin:approve", "homework:read", "leave:*", "discipline:*", "notices:*", "events:*",
         "messages:*", "reports:read", "reports:export", "admissions:read", "transport:read", "medical:read"]},
     "accountant": {"name": "Accounts Administrator", "permissions": [
         "fees:*", "finance:*", "payroll:*", "students:read", "guardians:read", "staff:read", "academics:read",
