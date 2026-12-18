@@ -246,6 +246,9 @@ def test_admin_can_add_and_edit_marks_even_after_approval(client, school, db):
     assert sheet["rows"][0]["marks_obtained"] == 18 and sheet["entered"] == 1 and sheet["has_paper"] is True
     opts = client.get(f"/api/exams/marks-options?assessment_id={a['id']}", headers=ah).json()
     assert [(o["section_id"], o["subject_id"], o["entered"]) for o in opts] == [(school["s10"].id, school["math"].id, 1)]
+    # a teacher sees the subjects they teach that have a paper; another teacher whose subject has no paper sees none
+    assert [o["key"] for o in client.get(f"/api/exams/marks-options?assessment_id={a['id']}", headers=th).json()] == [opts[0]["key"]]
+    assert client.get(f"/api/exams/marks-options?assessment_id={a['id']}", headers=login(client, "teacher2")).json() == []
     # changing an approved mark needs a reason
     assert client.post("/api/exams/marks", headers=ah, json=body).status_code == 422
     body["reason"] = "Re-totalled after the paper was approved"

@@ -163,11 +163,10 @@ export function MarksEntry() {
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !can('exams:write') })
   const ex = useQuery({ queryKey: ['assessments-open'], queryFn: () => api.get('/api/exams/assessments?page_size=100'), enabled: can('exams:read') })
   const [aid, setAid] = useState<number | ''>(params.get('aid') ? Number(params.get('aid')) : '')
-  // Office staff see only the classes and subjects that have a paper in the chosen exam, with how many marks are already in.
-  const mo = useQuery({ queryKey: ['marks-options', aid], queryFn: () => api.get('/api/exams/marks-options?assessment_id=' + aid), enabled: can('exams:write') && !!aid })
-  const options = can('exams:write')
-    ? (mo.data || []).map((o: any) => ({ ...o, label: `${o.label}${o.entered ? ` (${o.entered} entered)` : ''}` }))
-    : (t.data?.classes || []).filter((c: any) => c.subject_id).map((c: any) => ({ key: `${c.section_id}-${c.subject_id}`, section_id: c.section_id, subject_id: c.subject_id, label: `${c.section} · ${c.subject}` }))
+  // Everyone sees only the classes and subjects that have a paper in the chosen exam (a teacher: only the ones they teach),
+  // with how many marks are already in. Subjects with no paper, like Art or PE, are left out.
+  const mo = useQuery({ queryKey: ['marks-options', aid], queryFn: () => api.get('/api/exams/marks-options?assessment_id=' + aid), enabled: !!aid })
+  const options = (mo.data || []).map((o: any) => ({ ...o, label: `${o.label}${o.entered ? ` (${o.entered} entered)` : ''}` }))
   const exams = ex.data?.items?.length ? ex.data.items : t.data?.exams_open || []
   const [cls, setCls] = useState(params.get('section_id') && params.get('subject_id') ? `${params.get('section_id')}-${params.get('subject_id')}` : '')
   const pick = options.find((o: any) => o.key === cls)
@@ -187,9 +186,9 @@ export function MarksEntry() {
   return (
     <div>
       <PageHeader title="Marks entry" subtitle={can('exams:write') ? 'Enter or change marks for any class and subject. Every change is kept in the audit history.' : 'Every change is kept in the audit history. After approval, use a correction request.'}
-        actions={<><select className="input w-44" value={aid} onChange={e => { setAid(Number(e.target.value)); if (can('exams:write')) setCls('') }}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
+        actions={<><select className="input w-44" value={aid} onChange={e => { setAid(Number(e.target.value)); setCls('') }}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
           <select className="input w-56" value={cls} onChange={e => setCls(e.target.value)}><option value="">Class & subject</option>{options.map((o: any) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></>} />
-      {!aid || !pick ? <div className="card"><Empty title={aid && can('exams:write') && mo.data && !mo.data.length ? 'This exam has no papers in the exam timetable yet' : 'Choose an exam, class and subject'} /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
+      {!aid || !pick ? <div className="card"><Empty title={aid && mo.data && !mo.data.length ? (can('exams:write') ? 'This exam has no papers in the exam timetable yet' : 'None of the subjects you teach has a paper in this exam') : 'Choose an exam, class and subject'} /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="card">
           <div className="border-b p-3 text-sm">Max marks <b>{q.data.max_marks}</b> · pass <b>{q.data.pass_marks}</b> {q.data.locked && <span className="ml-2"><Badge value="approved" /> locked</span>}
             · <b>{q.data.entered}</b> of {rows.length} entered

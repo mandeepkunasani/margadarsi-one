@@ -50,8 +50,13 @@ def _check_marks_access(db, p, section_id, subject_id):
 
 @router.get("/marks-options", summary="Classes and subjects that have a paper in this exam, with how many marks are in")
 def marks_options(assessment_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    mine = None  # office staff see every class; a teacher sees only the class subjects they teach
     if not p.can("exams:write"):
-        raise HTTPException(403, "Office staff only")
+        st = staff_for(db, p)
+        if not st:
+            raise HTTPException(403, "Not allowed")
+        mine = {(sec_id, sub_id) for sec_id, sub_id in db.execute(select(TeacherAssignment.section_id, TeacherAssignment.subject_id).where(
+            TeacherAssignment.staff_id == st.id, TeacherAssignment.is_archived.is_(False), TeacherAssignment.subject_id.is_not(None)))}
     a = db.get(Assessment, assessment_id)
     if not a:
         raise HTTPException(404, "Exam not found")
@@ -67,6 +72,8 @@ def marks_options(assessment_id: int, db: Session = Depends(get_db), p: Principa
     out = []
     for sec in secs:
         for sid in sorted(by_grade.get(sec.grade_id, ()), key=lambda i: subs.get(i, "")):
+            if mine is not None and (sec.id, sid) not in mine:
+                continue
             out.append({"key": f"{sec.id}-{sid}", "section_id": sec.id, "subject_id": sid, "label": f"{sec.label} · {subs.get(sid, '')}",
                         "entered": counts.get((sec.id, sid), 0)})
     return out
