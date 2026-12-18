@@ -105,7 +105,7 @@ def test_attendance_mark_correct_alert(client, school):
     # parent receives in-app absence notification with honest channel statuses
     ph = login(client, "9000000201")
     n = client.get("/api/comms/notifications", headers=ph).json()["items"][0]
-    assert n["category"] == "attendance" and n["delivery"]["sms"] == "not_configured"
+    assert n["category"] == "attendance" and n["delivery"]["whatsapp"] == "not_configured" and "sms" not in n["delivery"]
     # correction without a reason is refused
     r = client.post("/api/attendance/mark", headers=th, json={"section_id": school["s10"].id, "date": today,
                                                               "records": [{"student_id": school["st1"].id, "status": "late"}]})
@@ -130,6 +130,8 @@ def test_leave_flow(client, school):
     assert client.post("/api/leave", headers=ph, json={"student_id": school["st3"].id, "from_date": str(date.today()), "to_date": str(date.today()),
                                                        "reason": "not mine"}).status_code == 403
     th = login(client, "teacher")  # class teacher of 10-A
+    titles = [n["title"] for n in client.get("/api/comms/notifications", headers=th).json()["items"]]
+    assert any(t.startswith("Leave request:") for t in titles)
     assert client.post(f"/api/leave/{r.json()['id']}/decide", headers=th, json={"status": "approved"}).status_code == 200
     reg = client.get(f"/api/attendance/register?section_id={school['s10'].id}&on={date.today()}", headers=th).json()
     assert next(x for x in reg["rows"] if x["student_id"] == school["st1"].id)["on_leave"]

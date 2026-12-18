@@ -184,5 +184,7 @@ export function navFor(roles: string[]): NavItem[] {
   for (const r of roles) for (const item of NAV[r] || []) if (!seen.has(item.to)) { seen.add(item.to); out.push(item) }
   // Live staff meetings: every staff role and leader, never parents or students.
   if (roles.some(r => r !== 'parent' && r !== 'student')) out.push({ to: '/meeting', label: 'Staff meeting', icon: '🎥', section: 'Communication' })
+  // Every staff member can ask for leave; the headmaster approves it.
+  if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/leave')) out.push({ to: '/leave', label: 'Leave request', icon: '🏖️' })
   return out
 }

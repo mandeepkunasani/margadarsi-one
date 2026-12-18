@@ -90,6 +90,7 @@ export function Home() {
             <p className="mt-4 max-w-lg text-lg text-brand-100">{s.about || 'Quality education from LKG to Class 10 under the Andhra Pradesh State Board.'}</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link to="/apply" className="btn-accent px-5 py-3 text-base">Apply for admission</Link>
+              <Link to="/apply?kind=enquiry" className="btn px-5 py-3 text-base bg-white text-brand-800 hover:bg-brand-50">Admission enquiry</Link>
               <Link to="/login" className="btn px-5 py-3 text-base bg-white/10 text-white hover:bg-white/20">Parent & staff portal</Link>
             </div>
           </div>
@@ -303,7 +304,8 @@ export function Home() {
 
 export function Apply() {
   const site = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
-  const [d, setD] = useState<any>({ kind: 'application' })
+  const [params] = useSearchParams()
+  const [d, setD] = useState<any>({ kind: params.get('kind') === 'enquiry' ? 'enquiry' : 'application' })
   const [done, setDone] = useState<any>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)

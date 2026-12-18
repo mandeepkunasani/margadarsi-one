@@ -22,7 +22,7 @@ log = logging.getLogger("margadarsi")
 
 async def background_jobs():
     """GPS offline detection every 30 s; location-retention purge once a day."""
-    from .services.gps import check_offline, purge_old_locations
+    from .services.gps import check_late, check_offline, purge_old_locations
     last_purge = 0.0
     while True:
         await asyncio.sleep(30)
@@ -31,6 +31,7 @@ async def background_jobs():
             try:
                 loop = asyncio.get_running_loop()
                 await asyncio.to_thread(check_offline, db, loop)
+                await asyncio.to_thread(check_late, db, loop)
                 if time.time() - last_purge > 86400:
                     n = await asyncio.to_thread(purge_old_locations, db)
                     last_purge = time.time()

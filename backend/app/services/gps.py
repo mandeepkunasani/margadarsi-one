@@ -190,3 +190,36 @@ def planned_trip_km(db: Session, route: TransportRoute) -> float:
 
 def route_km(points: list[VehicleLocation]) -> float:
     return round(sum(haversine(a.latitude, a.longitude, b.latitude, b.longitude) for a, b in zip(points, points[1:])) / 1000, 2)
+
+
+def check_late(db: Session, loop=None, now: datetime | None = None) -> int:
+    """Late-bus alert: a planned trip that hasn't started N minutes after its first stop time tells the route's parents
+    and the transport manager once. Off until the 'late_bus_alert_minutes' setting is above 0."""
+    from zoneinfo import ZoneInfo
+    mins = int(_setting(db, "late_bus_alert_minutes", 0) or 0)
+    if mins <= 0:
+        return 0
+    local = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
+    n = 0
+    for trip in db.scalars(select(TransportTrip).where(TransportTrip.trip_date == local.date(), TransportTrip.status == "planned")):
+        if db.scalar(select(TransportAlert.id).where(TransportAlert.trip_id == trip.id, TransportAlert.kind == "delay")):
+            continue
+        route = db.get(TransportRoute, trip.route_id)
+        times = [(rs.pickup_time if trip.direction == "pickup" else rs.drop_time) for rs in route.stops]
+        times = [t for t in times if t]
+        if not times:
+            continue
+        due = datetime.combine(local.date(), min(times), tzinfo=local.tzinfo) + timedelta(minutes=mins)
+        if local < due:
+            continue
+        v = db.get(Vehicle, trip.vehicle_id)
+        msg = f"Route {route.route_number} {'pickup' if trip.direction == 'pickup' else 'drop'} has not started yet. We will update you when it moves."
+        db.add(TransportAlert(vehicle_id=trip.vehicle_id, trip_id=trip.id, kind="delay", severity="medium", message=msg))
+        notify(db, guardians_for_stop(db, route.id, None, trip.direction), f"Bus running late: Route {route.route_number}", msg, "transport",
+               channels=("whatsapp",), loop=loop)
+        notify(db, staff_with_roles(db, ["transport_manager"]), f"Late: {v.bus_code if v else ''} (Route {route.route_number})", msg,
+               "transport_alert", channels=(), loop=loop)
+        db.flush()
+        n += 1
+    db.commit()
+    return n

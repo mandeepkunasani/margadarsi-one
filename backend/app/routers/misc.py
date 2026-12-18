@@ -826,6 +826,13 @@ def apply(body: EnquiryIn, request: Request, db: Session = Depends(get_db)):
                              status="submitted")
     a.application_no = next_number(db, AdmissionApplication, AdmissionApplication.application_no, f"APP{date.today().year}-", 4)
     db.add(a)
+    db.flush()
+    # Lands in Admissions > Applications; the office and headmaster get a portal notification.
+    from ..services.gps import staff_with_roles
+    from ..services.notify import notify as _notify
+    _notify(db, staff_with_roles(db, ["super_admin", "admissions", "receptionist", "principal"]),
+            f"New admission {body.kind}: {body.student_name[:60]}", f"Parent {body.guardian_name[:60]}, {body.guardian_phone}. {a.application_no}",
+            "admissions", link="/admissions/applications", channels=())
     db.commit()
     return {"ok": True, "application_no": a.application_no,
             "message": "Thank you. Keep this application number. You can check the status with it and your phone number."}

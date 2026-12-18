@@ -27,7 +27,7 @@ function ChildSelector() {
   const { childId, setChildId, children } = useChild()
   if (children.length < 2) return null
   return (
-    <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Choose child">
+    <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("Choose child")}>
       {children.map(c => <button key={c.id} role="tab" aria-selected={c.id === childId} onClick={() => setChildId(c.id)}
         className={`rounded-full px-4 py-1.5 text-sm font-medium ${c.id === childId ? 'bg-brand-700 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200'}`}>{c.name} · {c.section_label}</button>)}
     </div>
@@ -52,19 +52,19 @@ function Overview({ d }: { d: any }) {
         <div><div className="text-xl font-semibold">{s.full_name}</div><div className="text-sm text-slate-500">{s.section_label} · Roll {s.roll_number ?? '—'} · Adm. {s.admission_number}</div></div>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Today" value={d.attendance.today ? <Badge value={d.attendance.today} /> : 'Not marked'} icon="✔️" />
-        <Stat label="Attendance (90 days)" value={d.attendance.percentage != null ? d.attendance.percentage + '%' : '—'} icon="📈" tone={d.attendance.percentage != null && d.attendance.percentage < 75 ? 'red' : 'green'} />
-        <Stat label="Homework due" value={d.homework_due.filter((h: any) => !h.submitted).length} icon="📒" />
-        {d.fees && <Stat label="Fees due" value={inr(d.fees.outstanding)} icon="💰" tone={d.fees.outstanding > 0 ? 'red' : 'green'} />}
+        <Stat label={t("Today")} value={d.attendance.today ? <Badge value={d.attendance.today} /> : 'Not marked'} icon="✔️" />
+        <Stat label={t("Attendance (90 days)")} value={d.attendance.percentage != null ? d.attendance.percentage + '%' : '—'} icon="📈" tone={d.attendance.percentage != null && d.attendance.percentage < 75 ? 'red' : 'green'} />
+        <Stat label={t("Homework due")} value={d.homework_due.filter((h: any) => !h.submitted).length} icon="📒" />
+        {d.fees && <Stat label={t("Fees due")} value={inr(d.fees.outstanding)} icon="💰" tone={d.fees.outstanding > 0 ? 'red' : 'green'} />}
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Results" actions={<Link className="btn-ghost btn-sm" to="results">All report cards</Link>}>
-          {d.results.length ? <SimpleTable rows={d.results} columns={[{ key: 'exam', label: 'Exam' }, { key: 'percentage', label: '%' }, { key: 'grade', label: 'Grade' }, { key: 'result', label: 'Result', render: r => <Badge value={r.result} /> }]} />
+        <Card title={t("Results")} actions={<Link className="btn-ghost btn-sm" to="results">All report cards</Link>}>
+          {d.results.length ? <SimpleTable rows={d.results} columns={[{ key: 'exam', label: t('Exam') }, { key: 'percentage', label: '%' }, { key: 'grade', label: t('Grade') }, { key: 'result', label: t('Result'), render: r => <Badge value={r.result} /> }]} />
             : <p className="text-sm text-slate-500">No results published yet.</p>}
         </Card>
-        <Card title="Homework due">{d.homework_due.length ? <ul className="divide-y">{d.homework_due.map((h: any) => <li key={h.id} className="flex justify-between py-2 text-sm"><span>{h.title}</span><span>{fmtDate(h.due_date)} {h.submitted ? '✓' : ''}</span></li>)}</ul> : <p className="text-sm text-slate-500">Nothing due.</p>}</Card>
+        <Card title={t("Homework due")}>{d.homework_due.length ? <ul className="divide-y">{d.homework_due.map((h: any) => <li key={h.id} className="flex justify-between py-2 text-sm"><span>{h.title}</span><span>{fmtDate(h.due_date)} {h.submitted ? '✓' : ''}</span></li>)}</ul> : <p className="text-sm text-slate-500">Nothing due.</p>}</Card>
       </div>
-      {d.library.length > 0 && <Card title="Library books">{d.library.map((l: any, i: number) => <div key={i} className="text-sm">{l.title} — due {fmtDate(l.due_date)} {l.overdue && <Badge value="late" />}</div>)}</Card>}
+      {d.library.length > 0 && <Card title={t("Library books")}>{d.library.map((l: any, i: number) => <div key={i} className="text-sm">{l.title} — due {fmtDate(l.due_date)} {l.overdue && <Badge value="late" />}</div>)}</Card>}
     </div>
   )
 }
@@ -76,7 +76,7 @@ export function ParentHome() {
     <div>
       <PageHeader title={t('My children')} />
       <ChildSelector />
-      {!children.length ? <div className="card"><Empty title="No children linked yet" hint="The school links your account to your child after verification. Contact the office if this looks wrong." /></div>
+      {!children.length ? <div className="card"><Empty title={t("No children linked yet")} hint={t("The school links your account to your child after verification. Contact the office if this looks wrong.")} /></div>
         : q.error ? <ErrorBox error={q.error} /> : !q.data ? <Spinner /> : <Overview d={q.data} />}
     </div>
   )
@@ -101,9 +101,9 @@ function AttendanceView({ id }: { id: number }) {
   if (q.isLoading) return <Spinner />
   const s = q.data.summary
   return <>
-    <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5"><Stat label="Attendance" value={s.percentage != null ? s.percentage + '%' : '—'} /><Stat label={t('Present')} value={s.present || 0} tone="green" />
-      <Stat label={t('Absent')} value={s.absent || 0} tone="red" /><Stat label="Late" value={s.late || 0} tone="amber" /><Stat label="Leave" value={s.leave || 0} /></div>
-    <div className="card"><SimpleTable rows={q.data.records} empty="No attendance recorded in the last 60 days" columns={[{ key: 'date', label: 'Date', render: r => fmtDate(r.date) }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'remarks', label: 'Remarks' }]} /></div>
+    <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5"><Stat label={t("Attendance")} value={s.percentage != null ? s.percentage + '%' : '—'} /><Stat label={t('Present')} value={s.present || 0} tone="green" />
+      <Stat label={t('Absent')} value={s.absent || 0} tone="red" /><Stat label={t("Late")} value={s.late || 0} tone="amber" /><Stat label={t("Leave")} value={s.leave || 0} /></div>
+    <div className="card"><SimpleTable rows={q.data.records} empty={t("No attendance recorded in the last 60 days")} columns={[{ key: 'date', label: t('Date'), render: r => fmtDate(r.date) }, { key: 'status', label: t('Status'), render: r => <Badge value={r.status} /> }, { key: 'remarks', label: t('Remarks') }]} /></div>
   </>
 }
 
@@ -113,10 +113,10 @@ export function ChildResults() {
 function ResultsView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['cards', 'student', id], queryFn: () => api.get(`/api/exams/report-cards?student_id=${id}`) })
   if (q.isLoading) return <Spinner />
-  if (!q.data.length) return <div className="card"><Empty title="No published report cards yet" hint="Report cards appear here once the headmaster publishes results." /></div>
+  if (!q.data.length) return <div className="card"><Empty title={t("No published report cards yet")} hint={t("Report cards appear here once the headmaster publishes results.")} /></div>
   return <div className="space-y-4">{q.data.map((c: any) => (
     <Card key={c.id} title={`${c.exam} — ${c.percentage}% · Grade ${c.overall_grade}${c.rank ? ` · Rank ${c.rank}` : ''}`} actions={<button className="btn-ghost btn-sm" onClick={() => download(`/api/exams/report-cards/${c.id}/pdf`, undefined, true)}>Download PDF</button>}>
-      <SimpleTable rows={c.subjects} columns={[{ key: 'subject', label: 'Subject' }, { key: 'obtained', label: 'Marks', render: r => r.absent ? 'AB' : `${r.obtained}/${r.max}` }, { key: 'grade', label: 'Grade' }, { key: 'result', label: '', render: r => <Badge value={r.result} /> }]} />
+      <SimpleTable rows={c.subjects} columns={[{ key: 'subject', label: t('Subject') }, { key: 'obtained', label: t('Marks'), render: r => r.absent ? 'AB' : `${r.obtained}/${r.max}` }, { key: 'grade', label: t('Grade') }, { key: 'result', label: '', render: r => <Badge value={r.result} /> }]} />
       {(c.teacher_remarks || c.principal_remarks) && <div className="mt-3 text-sm">{c.teacher_remarks && <p><b>Class teacher:</b> {c.teacher_remarks}</p>}{c.principal_remarks && <p><b>Headmaster:</b> {c.principal_remarks}</p>}</div>}
     </Card>))}</div>
 }
@@ -152,24 +152,24 @@ function FeesView({ id }: { id: number }) {
   }
   if (q.isLoading) return <Spinner />
   return <>
-    <div className="mb-4 grid gap-3 md:grid-cols-3"><Stat label="Outstanding" value={inr(q.data.outstanding)} tone={q.data.outstanding > 0 ? 'red' : 'green'} icon="💰" />
-      <Stat label="Online payment" value={online.data?.enabled ? 'Available' : upi.data?.enabled ? 'Pay by UPI' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : upi.data?.enabled ? `School UPI ID: ${upi.data.vpa}` : 'Cash / UPI / bank transfer at the office'} /></div>
-    <Card title="Invoices"><SimpleTable rows={q.data.invoices} columns={[{ key: 'invoice_no', label: 'Invoice' }, { key: 'title', label: 'Title' }, { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) },
-      { key: 'net_amount', label: 'Amount', render: r => inr(r.net_amount) }, { key: 'balance', label: 'Balance', render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
-      { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>Pay online</button> },
-      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => setUpiInv(r)}>Pay by UPI</button> }]} /></Card>
+    <div className="mb-4 grid gap-3 md:grid-cols-3"><Stat label={t("Outstanding")} value={inr(q.data.outstanding)} tone={q.data.outstanding > 0 ? 'red' : 'green'} icon="💰" />
+      <Stat label={t("Online payment")} value={online.data?.enabled ? 'Available' : upi.data?.enabled ? 'Pay by UPI' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : upi.data?.enabled ? `School UPI ID: ${upi.data.vpa}` : 'Cash / UPI / bank transfer at the office'} /></div>
+    <Card title={t("Invoices")}><SimpleTable rows={q.data.invoices} columns={[{ key: 'invoice_no', label: t('Invoice') }, { key: 'title', label: t('Title') }, { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) },
+      { key: 'net_amount', label: t('Amount'), render: r => inr(r.net_amount) }, { key: 'balance', label: t('Balance'), render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
+      { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>{t('Pay online')}</button> },
+      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => setUpiInv(r)}>{t('Pay by UPI')}</button> }]} /></Card>
     {upiInv && <Modal open title={`Pay ${inr(upiInv.balance)} by UPI`} onClose={() => setUpiInv(null)}>
       <ol className="list-decimal space-y-2 pl-5 text-sm">
         <li>Pay <b>{inr(upiInv.balance)}</b> to the school's UPI ID <b>{upi.data.vpa}</b> ({upi.data.payee}) from any UPI app.
-          <a className="btn-accent btn-sm ml-2 inline-block" href={upiLink(upiInv)}>Open UPI app</a></li>
+          <a className="btn-accent btn-sm ml-2 inline-block" href={upiLink(upiInv)}>{t('Open UPI app')}</a></li>
         <li>Copy the 12-digit UPI reference (UTR) from the app after paying.</li>
         <li>Enter it below and press Send. The office checks it against the school's account and then issues your receipt.</li>
       </ol>
-      <Field label="UPI reference (UTR)"><input className="input" value={utr} onChange={e => setUtr(e.target.value)} placeholder="e.g. 4321 5678 9012" /></Field>
-      <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6} onClick={sendUtr}>Send</button></div>
+      <Field label={t("UPI reference (UTR)")}><input className="input" value={utr} onChange={e => setUtr(e.target.value)} placeholder="e.g. 4321 5678 9012" /></Field>
+      <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6} onClick={sendUtr}>{t('Send')}</button></div>
     </Modal>}
-    <Card className="mt-4" title="Receipts"><SimpleTable rows={q.data.payments} empty="No payments yet" columns={[{ key: 'paid_on', label: 'Date', render: r => fmtDate(r.paid_on) }, { key: 'amount', label: 'Amount', render: r => inr(r.amount) }, { key: 'method', label: 'Method' },
-      { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'receipt_no', label: 'Receipt', render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no} ⬇</button> : '—' }]} /></Card>
+    <Card className="mt-4" title={t("Receipts")}><SimpleTable rows={q.data.payments} empty={t("No payments yet")} columns={[{ key: 'paid_on', label: t('Date'), render: r => fmtDate(r.paid_on) }, { key: 'amount', label: t('Amount'), render: r => inr(r.amount) }, { key: 'method', label: t('Method') },
+      { key: 'status', label: t('Status'), render: r => <Badge value={r.status} /> }, { key: 'receipt_no', label: t('Receipt'), render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no} ⬇</button> : '—' }]} /></Card>
   </>
 }
 
@@ -181,7 +181,7 @@ function HomeworkView({ id, canSubmit }: { id: number; canSubmit: boolean }) {
   const [sub, setSub] = useState<any>(null)
   const toast = useToast()
   if (q.isLoading) return <Spinner />
-  if (!q.data.length) return <div className="card"><Empty title="No homework" /></div>
+  if (!q.data.length) return <div className="card"><Empty title={t("No homework")} /></div>
   return <div className="space-y-3">{q.data.map((h: any) => {
     const mine = h.my_submission
     return (
@@ -202,8 +202,8 @@ function HomeworkView({ id, canSubmit }: { id: number; canSubmit: boolean }) {
         e.preventDefault(); const fd = new FormData(e.currentTarget)
         try { await api.post(`/api/homework/${sub.id}/submit`, fd); toast('success', 'Submitted'); setSub(null); q.refetch() } catch (er: any) { toast('error', er.message) }
       }}>
-        <Field label="Answer / notes"><textarea name="text" className="input" rows={4} /></Field>
-        <Field label="Attach file (photo of work, PDF…)"><input type="file" name="file" /></Field>
+        <Field label={t("Answer / notes")}><textarea name="text" className="input" rows={4} /></Field>
+        <Field label={t("Attach file (photo of work, PDF…)")}><input type="file" name="file" /></Field>
         <button className="btn-primary w-full">Submit</button>
       </form>
     </Modal>
@@ -216,7 +216,7 @@ export function ChildTimetable() {
 function ChildTT({ id }: { id: number }) {
   const p = useQuery({ queryKey: ['profile', id], queryFn: () => api.get(`/api/students/${id}/profile`) })
   const q = useQuery({ queryKey: ['tt-sec', p.data?.section_id], queryFn: () => api.get(`/api/academics/timetable-grid?section_id=${p.data.section_id}`), enabled: !!p.data?.section_id })
-  return q.isLoading || p.isLoading ? <Spinner /> : q.data ? <TimetableTable data={q.data} /> : <Empty title="No timetable" />
+  return q.isLoading || p.isLoading ? <Spinner /> : q.data ? <TimetableTable data={q.data} /> : <Empty title={t("No timetable")} />
 }
 
 export function ChildLibrary() {
@@ -224,13 +224,13 @@ export function ChildLibrary() {
 }
 function LibView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['loans', id], queryFn: () => api.get(`/api/library/loans?student_id=${id}`) })
-  return q.isLoading ? <Spinner /> : <div className="card"><SimpleTable rows={q.data} empty="No books borrowed" columns={[{ key: 'book_title', label: 'Book' }, { key: 'issue_date', label: 'Issued', render: r => fmtDate(r.issue_date) },
-    { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) }, { key: 'status', label: 'Status', render: r => <>{<Badge value={r.status} />} {r.overdue && <Badge value="late" />}</> }, { key: 'fine', label: 'Fine', render: r => Number(r.fine) ? inr(r.fine) : '—' }]} /></div>
+  return q.isLoading ? <Spinner /> : <div className="card"><SimpleTable rows={q.data} empty={t("No books borrowed")} columns={[{ key: 'book_title', label: t('Book') }, { key: 'issue_date', label: t('Issued'), render: r => fmtDate(r.issue_date) },
+    { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) }, { key: 'status', label: t('Status'), render: r => <>{<Badge value={r.status} />} {r.overdue && <Badge value="late" />}</> }, { key: 'fine', label: t('Fine'), render: r => Number(r.fine) ? inr(r.fine) : '—' }]} /></div>
 }
 
 export function ChildBus() {
   const { id, isParent } = useSubject()
-  return <div><PageHeader title={t('Live bus')} subtitle="You can see only the bus assigned to your child, and only while it is on a trip." />{isParent && <ChildSelector />}{id ? <MyBus studentId={isParent ? id : undefined} /> : <Spinner />}</div>
+  return <div><PageHeader title={t('Live bus')} subtitle={t("You can see only the bus assigned to your child, and only while it is on a trip.")} />{isParent && <ChildSelector />}{id ? <MyBus studentId={isParent ? id : undefined} /> : <Spinner />}</div>
 }
 
 // ── Communication ──
@@ -253,32 +253,32 @@ export function Messages() {
   const studentOpts = hasRole('parent') ? children.map(c => [c.id, c.name]) : (myStudents.data || []).map((s: any) => [s.id, s.name])
   return (
     <div>
-      <PageHeader title={t('Messages')} subtitle="Parent–teacher conversations about a child." actions={(hasRole('parent') || hasRole('teacher') || hasRole('principal')) && <button className="btn-primary" onClick={() => setCompose(true)}>+ New message</button>} />
+      <PageHeader title={t('Messages')} subtitle={t("Parent–teacher conversations about a child.")} actions={(hasRole('parent') || hasRole('teacher') || hasRole('principal')) && <button className="btn-primary" onClick={() => setCompose(true)}>+ New message</button>} />
       <div className="grid gap-4 md:grid-cols-3">
-        <div className="card divide-y">{list.isLoading ? <Spinner /> : !list.data.length ? <Empty title="No conversations" /> : list.data.map((m: any) => (
+        <div className="card divide-y">{list.isLoading ? <Spinner /> : !list.data.length ? <Empty title={t("No conversations")} /> : list.data.map((m: any) => (
           <button key={m.id} className={`block w-full p-3 text-left ${open === m.id ? 'bg-brand-50' : 'hover:bg-slate-50'}`} onClick={() => setOpen(m.id)}>
             <div className="flex justify-between"><b className="text-sm">{m.subject}</b>{m.unread > 0 && <span className="rounded-full bg-saffron-500 px-2 text-xs text-white">{m.unread}</span>}</div>
             <div className="text-xs text-slate-500">{m.participants.join(', ')}{m.student_name && ` · re ${m.student_name}`}</div>
             <div className="truncate text-xs text-slate-400">{m.last}</div>
           </button>))}</div>
-        <div className="card md:col-span-2">{!open ? <Empty title="Select a conversation" /> : thread.isLoading ? <Spinner /> : <div className="flex h-[60vh] flex-col">
+        <div className="card md:col-span-2">{!open ? <Empty title={t("Select a conversation")} /> : thread.isLoading ? <Spinner /> : <div className="flex h-[60vh] flex-col">
           <div className="border-b p-3 font-semibold">{thread.data.subject}</div>
           <div className="flex-1 space-y-2 overflow-y-auto p-3">{thread.data.replies.map((r: any) => (
             <div key={r.id} className={`max-w-[80%] rounded-xl p-3 text-sm ${r.mine ? 'ml-auto bg-brand-700 text-white' : 'bg-slate-100'}`}>
               <div className="whitespace-pre-line">{r.body}</div><div className={`mt-1 text-[10px] ${r.mine ? 'text-brand-200' : 'text-slate-400'}`}>{r.sender_name} · {fmtDateTime(r.created_at)}{r.mine && (r.seen_by_others ? ' · seen ✓✓' : ' · sent ✓')}</div></div>))}</div>
           <form className="flex gap-2 border-t p-3" onSubmit={async e => { e.preventDefault(); if (!reply.trim()) return; await api.post(`/api/comms/threads/${open}/reply`, { body: reply }); setReply(''); thread.refetch(); list.refetch() }}>
-            <input className="input" value={reply} onChange={e => setReply(e.target.value)} placeholder="Write a reply…" /><button className="btn-primary">Send</button></form>
+            <input className="input" value={reply} onChange={e => setReply(e.target.value)} placeholder="Write a reply…" /><button className="btn-primary">{t('Send')}</button></form>
         </div>}</div>
       </div>
-      <Modal open={compose} title="New message" onClose={() => setCompose(false)}>
+      <Modal open={compose} title={t("New message")} onClose={() => setCompose(false)}>
         <div className="space-y-3">
-          <Field label="About student"><select className="input" value={d.student_id || ''} onChange={e => setD({ ...d, student_id: Number(e.target.value), to: undefined })}><option value="">—</option>{studentOpts.map(([v, l]: any) => <option key={v} value={v}>{l}</option>)}</select></Field>
-          <Field label="To"><select className="input" value={d.to || ''} onChange={e => setD({ ...d, to: Number(e.target.value) })}><option value="">—</option>{(contacts.data || []).map((c: any) => <option key={`${c.user_id}-${c.role}`} value={c.user_id}>{c.name} ({c.role})</option>)}</select></Field>
-          <Field label="Subject"><input className="input" value={d.subject || ''} onChange={e => setD({ ...d, subject: e.target.value })} /></Field>
-          <Field label="Message"><textarea className="input" rows={4} value={d.body || ''} onChange={e => setD({ ...d, body: e.target.value })} /></Field>
+          <Field label={t("About student")}><select className="input" value={d.student_id || ''} onChange={e => setD({ ...d, student_id: Number(e.target.value), to: undefined })}><option value="">—</option>{studentOpts.map(([v, l]: any) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          <Field label={t("To")}><select className="input" value={d.to || ''} onChange={e => setD({ ...d, to: Number(e.target.value) })}><option value="">—</option>{(contacts.data || []).map((c: any) => <option key={`${c.user_id}-${c.role}`} value={c.user_id}>{c.name} ({c.role})</option>)}</select></Field>
+          <Field label={t("Subject")}><input className="input" value={d.subject || ''} onChange={e => setD({ ...d, subject: e.target.value })} /></Field>
+          <Field label={t("Message")}><textarea className="input" rows={4} value={d.body || ''} onChange={e => setD({ ...d, body: e.target.value })} /></Field>
           <button className="btn-primary w-full" disabled={!d.to || !d.subject || !d.body} onClick={async () => {
             try { const m = await api.post('/api/comms/threads', { subject: d.subject, body: d.body, student_id: d.student_id || null, to_user_ids: [d.to] }); setCompose(false); setD({}); list.refetch(); setOpen(m.id) } catch (e: any) { toast('error', e.message) }
-          }}>Send</button>
+          }}>{t('Send')}</button>
         </div>
       </Modal>
     </div>
@@ -287,7 +287,7 @@ export function Messages() {
 
 export function MyNotices() {
   const q = useQuery({ queryKey: ['my-notices'], queryFn: () => api.get('/api/comms/my-notices') })
-  return <div><PageHeader title={t('Notices')} />{q.isLoading ? <Spinner /> : !q.data.length ? <div className="card"><Empty title="No notices" /></div> : <div className="space-y-3">{q.data.map((n: any) => (
+  return <div><PageHeader title={t('Notices')} />{q.isLoading ? <Spinner /> : !q.data.length ? <div className="card"><Empty title={t("No notices")} /></div> : <div className="space-y-3">{q.data.map((n: any) => (
     <div key={n.id} className={`card p-4 ${n.kind === 'emergency' ? 'border-red-300 bg-red-50' : ''}`} onMouseEnter={() => !n.read && api.post(`/api/comms/notices/${n.id}/read`).catch(() => {})}>
       <div className="flex items-center gap-2"><Badge value={n.kind} />{!n.read && <span className="text-xs font-semibold text-saffron-600">NEW</span>}<span className="ml-auto text-xs text-slate-400">{fmtDate(n.created_at)}</span></div>
       <h3 className="mt-1 font-semibold">{n.title}</h3><p className="mt-1 whitespace-pre-line text-sm text-slate-600">{n.body}</p>
@@ -298,13 +298,13 @@ export function MyNotices() {
 export function Notifications() {
   const q = useQuery({ queryKey: ['notifications'], queryFn: () => api.get('/api/comms/notifications') })
   return <div><PageHeader title={t('Notifications')} actions={<button className="btn-ghost" onClick={async () => { await api.post('/api/comms/notifications/read-all'); q.refetch() }}>Mark all read</button>} />
-    <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data.items} columns={[{ key: 'created_at', label: 'When', render: r => fmtDateTime(r.created_at) }, { key: 'category', label: 'Type', render: r => <Badge value={r.category} /> },
-      { key: 'title', label: 'Notification', render: r => <div className={r.read_at ? '' : 'font-semibold'}>{r.title}<div className="text-xs font-normal text-slate-500">{r.body}</div></div> },
-      { key: 'delivery', label: 'Delivery', render: r => <div className="flex flex-wrap gap-1">{Object.entries(r.delivery || {}).map(([k, v]) => <span key={k} className="text-[11px]">{k}: <Badge value={String(v).startsWith('failed') ? 'failed' : String(v)} /></span>)}</div> }]} />}</div></div>
+    <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data.items} columns={[{ key: 'created_at', label: t('When'), render: r => fmtDateTime(r.created_at) }, { key: 'category', label: t('Type'), render: r => <Badge value={r.category} /> },
+      { key: 'title', label: t('Notification'), render: r => <div className={r.read_at ? '' : 'font-semibold'}>{r.title}<div className="text-xs font-normal text-slate-500">{r.body}</div></div> },
+      { key: 'delivery', label: t('Delivery'), render: r => <div className="flex flex-wrap gap-1">{Object.entries(r.delivery || {}).map(([k, v]) => <span key={k} className="text-[11px]">{k}: <Badge value={String(v).startsWith('failed') ? 'failed' : String(v)} /></span>)}</div> }]} />}</div></div>
 }
 
 export function CalendarPage() {
   const q = useQuery({ queryKey: ['calendar'], queryFn: () => api.get('/api/academics/calendar') })
-  return <div><PageHeader title={t('Calendar')} /><div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty="No events" columns={[{ key: 'start_date', label: 'From', render: r => fmtDate(r.start_date) }, { key: 'end_date', label: 'To', render: r => fmtDate(r.end_date) },
-    { key: 'kind', label: 'Type', render: r => <Badge value={r.kind} /> }, { key: 'title', label: 'Event' }, { key: 'description', label: 'Details' }]} />}</div></div>
+  return <div><PageHeader title={t('Calendar')} /><div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty={t("No events")} columns={[{ key: 'start_date', label: t('From'), render: r => fmtDate(r.start_date) }, { key: 'end_date', label: t('To'), render: r => fmtDate(r.end_date) },
+    { key: 'kind', label: t('Type'), render: r => <Badge value={r.kind} /> }, { key: 'title', label: t('Event') }, { key: 'description', label: t('Details') }]} />}</div></div>
 }

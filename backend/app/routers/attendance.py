@@ -12,7 +12,7 @@ from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, guardian_for,
                     parent_student_ids, require, staff_for, teacher_section_ids, to_dict)
 from ..models import (Attendance, DisciplineRecord, Guardian, LeaveRequest, Section, Staff, StaffAttendance, Student,
-                      StudentGuardian)
+                      StudentGuardian, TeacherAssignment)
 from ..services.notify import notify
 
 router = APIRouter(prefix="/api/attendance", tags=["attendance"])
@@ -100,7 +100,7 @@ def mark(body: BulkIn, request: Request, db: Session = Depends(get_db), p: Princ
             s = db.get(Student, sid)
             notify(db, guardian_user_ids(db, sid), f"Absence: {s.first_name} on {body.date.strftime('%d-%m-%Y')}",
                    f"{s.full_name} was marked absent today. Please contact the class teacher if this is unexpected.", "attendance",
-                   loop=getattr(request.app.state, "loop", None))
+                   channels=("whatsapp",), loop=getattr(request.app.state, "loop", None))
     audit(db, p, "mark", "attendance", body.section_id, after={"date": body.date.isoformat(), "created": created, "corrected": corrected},
           request=request)
     db.commit()
@@ -249,6 +249,24 @@ def apply_leave(body: LeaveIn, request: Request, db: Session = Depends(get_db), 
         lr.staff_id = st.id
     db.add(lr)
     db.flush()
+    # The headmaster decides; a student's class teacher is told too. Portal notifications only.
+    from ..services.gps import staff_with_roles
+    who = set(staff_with_roles(db, ["principal"]))
+    if lr.student_id:
+        s = db.get(Student, lr.student_id)
+        sec = db.get(Section, s.section_id) if s and s.section_id else None
+        ct_ids = {sec.class_teacher_id} if sec and sec.class_teacher_id else set()
+        if sec:
+            ct_ids |= set(db.scalars(select(TeacherAssignment.staff_id).where(TeacherAssignment.section_id == sec.id,
+                                                                            TeacherAssignment.is_class_teacher.is_(True),
+                                                                            TeacherAssignment.is_archived.is_(False))))
+        who |= {u for u in db.scalars(select(Staff.user_id).where(Staff.id.in_(ct_ids))) if u}
+        title = f"Leave request: {s.full_name if s else 'student'} ({sec.label if sec else ''})"
+    else:
+        st = db.get(Staff, lr.staff_id)
+        title = f"Leave request: {st.full_name if st else 'staff'} ({st.designation if st else ''})"
+    who.discard(p.id)
+    notify(db, who, title, f"{lr.from_date:%d-%m-%Y} to {lr.to_date:%d-%m-%Y}: {lr.reason[:200]}", "leave", link="/leave", channels=())
     audit(db, p, "create", "leave_requests", lr.id, request=request)
     db.commit()
     return to_dict(lr)
@@ -311,7 +329,7 @@ def decide(leave_id: int, body: DecideIn, request: Request, db: Session = Depend
                 db.add(StaffAttendance(staff_id=lr.staff_id, date=d, status="leave", remarks=lr.leave_type))
             d += timedelta(days=1)
     notify(db, [lr.requester_user_id], f"Leave {body.status}", f"Your leave request {lr.from_date:%d-%m-%Y} to {lr.to_date:%d-%m-%Y} was {body.status}. {body.note}",
-           "leave", loop=getattr(request.app.state, "loop", None))
+           "leave", link="/leave", channels=("whatsapp",), loop=getattr(request.app.state, "loop", None))
     audit(db, p, body.status, "leave_requests", lr.id, reason=body.note, request=request)
     db.commit()
     return to_dict(lr)

@@ -175,3 +175,25 @@ def test_bus_running_totals_build_up_from_zero(client, school, db):
     rep = client.get(f"/api/transport/reports/fleet?start={d0}&end={date.today()}", headers=h).json()
     b = [x for x in rep if x["bus_code"] == bus.bus_code][0]
     assert b["completed_trips"] == 4 and abs(b["km"] - 4 * per_run) < 0.5
+
+
+def test_late_bus_alert_only_when_switched_on(client, school):
+    from app.db import SessionLocal
+    from app.models import SystemSetting, TransportTrip
+    from app.services.gps import check_late
+    login(client, "driver")
+    client.get("/api/transport/driver/today", headers=login(client, "driver"))  # makes today's trips
+    db = SessionLocal()
+    from datetime import date, time
+    from zoneinfo import ZoneInfo
+    late = datetime.combine(date.today(), time(23, 0), tzinfo=ZoneInfo("Asia/Kolkata"))  # well past every stop time today
+    assert check_late(db, now=late) == 0  # off by default
+    db.add(SystemSetting(key="late_bus_alert_minutes", value=15)); db.commit()
+    trips = db.query(TransportTrip).filter(TransportTrip.status == "planned").count()
+    n = check_late(db, now=late)
+    assert n >= 1 or trips == 0
+    assert check_late(db, now=late) == 0  # once per trip
+    db.close()
+    if n:
+        titles = [x["title"] for x in client.get("/api/comms/notifications", headers=login(client, "9000000201")).json()["items"]]
+        assert any(t.startswith("Bus running late") for t in titles)
