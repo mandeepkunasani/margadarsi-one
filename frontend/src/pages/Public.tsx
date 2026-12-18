@@ -5,7 +5,7 @@ import { api, fmtDate } from '../api'
 import { useAuth } from '../auth'
 import { Logo } from '../components/Layout'
 import { Field, Spinner } from '../components/ui'
-import { LEADERSHIP, SCHOOL_NAME, SCHOOL_PHONE, telHref } from '../schoolContacts'
+import { LEADERSHIP, MESSAGES, SCHOOL_NAME, SCHOOL_PHONE, telHref } from '../schoolContacts'
 
 function PublicShell({ children }: { children: React.ReactNode }) {
   return (
@@ -92,9 +92,24 @@ export function Home() {
         </div>
       </section>
       {q.isLoading && <Spinner />}
-      <section id="about" className="mx-auto grid max-w-6xl gap-8 px-4 py-14 md:grid-cols-2">
-        <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Headmaster’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.principal_message || 'Message from the Headmaster will appear here (edit it in School profile).'}</p></div>
-        <div className="card p-6"><h2 className="text-lg font-semibold text-brand-800">Founder / Director’s message</h2><p className="mt-3 whitespace-pre-line text-slate-600">{s.director_message || 'Message from the Director will appear here (edit it in School profile).'}</p></div>
+      <section id="about" className="mx-auto max-w-6xl px-4 py-14">
+        <h2 className="text-2xl font-semibold text-brand-800">Welcome to {SCHOOL_NAME}</h2>
+        <div className="mt-6 grid gap-6 md:grid-cols-3">
+          {MESSAGES.map(m => {
+            const text = (m.key === 'headmaster' && s.principal_message) || (m.key === 'chairman' && s.director_message) || m.text
+            return (
+              <figure key={m.key} className="card flex flex-col p-6">
+                <div className="text-4xl leading-none text-saffron-500">“</div>
+                <h3 className="text-lg font-semibold text-brand-800">{m.title}</h3>
+                <blockquote className="mt-3 flex-1 whitespace-pre-line text-sm leading-relaxed text-slate-600">{text}</blockquote>
+                <figcaption className="mt-5 flex items-center gap-3 border-t border-slate-100 pt-4">
+                  {m.photo ? <img src={m.photo} alt={m.from} className="h-12 w-12 rounded-full object-cover ring-2 ring-brand-100" />
+                    : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-100 text-lg font-semibold text-brand-800">{m.from.charAt(0)}</div>}
+                  <div><b className="text-brand-900">{m.from}</b><div className="text-xs text-slate-500">{m.role}</div></div>
+                </figcaption>
+              </figure>)
+          })}
+        </div>
       </section>
       <section id="leadership" className="mx-auto max-w-6xl px-4 pb-14">
         <h2 className="text-2xl font-semibold text-brand-800">Our leadership</h2>

@@ -12,3 +12,21 @@ export const LEADERSHIP: Contact[] = [
 
 /** tel: link for a phone number as written on the page. */
 export const telHref = (phone: string) => 'tel:' + phone.replace(/[^\d+]/g, '')
+
+export type Message = { key: string; title: string; from: string; role: string; photo?: string; text: string }
+
+/** Welcome messages shown on the website. Edit the wording here or set the Headmaster's and Founder's text in School profile. */
+export const MESSAGES: Message[] = [
+  {
+    key: 'chairman', title: 'From our Chairman & Founder', from: 'K.V. Suguna Kumar', role: 'Chairman & Founder', photo: '/chairman-founder.jpg',
+    text: 'Margadarsi High School was started with one hope: that every child in Bantumilli and the villages around it can learn well close to home. We want our students to grow up confident, kind and curious, with strong roots in Telugu and the skills the world asks for today, from science and computers to coding. Thank you to every parent who trusts us with their child.',
+  },
+  {
+    key: 'headmaster', title: 'From our Headmaster', from: 'Rajababu', role: 'Headmaster',
+    text: 'Every school day at Margadarsi begins together at morning assembly. From there, our teachers give each class a planned timetable, regular unit tests and steady attention, so no child is left behind. Classes 9 and 10 stay for extra study each evening as they prepare for their board exams. I invite parents to follow their child’s homework, marks and bus in our school app, and to speak with us any time.',
+  },
+  {
+    key: 'directors', title: 'From our Directors', from: 'K.L.S. Charan and K. Shilpa', role: 'Directors',
+    text: 'We want Margadarsi to be a school where learning and safety go hand in hand. Buses reach the villages around Bantumilli with a driver and an attendant on board, and parents can track their child’s bus live. Our school app keeps families close to everyday school life. We are always glad to hear from parents about how we can do better.',
+  },
+]
