@@ -470,6 +470,8 @@ def _fee_head(name: str) -> str:
         return "Transport fees"
     if "uniform" in n or "t-shirt" in n or "tshirt" in n:
         return "Uniform fees"
+    if "book" in n:
+        return "Books fees"
     return "School fees (term, tuition and other)"
 
 

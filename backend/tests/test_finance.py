@@ -167,3 +167,10 @@ def test_concession_added_later_updates_open_dues(client, school):
     assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 7500
     client.delete(f"/api/fees/concessions/{c['id']}", headers=h)
     assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 8000
+
+
+def test_fee_head_books():
+    from app.routers.finance import _fee_head
+    assert _fee_head("Books (textbooks and notebooks)") == "Books fees"
+    assert _fee_head("House T-shirt") == "Uniform fees"
+    assert _fee_head("Bus fee") == "Transport fees"
