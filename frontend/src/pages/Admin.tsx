@@ -220,6 +220,7 @@ export function LibraryDesk() {
     <div>
       <PageHeader title="Library circulation" actions={<button className="btn-primary" onClick={() => setIssue({ days: 14 })}>Issue book</button>} />
       <LibraryScan onIssue={sid => setIssue({ days: 14, student_id: sid })} />
+      <BookSearch onIssue={acc => setIssue({ days: 14, accession_no: acc })} />
       {sum.data && <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5"><Stat label="Titles" value={sum.data.titles} /><Stat label="Copies" value={sum.data.copies} /><Stat label="Issued" value={sum.data.issued} tone="brand" />
         <Stat label="Overdue" value={sum.data.overdue} tone={sum.data.overdue ? 'red' : 'slate'} /><Stat label="Fines pending" value={`₹${sum.data.fines_pending}`} tone="amber" /></div>}
       <div className="card">
@@ -235,11 +236,48 @@ export function LibraryDesk() {
             {Number(r.fine) > 0 && !r.fine_paid && <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/fine-paid`, 'Fine paid')}>Fine paid</button>}</div> }]} />}
       </div>
       <Modal open={!!issue} title="Issue book" onClose={() => setIssue(null)}>
-        <RecordForm fields={[{ name: 'book_id', label: 'Book', type: 'ref', ref: refs.book, required: true }, { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student }, { name: 'staff_id', label: '…or staff', type: 'ref', ref: refs.staff }, { name: 'days', label: 'Loan days', type: 'number' }]}
+        <RecordForm fields={[{ name: 'book_id', label: 'Book', type: 'ref', ref: refs.book }, { name: 'accession_no', label: '…or accession number (MHS-00001)' }, { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student }, { name: 'staff_id', label: '…or staff', type: 'ref', ref: refs.staff }, { name: 'days', label: 'Loan days', type: 'number' }]}
           initial={issue || { days: 14 }} submitText="Issue" onSubmit={async d => { await api.post('/api/library/issue', d); toast('success', 'Issued'); setIssue(null); loans.refetch(); sum.refetch() }} />
       </Modal>
     </div>
   )
+}
+
+export function BookSearch({ onIssue }: { onIssue?: (accession: string) => void }) {
+  const [q, setQ] = useState('')
+  const [cat, setCat] = useState('')
+  const [avail, setAvail] = useState(false)
+  const [open, setOpen] = useState<number | null>(null)
+  const r = useQuery({ queryKey: ['book-search', q, cat, avail], queryFn: () => api.get('/api/library/search' + qs({ q, category: cat || undefined, available_only: avail || undefined, limit: 40 })) })
+  return (
+    <div className="card mb-4 p-3">
+      <div className="mb-2 font-semibold">Find a book</div>
+      <div className="flex flex-wrap gap-2">
+        <input className="input min-w-0 flex-1" placeholder="Title, author, category or accession number" value={q} onChange={e => setQ(e.target.value)} />
+        <select className="input w-full sm:w-56" value={cat} onChange={e => setCat(e.target.value)}><option value="">All categories</option>{r.data?.categories?.map((c: string) => <option key={c} value={c}>{c}</option>)}</select>
+        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={avail} onChange={e => setAvail(e.target.checked)} /> Available now</label>
+      </div>
+      {r.isLoading ? <Spinner /> : <>
+        <div className="mt-2 text-xs text-slate-500">{r.data?.total ?? 0} titles found{r.data?.total > 40 ? ', showing the first 40' : ''}</div>
+        <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-700">
+          {r.data?.items?.map((b: any) => <li key={b.id} className="py-2">
+            <button className="flex w-full items-start justify-between gap-2 text-left" onClick={() => setOpen(open === b.id ? null : b.id)}>
+              <span><span className="font-medium">{b.title}</span><span className="block text-xs text-slate-500">{b.author} · {b.category}{b.shelf ? ` · Shelf ${b.shelf}` : ''}</span></span>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${b.available_copies > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>{b.available_copies > 0 ? `${b.available_copies} of ${b.total_copies} in` : 'All out'}</span>
+            </button>
+            {open === b.id && <div className="mt-2 space-y-1">{b.copies.length ? b.copies.map((c: any) => <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 px-2 py-1 text-sm dark:bg-slate-800">
+              <span className="font-mono">{c.accession_no}</span>
+              <span>{c.status === 'issued' ? (c.borrower ? <>With <b>{c.borrower}</b>{c.borrower_class ? ` (${c.borrower_class})` : ''}, due {fmtDate(c.due_date)}{c.overdue ? <span className="text-red-600"> late</span> : ''}</> : 'Issued') : c.status === 'lost' ? 'Lost' : 'On the shelf'}</span>
+              {onIssue && c.status === 'available' && <button className="btn-primary btn-sm" onClick={() => onIssue(c.accession_no)}>Issue</button>}
+            </div>) : <div className="text-sm text-slate-500">Copies get their accession numbers the first time one is issued.</div>}</div>}
+          </li>)}
+        </ul></>}
+    </div>
+  )
+}
+
+export function BookSearchPage() {
+  return <div className="max-w-3xl"><PageHeader title="Library books" subtitle="Search the school library and see whether a copy is on the shelf." /><BookSearch /></div>
 }
 
 export function InventoryPage() {

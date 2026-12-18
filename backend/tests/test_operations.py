@@ -116,3 +116,25 @@ def test_bulk_staff_import(client, school, db):
     hr = login(client, "hr")
     assert client.post("/api/hr/staff/import", headers=hr, files={"file": ("s.csv", good, "text/csv")}, data={"create_logins": "true"}).status_code == 403
     assert client.get("/api/hr/staff/import/template", headers=hr).text.startswith("employee_id,")
+
+
+def test_library_copies_and_search(client, school, db):
+    from app.seeddata.library import _catalogue, seed_library
+    assert len(_catalogue()) >= 2000
+    from tests.conftest import login
+    h = login(client, "admin")
+    b = client.post("/api/library/books", headers=h, json={"title": "Concepts of Physics, Part 1", "author": "H. C. Verma", "total_copies": 2, "available_copies": 2}).json()
+    l1 = client.post("/api/library/issue", headers=h, json={"book_id": b["id"], "student_id": school["st1"].id}).json()
+    assert l1["accession_no"].startswith("MHS-")
+    r = client.get("/api/library/search", headers=h, params={"q": l1["accession_no"]}).json()
+    assert r["total"] == 1
+    cps = r["items"][0]["copies"]
+    assert len(cps) == 2 and sum(1 for c in cps if c["status"] == "issued") == 1
+    assert any(c.get("borrower") for c in cps)
+    other = next(c for c in cps if c["status"] == "available")
+    l2 = client.post("/api/library/issue", headers=h, json={"accession_no": other["accession_no"], "staff_id": None, "student_id": school["st1"].id})
+    assert l2.status_code == 200, l2.text
+    assert client.post("/api/library/issue", headers=h, json={"accession_no": other["accession_no"], "student_id": school["st1"].id}).status_code == 409
+    client.post(f"/api/library/loans/{l2.json()['id']}/return", headers=h)
+    r = client.get("/api/library/search", headers=h, params={"q": "Verma"}).json()
+    assert r["items"][0]["available_copies"] == 1

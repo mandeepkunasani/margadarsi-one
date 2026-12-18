@@ -3,7 +3,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from ..crud import crud_router
@@ -161,14 +161,28 @@ def workload(db: Session = Depends(get_db), p: Principal = Depends(require("acad
     return sorted(out, key=lambda r: -r["periods_per_week"])
 
 
-@router.get("/calendar", summary="School calendar for any signed-in user")
+@router.get("/calendar", summary="School calendar for any signed-in user: holidays, events, PTMs and exams")
 def calendar(start: date | None = None, end: date | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..models import Assessment
     stmt = select(CalendarEvent).where(CalendarEvent.is_archived.is_(False))
     if start:
         stmt = stmt.where(CalendarEvent.end_date >= start)
     if end:
         stmt = stmt.where(CalendarEvent.start_date <= end)
-    return [to_dict(e) for e in db.scalars(stmt.order_by(CalendarEvent.start_date))]
+    out = [to_dict(e) for e in db.scalars(stmt.order_by(CalendarEvent.start_date))]
+    grades = {g.id: g.name for g in db.scalars(select(Grade))}
+    ast = select(Assessment).where(Assessment.is_archived.is_(False), Assessment.start_date.is_not(None))
+    if start:
+        ast = ast.where(func.coalesce(Assessment.end_date, Assessment.start_date) >= start)
+    if end:
+        ast = ast.where(Assessment.start_date <= end)
+    for a in db.scalars(ast):
+        names = [grades.get(g, "") for g in (a.grade_ids or [])]
+        who = "All classes" if not names or len(names) >= len(grades) else ", ".join(n for n in names if n)
+        out.append({"id": f"exam-{a.id}", "title": a.name, "description": who, "start_date": a.start_date.isoformat(),
+                    "end_date": (a.end_date or a.start_date).isoformat(), "kind": "exam", "is_public": True, "from_exams": True})
+    out.sort(key=lambda r: (r["start_date"], r["kind"] != "holiday"))
+    return out
 
 
 def working_days(db: Session, start: date, end: date) -> int:

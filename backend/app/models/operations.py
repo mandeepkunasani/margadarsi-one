@@ -371,6 +371,15 @@ class LibraryLoan(Entity):
     fine: Mapped[Decimal] = mapped_column(Money, default=0)
     fine_paid: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(15), default="issued", index=True)  # issued|returned|lost
+    copy_id: Mapped[int | None] = mapped_column(ForeignKey("book_copies.id"), nullable=True, index=True)
+
+
+class BookCopy(Entity):
+    """One physical copy of a book, with its own accession number."""
+    __tablename__ = "book_copies"
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"), index=True)
+    accession_no: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(15), default="available", index=True)  # available|issued|lost
 
 
 # ───────────────────────── Inventory ─────────────────────────

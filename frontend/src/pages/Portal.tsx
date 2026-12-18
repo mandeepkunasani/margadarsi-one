@@ -216,7 +216,8 @@ function HomeworkView({ id, canSubmit }: { id: number; canSubmit: boolean }) {
         try { await api.post(`/api/homework/${sub.id}/submit`, fd); toast('success', 'Submitted'); setSub(null); q.refetch() } catch (er: any) { toast('error', er.message) }
       }}>
         <Field label={t("Answer / notes")}><textarea name="text" className="input" rows={4} /></Field>
-        <Field label={t("Attach file (photo of work, PDF…)")}><input type="file" name="file" /></Field>
+        <Field label={t("Photo of your work, or a PDF")}><input type="file" name="file" accept="image/*,application/pdf" className="block w-full text-sm" /></Field>
+        <p className="text-xs text-slate-500">On a phone, choose Take Photo to snap the page.</p>
         <button className="btn-primary w-full">Submit</button>
       </form>
     </Modal>
@@ -316,8 +317,85 @@ export function Notifications() {
       { key: 'delivery', label: t('Delivery'), render: r => <div className="flex flex-wrap gap-1">{Object.entries(r.delivery || {}).map(([k, v]) => <span key={k} className="text-[11px]">{k}: <Badge value={String(v).startsWith('failed') ? 'failed' : String(v)} /></span>)}</div> }]} />}</div></div>
 }
 
+const KIND_STYLE: Record<string, { label: string; dot: string; chip: string }> = {
+  holiday: { label: 'Holiday', dot: 'bg-red-500', chip: 'bg-red-100 text-red-800' },
+  exam: { label: 'Exam', dot: 'bg-violet-500', chip: 'bg-violet-100 text-violet-800' },
+  ptm: { label: 'Parent-teacher meeting', dot: 'bg-amber-500', chip: 'bg-amber-100 text-amber-800' },
+  event: { label: 'School event', dot: 'bg-emerald-500', chip: 'bg-emerald-100 text-emerald-800' },
+  working_day: { label: 'Working day', dot: 'bg-slate-400', chip: 'bg-slate-100 text-slate-700' },
+}
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 export function CalendarPage() {
+  const { user } = useAuth()
+  const toast = useToast()
+  const now = new Date()
+  const [month, setMonth] = useState(new Date(now.getFullYear(), now.getMonth(), 1))
+  const [kind, setKind] = useState('')
+  const [pick, setPick] = useState<string | null>(null)
+  const [adding, setAdding] = useState<any>(null)
   const q = useQuery({ queryKey: ['calendar'], queryFn: () => api.get('/api/academics/calendar') })
-  return <div><PageHeader title={t('Calendar')} /><div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty={t("No events")} columns={[{ key: 'start_date', label: t('From'), render: r => fmtDate(r.start_date) }, { key: 'end_date', label: t('To'), render: r => fmtDate(r.end_date) },
-    { key: 'kind', label: t('Type'), render: r => <Badge value={r.kind} /> }, { key: 'title', label: t('Event') }, { key: 'description', label: t('Details') }]} />}</div></div>
+  const canEdit = user?.roles.some((r: string) => ['super_admin', 'chairman', 'director', 'principal'].includes(r))
+  const all: any[] = (q.data || []).filter((e: any) => !kind || e.kind === kind)
+  const on = (day: string) => all.filter(e => e.start_date <= day && e.end_date >= day)
+  const first = new Date(month)
+  const lead = (first.getDay() + 6) % 7  // Monday first
+  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
+  const cells: (string | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => ymd(new Date(month.getFullYear(), month.getMonth(), i + 1)))]
+  const mStart = ymd(first), mEnd = ymd(new Date(month.getFullYear(), month.getMonth(), days))
+  const list = pick ? on(pick) : all.filter(e => e.end_date >= mStart && e.start_date <= mEnd)
+  const today = ymd(now)
+  return <div className="max-w-4xl">
+    <PageHeader title={t('Calendar')} subtitle="Holidays, exams, parent-teacher meetings and school events"
+      actions={canEdit ? <button className="btn-primary" onClick={() => setAdding({ kind: 'event', start_date: pick || today, end_date: pick || today, is_public: true })}>Add event</button> : undefined} />
+    <div className="mb-3 flex flex-wrap gap-2">
+      <button className={`rounded-full px-3 py-1 text-xs ${!kind ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setKind('')}>All</button>
+      {Object.entries(KIND_STYLE).filter(([k]) => k !== 'working_day').map(([k, v]) => <button key={k} className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs ${kind === k ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-700'}`} onClick={() => setKind(kind === k ? '' : k)}><span className={`h-2 w-2 rounded-full ${v.dot}`} />{v.label}</button>)}
+    </div>
+    <div className="card p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <button className="btn-ghost btn-sm" onClick={() => { setPick(null); setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1)) }}>‹ Prev</button>
+        <div className="font-semibold">{month.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</div>
+        <button className="btn-ghost btn-sm" onClick={() => { setPick(null); setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1)) }}>Next ›</button>
+      </div>
+      {q.isLoading ? <Spinner /> : <div className="grid grid-cols-7 gap-1 text-center text-xs">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} className="py-1 font-medium text-slate-500">{d}</div>)}
+        {cells.map((d, i) => {
+          if (!d) return <div key={i} />
+          const ev = on(d), sun = new Date(d).getDay() === 0, hol = ev.some(e => e.kind === 'holiday')
+          return <button key={d} onClick={() => setPick(pick === d ? null : d)} className={`flex min-h-[3rem] flex-col items-center rounded p-1 ${pick === d ? 'ring-2 ring-brand-500' : ''} ${d === today ? 'bg-brand-50 font-bold dark:bg-slate-700' : ''} ${hol || sun ? 'text-red-600' : ''}`}>
+            <span>{Number(d.slice(8))}</span>
+            <span className="mt-1 flex flex-wrap justify-center gap-0.5">{[...new Set(ev.map(e => e.kind))].map(k => <span key={k} className={`h-1.5 w-1.5 rounded-full ${KIND_STYLE[k]?.dot || 'bg-slate-400'}`} />)}</span>
+          </button>
+        })}
+      </div>}
+    </div>
+    <div className="mt-3 card">
+      <div className="border-b p-3 text-sm font-semibold">{pick ? fmtDate(pick) : 'This month'}</div>
+      {list.length ? <ul className="divide-y divide-slate-100 dark:divide-slate-700">{list.map(e => <li key={e.id} className="flex items-start justify-between gap-2 p-3">
+        <div><div className="font-medium">{e.title}</div><div className="text-xs text-slate-500">{fmtDate(e.start_date)}{e.end_date !== e.start_date ? ` to ${fmtDate(e.end_date)}` : ''}{e.description ? ` · ${e.description}` : ''}</div></div>
+        <div className="flex shrink-0 items-center gap-2"><span className={`rounded-full px-2 py-0.5 text-xs ${KIND_STYLE[e.kind]?.chip || ''}`}>{KIND_STYLE[e.kind]?.label || e.kind}</span>
+          {canEdit && !e.from_exams && <button className="text-xs text-brand-600" onClick={() => setAdding(e)}>Edit</button>}</div>
+      </li>)}</ul> : <Empty title="Nothing on the calendar" />}
+    </div>
+    <Modal open={!!adding} title={adding?.id ? 'Edit event' : 'Add event'} onClose={() => setAdding(null)}>
+      {adding && <form className="space-y-3" onSubmit={async e => {
+        e.preventDefault()
+        try {
+          const body = { title: adding.title, description: adding.description || '', kind: adding.kind, start_date: adding.start_date, end_date: adding.end_date || adding.start_date, is_public: !!adding.is_public }
+          if (adding.id) await api.patch(`/api/academics/events/${adding.id}`, body); else await api.post('/api/academics/events', body)
+          toast('success', 'Saved'); setAdding(null); q.refetch()
+        } catch (er: any) { toast('error', er.message) }
+      }}>
+        <Field label="Title"><input className="input" required value={adding.title || ''} onChange={e => setAdding({ ...adding, title: e.target.value })} /></Field>
+        <Field label="Type"><select className="input" value={adding.kind} onChange={e => setAdding({ ...adding, kind: e.target.value })}>{Object.entries(KIND_STYLE).filter(([k]) => k !== 'exam').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
+        <div className="grid grid-cols-2 gap-2"><Field label="From"><input type="date" className="input" required value={adding.start_date} onChange={e => setAdding({ ...adding, start_date: e.target.value })} /></Field>
+          <Field label="To"><input type="date" className="input" value={adding.end_date} onChange={e => setAdding({ ...adding, end_date: e.target.value })} /></Field></div>
+        <Field label="Details"><textarea className="input" rows={2} value={adding.description || ''} onChange={e => setAdding({ ...adding, description: e.target.value })} /></Field>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!adding.is_public} onChange={e => setAdding({ ...adding, is_public: e.target.checked })} /> Show on the school website</label>
+        <div className="flex gap-2"><button className="btn-primary flex-1">Save</button>
+          {adding.id && <button type="button" className="btn-ghost text-red-600" onClick={async () => { await api.del(`/api/academics/events/${adding.id}`); setAdding(null); q.refetch() }}>Remove</button>}</div>
+      </form>}
+    </Modal>
+  </div>
 }

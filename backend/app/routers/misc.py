@@ -13,7 +13,7 @@ from ..crud import crud_router
 from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, guardian_for, parent_student_ids,
                     require, staff_for, student_for, teacher_section_ids, to_dict, class_teacher_section_ids)
-from ..models import (AcademicYear, AdmissionApplication, AssetMaintenance, Book, CalendarEvent, GalleryItem, Grade, Guardian,
+from ..models import (AcademicYear, AdmissionApplication, AssetMaintenance, Book, BookCopy, CalendarEvent, GalleryItem, Grade, Guardian,
                       InventoryItem, LibraryLoan, Message, MessageReply, Notification, SchoolNotice, SchoolProfile, Section,
                       Staff, StockMovement, Student, StudentGuardian, Subject, Supplier, SystemSetting, TeacherAssignment, User, Vehicle)
 from ..services.infra import limiter, next_number, save_upload, sign_key, verify_signed
@@ -28,15 +28,71 @@ def _loan_ser(db, l: LibraryLoan):
     b = db.get(Book, l.book_id)
     who = db.get(Student, l.student_id).full_name if l.student_id else (db.get(Staff, l.staff_id).full_name if l.staff_id else "")
     overdue = l.status == "issued" and l.due_date < date.today()
-    return {"book_title": b.title if b else "", "borrower": who, "overdue": overdue,
+    cp = db.get(BookCopy, l.copy_id) if l.copy_id else None
+    return {"book_title": b.title if b else "", "borrower": who, "overdue": overdue, "accession_no": cp.accession_no if cp else "",
             "overdue_days": (date.today() - l.due_date).days if overdue else 0}
 
 
 FINE_PER_DAY = Decimal("1.00")
 
 
+def _ensure_copies(db, b: Book) -> None:
+    """Give a book one copy row per copy it counts, each with the next accession number."""
+    have = db.scalar(select(func.count()).select_from(BookCopy).where(BookCopy.book_id == b.id)) or 0
+    need = max(0, (b.total_copies or 0) - have)
+    if not need:
+        return
+    nums = [int(a[4:]) for (a,) in db.execute(select(BookCopy.accession_no).where(BookCopy.accession_no.like("MHS-%"))) if a[4:].isdigit()]
+    n = max(nums, default=0) + 1
+    issued = db.scalar(select(func.count()).select_from(LibraryLoan).where(LibraryLoan.book_id == b.id, LibraryLoan.status == "issued",
+                                                                         LibraryLoan.copy_id.is_(None))) or 0
+    for i in range(need):
+        db.add(BookCopy(book_id=b.id, accession_no=f"MHS-{n + i:05d}", status="issued" if i < issued else "available"))
+    db.flush()
+
+
+@library.get("/search", summary="Search books by title, author, category or accession number, with each copy and who has it")
+def search_books(q: str = "", category: str = "", available_only: bool = False, limit: int = 50,
+                 db: Session = Depends(get_db), p: Principal = Depends(current)):
+    staff_view = p.can("library:read")
+    stmt = select(Book).where(Book.is_archived.is_(False))
+    q = q.strip()
+    if q:
+        like = f"%{q}%"
+        acc = select(BookCopy.book_id).where(BookCopy.accession_no.ilike(like))
+        stmt = stmt.where(or_(Book.title.ilike(like), Book.author.ilike(like), Book.category.ilike(like),
+                              Book.publisher.ilike(like), Book.isbn.ilike(like), Book.id.in_(acc)))
+    if category:
+        stmt = stmt.where(Book.category == category)
+    if available_only:
+        stmt = stmt.where(Book.available_copies > 0)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = db.scalars(stmt.order_by(Book.title).limit(max(1, min(limit, 200)))).all()
+    ids = [b.id for b in rows]
+    copies: dict[int, list] = {}
+    if ids:
+        open_loans = {l.copy_id: l for l in db.scalars(select(LibraryLoan).where(LibraryLoan.status == "issued", LibraryLoan.book_id.in_(ids)))}
+        for c in db.scalars(select(BookCopy).where(BookCopy.book_id.in_(ids), BookCopy.is_archived.is_(False)).order_by(BookCopy.accession_no)):
+            l = open_loans.get(c.id)
+            row = {"id": c.id, "accession_no": c.accession_no, "status": c.status}
+            if staff_view and l:
+                who = db.get(Student, l.student_id) if l.student_id else None
+                st = db.get(Staff, l.staff_id) if l.staff_id else None
+                sec = db.get(Section, who.section_id) if who and who.section_id else None
+                row.update({"borrower": who.full_name if who else (st.full_name if st else ""),
+                            "borrower_class": (f"{db.get(Grade, sec.grade_id).name} {sec.name}" if sec else ("Staff" if st else "")),
+                            "due_date": l.due_date.isoformat(), "overdue": l.due_date < date.today(), "loan_id": l.id})
+            copies.setdefault(c.book_id, []).append(row)
+    cats = [c for (c,) in db.execute(select(Book.category).where(Book.is_archived.is_(False)).distinct().order_by(Book.category))]
+    return {"total": total, "categories": cats, "items": [
+        {"id": b.id, "title": b.title, "author": b.author, "publisher": b.publisher, "category": b.category,
+         "language": b.language, "shelf": b.shelf, "total_copies": b.total_copies, "available_copies": b.available_copies,
+         "copies": copies.get(b.id, [])} for b in rows]}
+
+
 class IssueIn(BaseModel):
-    book_id: int
+    book_id: int | None = None
+    accession_no: str | None = Field(default=None, max_length=20)
     student_id: int | None = None
     staff_id: int | None = None
     days: int = Field(default=14, ge=1, le=60)
@@ -44,20 +100,36 @@ class IssueIn(BaseModel):
 
 @library.post("/issue")
 def issue(body: IssueIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+    cp = None
+    if body.accession_no:
+        cp = db.scalar(select(BookCopy).where(BookCopy.accession_no == body.accession_no.strip().upper(), BookCopy.is_archived.is_(False)))
+        if not cp:
+            raise HTTPException(404, "No copy has that accession number")
+        if cp.status != "available":
+            raise HTTPException(409, f"Copy {cp.accession_no} is already {cp.status}")
+        body.book_id = cp.book_id
+    if not body.book_id:
+        raise HTTPException(422, "Choose a book or type its accession number")
     b = db.get(Book, body.book_id)
     if not b or b.is_archived:
         raise HTTPException(404, "Book not found")
     if (body.student_id is None) == (body.staff_id is None):
         raise HTTPException(422, "Choose either a student or a staff member")
-    if b.available_copies < 1:
+    if not cp:
+        _ensure_copies(db, b)
+        cp = db.scalar(select(BookCopy).where(BookCopy.book_id == b.id, BookCopy.status == "available",
+                                              BookCopy.is_archived.is_(False)).order_by(BookCopy.accession_no))
+    if b.available_copies < 1 and not cp:
         raise HTTPException(409, "No copies available")
     open_loans = db.scalar(select(func.count()).select_from(LibraryLoan).where(
         LibraryLoan.status == "issued", LibraryLoan.student_id == body.student_id if body.student_id else LibraryLoan.staff_id == body.staff_id))
     if open_loans >= 3:
         raise HTTPException(409, "Borrower already has 3 books")
     l = LibraryLoan(book_id=b.id, student_id=body.student_id, staff_id=body.staff_id, issue_date=date.today(),
-                    due_date=date.today() + timedelta(days=body.days))
-    b.available_copies -= 1
+                    due_date=date.today() + timedelta(days=body.days), copy_id=cp.id if cp else None)
+    if cp:
+        cp.status = "issued"
+    b.available_copies = max(0, b.available_copies - 1)
     db.add(l)
     db.flush()
     audit(db, p, "issue", "library_loans", l.id, request=request)
@@ -74,10 +146,13 @@ def return_book(lid: int, request: Request, lost: bool = False, db: Session = De
     l.fine = FINE_PER_DAY * late
     l.return_date, l.status = date.today(), "lost" if lost else "returned"
     b = db.get(Book, l.book_id)
+    cp = db.get(BookCopy, l.copy_id) if l.copy_id else None
+    if cp:
+        cp.status = "lost" if lost else "available"
     if lost:
         b.total_copies = max(0, b.total_copies - 1)
     else:
-        b.available_copies += 1
+        b.available_copies = min(b.total_copies, b.available_copies + 1)
     audit(db, p, l.status, "library_loans", l.id, after={"fine": float(l.fine)}, request=request)
     db.commit()
     return to_dict(l, extra=_loan_ser(db, l))
