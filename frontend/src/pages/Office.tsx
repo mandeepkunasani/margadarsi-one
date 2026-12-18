@@ -1,0 +1,249 @@
+// Office tools: substitute teachers, certificates, exam hall tickets and seating, gate passes and visitors.
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { api, download, fmtDate, today } from '../api'
+import { useAuth } from '../auth'
+import ResourcePage, { RecordForm } from '../components/ResourcePage'
+import { Badge, Card, Empty, ErrorBox, Modal, PageHeader, SimpleTable, Spinner, Stat, Tabs, useConfirm, useToast } from '../components/ui'
+import { refs } from '../resources'
+import type { ResourceDef } from '../components/ResourcePage'
+import { useStructure } from './Academic'
+
+// ───────── substitute teachers ─────────
+export function SubstitutesPage() {
+  const { can } = useAuth()
+  const manage = can('timetable:write')
+  const [d, setD] = useState(today())
+  const q = useQuery({ queryKey: ['subs', d], queryFn: () => api.get(`/api/office/substitutes?on_date=${d}`) })
+  const [absent, setAbsent] = useState('')
+  const toast = useToast()
+  const confirm = useConfirm()
+  const run = async (fn: () => Promise<any>, msg: string) => { try { await fn(); toast('success', msg); q.refetch() } catch (e: any) { toast('error', e.message) } }
+  const data = q.data
+  return (
+    <div>
+      <PageHeader title="Substitute teachers" subtitle="When a teacher is away, pick a free teacher for each of their periods. The substitute sees it in their portal." />
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="text-sm">Day<input type="date" className="input mt-1" value={d} onChange={e => setD(e.target.value || today())} /></label>
+        {manage && data && <div className="flex items-end gap-2">
+          <label className="text-sm">Teacher away today<select className="input mt-1 w-56" value={absent} onChange={e => setAbsent(e.target.value)}>
+            <option value="">Choose a teacher</option>{data.teachers.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          <button className="btn-ghost" disabled={!absent} onClick={() => run(() => api.post('/api/office/substitutes/absent', { staff_id: Number(absent), on_date: d }), 'Marked away')}>Mark away</button>
+        </div>}
+      </div>
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : <>
+        <div className="mb-4 grid grid-cols-3 gap-3 md:w-1/2"><Stat label="Teachers away" value={data.absent.length} /><Stat label="Periods covered" value={data.covered} tone="brand" /><Stat label="Still to cover" value={data.uncovered} tone={data.uncovered ? 'red' : 'slate'} /></div>
+        {data.absent.length === 0 ? <Empty title={`No teacher is away on ${data.day}`} /> : data.absent.map((a: any) => (
+          <Card key={a.staff_id} title={`${a.name} · ${a.reason}`} className="mb-4">
+            {a.periods.length === 0 ? <div className="text-sm text-slate-500">No periods in the timetable that day.</div> :
+              <SimpleTable rows={a.periods} columns={[{ key: 'period', label: 'Period', render: r => `${r.period} · ${r.start}–${r.end}` }, { key: 'section', label: 'Class' }, { key: 'subject', label: 'Subject' },
+                { key: 'x', label: 'Substitute', render: r => r.assigned ? <div className="flex items-center gap-2"><span className="font-medium text-emerald-700">✓ {r.assigned.name}</span>
+                  {manage && <button className="btn-ghost btn-sm" onClick={async () => { if (await confirm({ title: 'Remove substitute', message: `Take ${r.assigned.name} off this period?` })) run(() => api.del(`/api/office/substitutes/${r.assigned.id}`), 'Removed') }}>Remove</button>}</div>
+                  : manage ? (r.free.length ? <select className="input w-64" defaultValue="" onChange={e => e.target.value && run(() => api.post('/api/office/substitutes', { on_date: d, period_id: r.period_id, section_id: r.section_id, substitute_staff_id: Number(e.target.value) }), 'Substitute confirmed')}>
+                    <option value="">Pick a free teacher</option>{r.free.map((f: any) => <option key={f.staff_id} value={f.staff_id}>{f.name} · {f.periods_today} periods today{f.fit ? ` · ${f.fit}` : ''}</option>)}</select>
+                    : <span className="text-sm text-red-600">No teacher is free this period</span>) : <span className="text-sm text-amber-700">Not covered yet</span> }]} />}
+          </Card>))}
+      </>}
+    </div>
+  )
+}
+
+export function MySubstitutions() {
+  const q = useQuery({ queryKey: ['my-subs'], queryFn: () => api.get('/api/office/substitutes/mine') })
+  return (
+    <div>
+      <PageHeader title="My substitute classes" subtitle="Classes the headmaster asked you to take for a teacher who is away." />
+      {q.isLoading ? <Spinner /> : !q.data?.length ? <Empty title="No substitute classes coming up" /> :
+        <div className="card"><SimpleTable rows={q.data} columns={[{ key: 'date', label: 'Day', render: r => `${r.day}, ${fmtDate(r.date)}` }, { key: 'period', label: 'Period', render: r => `${r.period} · ${r.start}–${r.end}` },
+          { key: 'section', label: 'Class' }, { key: 'subject', label: 'Subject' }, { key: 'for', label: 'For' }, { key: 'note', label: 'Note' }]} /></div>}
+    </div>
+  )
+}
+
+// ───────── certificates ─────────
+const KIND: [string, string][] = [['bonafide', 'Bonafide certificate'], ['study', 'Study certificate'], ['transfer', 'Transfer certificate (TC)']]
+
+export function CertificatesPage() {
+  const { can } = useAuth()
+  const [tab, setTab] = useState('list')
+  const [kind, setKind] = useState('')
+  const [search, setSearch] = useState('')
+  const q = useQuery({ queryKey: ['certs', kind, search], queryFn: () => api.get(`/api/office/certificates?kind=${kind}&q=${encodeURIComponent(search)}`) })
+  const [issue, setIssue] = useState<string | null>(null)
+  const [revoke, setRevoke] = useState<any>(null)
+  const toast = useToast()
+  const print = (c: any) => download(`/api/office/certificates/${c.id}/pdf`, `${c.serial_no.replace(/\//g, '-')}.pdf`, true)
+  return (
+    <div>
+      <PageHeader title="Certificates" subtitle="Print bonafide, study and transfer certificates. Each has a number and a QR code anyone can scan to check it is genuine."
+        actions={can('certificates:write') && <div className="flex gap-2">{KIND.map(([k, l]) => <button key={k} className="btn-primary btn-sm" onClick={() => setIssue(k)}>+ {l.split(' (')[0]}</button>)}</div>} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'list', label: 'Issued' }, ...(can('settings:write') ? [{ key: 'words', label: 'Wording' }] : [])]} />
+      {tab === 'list' && <div className="card">
+        <div className="flex flex-wrap gap-2 border-b p-3"><input className="input max-w-xs" placeholder="Search name, admission or certificate no." onChange={e => setSearch(e.target.value)} />
+          <select className="input w-56" value={kind} onChange={e => setKind(e.target.value)}><option value="">All kinds</option>{KIND.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+        {q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty="No certificates yet" columns={[{ key: 'serial_no', label: 'No.' }, { key: 'kind_label', label: 'Kind' },
+          { key: 'student', label: 'Student', render: r => `${r.student} · ${r.section}` }, { key: 'issued_on', label: 'Date', render: r => fmtDate(r.issued_on) }, { key: 'purpose', label: 'Purpose' },
+          { key: 'revoked', label: 'Status', render: r => r.revoked ? <Badge value="cancelled" /> : <Badge value="valid" /> },
+          { key: 'x', label: '', render: r => <div className="flex gap-1"><button className="btn-ghost btn-sm" onClick={() => print(r)}>Print</button>
+            {!r.revoked && can('certificates:write') && <button className="btn-ghost btn-sm text-red-600" onClick={() => setRevoke(r)}>Cancel</button>}</div> }]} />}
+      </div>}
+      {tab === 'words' && <TemplatesEditor />}
+      <Modal open={!!issue} title={KIND.find(k => k[0] === issue)?.[1] || ''} onClose={() => setIssue(null)}>
+        {issue && <RecordForm submitText="Issue and print" initial={{ kind: issue, conduct: 'good' }} fields={[
+          { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student, required: true },
+          { name: 'purpose', label: 'Purpose', hint: 'For example: bank account, scholarship, passport' },
+          { name: 'issued_on', label: 'Date', type: 'date' },
+          ...(issue === 'transfer' ? [{ name: 'leaving_date', label: 'Date of leaving (dd-mm-yyyy)' }, { name: 'conduct', label: 'Conduct' }, { name: 'reason', label: 'Reason for leaving' }] : [])]}
+          onSubmit={async d => { const c = await api.post('/api/office/certificates', d); toast('success', `Certificate ${c.serial_no} issued`); setIssue(null); q.refetch(); print(c) }} />}
+      </Modal>
+      <Modal open={!!revoke} title={`Cancel ${revoke?.serial_no}`} onClose={() => setRevoke(null)}>
+        <RecordForm submitText="Cancel certificate" initial={{}} fields={[{ name: 'reason', label: 'Why', required: true }]}
+          onSubmit={async d => { await api.post(`/api/office/certificates/${revoke.id}/revoke`, d); toast('success', 'Cancelled. Its check page now says it is not valid.'); setRevoke(null); q.refetch() }} />
+      </Modal>
+    </div>
+  )
+}
+
+function TemplatesEditor() {
+  const q = useQuery({ queryKey: ['cert-tpl'], queryFn: () => api.get('/api/office/certificate-templates') })
+  const [t, setT] = useState<any>(null)
+  const toast = useToast()
+  if (q.isLoading) return <Spinner />
+  const cur = t || q.data.templates
+  return (
+    <Card title="Certificate wording">
+      <p className="mb-3 text-sm text-slate-600">Words in curly brackets are filled in for each student: {q.data.placeholders.map((p: string) => `{${p}}`).join(', ')}.</p>
+      {KIND.map(([k, l]) => <label key={k} className="mb-3 block text-sm font-medium">{l}
+        <textarea className="input mt-1 h-28 font-normal" value={cur[k]} onChange={e => setT({ ...cur, [k]: e.target.value })} />
+        <button className="mt-1 text-xs text-brand-600" onClick={() => setT({ ...cur, [k]: q.data.defaults[k] })}>Use the standard wording</button></label>)}
+      <button className="btn-primary" onClick={async () => { try { await api.put('/api/office/certificate-templates', { templates: cur }); toast('success', 'Wording saved'); q.refetch() } catch (e: any) { toast('error', e.message) } }}>Save wording</button>
+    </Card>
+  )
+}
+
+export function VerifyCertificate() {
+  const { a, b, c, sig } = useParams()
+  const q = useQuery({ queryKey: ['verify-cert', a, b, c, sig], queryFn: () => api.get(`/api/public/certificates/${a}/${b}/${c}/${sig}`) })
+  const d = q.data
+  return (
+    <div className="grid min-h-screen place-items-center bg-gradient-to-b from-brand-900 to-brand-700 p-4">
+      <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-xl">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Certificate check</div>
+        {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : d.valid ? <>
+          <div className="mx-auto mt-3 grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-3xl">✓</div>
+          <div className="mt-3 text-lg font-bold text-slate-800">{d.name}</div>
+          <div className="text-sm text-slate-600">{d.kind} · No. {d.serial}</div>
+          <div className="text-sm text-slate-600">Issued {fmtDate(d.issued_on)}</div>
+          <div className="mt-3 text-sm text-emerald-700">Genuine certificate of {d.school}.</div>
+        </> : <>
+          <div className="mx-auto mt-3 grid h-16 w-16 place-items-center rounded-full bg-red-100 text-3xl">✕</div>
+          <div className="mt-3 text-sm text-red-700">{d.reason}</div>
+        </>}
+        <a href="/" className="mt-5 inline-block text-xs text-brand-600">Margadarsi High School website</a>
+      </div>
+    </div>
+  )
+}
+
+// ───────── hall tickets and seating ─────────
+export function ExamPrintPage() {
+  const { can } = useAuth()
+  const exams = useQuery({ queryKey: ['assess-all'], queryFn: () => api.get('/api/exams/assessments?page_size=200&sort=-start_date') })
+  const st = useStructure()
+  const [aid, setAid] = useState('')
+  const rooms = useQuery({ queryKey: ['exam-rooms'], queryFn: () => api.get('/api/office/exam-rooms') })
+  const plan = useQuery({ queryKey: ['seating', aid], queryFn: () => api.get(`/api/office/exams/${aid}/seating`), enabled: !!aid })
+  const [edit, setEdit] = useState<any[] | null>(null)
+  const toast = useToast()
+  const list = exams.data?.items || exams.data || []
+  const r = edit || rooms.data || []
+  return (
+    <div>
+      <PageHeader title="Hall tickets and seating" subtitle="Print a hall ticket for every student and a seating plan for every room. Classes are mixed so neighbours come from different classes." />
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="text-sm">Exam<select className="input mt-1 w-64" value={aid} onChange={e => setAid(e.target.value)}><option value="">Choose an exam</option>{list.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        {aid && <button className="btn-primary" onClick={() => download(`/api/office/exams/${aid}/seating?fmt=pdf`, 'seating-plan.pdf', true)}>Print seating plan</button>}
+      </div>
+      {aid && <Card title="Hall tickets by class" className="mb-4">
+        {plan.data && <p className="mb-3 text-sm text-slate-600">{plan.data.students} students seated in {plan.data.rooms.length} rooms{plan.data.unseated ? <span className="font-semibold text-red-600"> · {plan.data.unseated} still need a seat, add rooms below</span> : ''}.</p>}
+        <div className="flex flex-wrap gap-2">{(st.data?.sections || []).map((s: any) => <button key={s.id} className="btn-ghost btn-sm" onClick={() => download(`/api/office/exams/${aid}/hall-tickets?section_id=${s.id}`, `hall-tickets-${s.label}.pdf`, true)}>{s.label}</button>)}</div>
+      </Card>}
+      <Card title="Exam rooms">
+        {rooms.isLoading ? <Spinner /> : <div className="space-y-2">
+          {r.map((x: any, i: number) => <div key={i} className="flex items-center gap-2">
+            <input className="input w-48" value={x.name} disabled={!can('exams:write')} onChange={e => setEdit(r.map((y: any, j: number) => j === i ? { ...y, name: e.target.value } : y))} />
+            <input className="input w-24" type="number" value={x.capacity} disabled={!can('exams:write')} onChange={e => setEdit(r.map((y: any, j: number) => j === i ? { ...y, capacity: Number(e.target.value) } : y))} /><span className="text-sm text-slate-500">seats</span>
+            {can('exams:write') && <button className="text-sm text-red-600" onClick={() => setEdit(r.filter((_: any, j: number) => j !== i))}>Remove</button>}</div>)}
+          {can('exams:write') && <div className="flex gap-2 pt-2"><button className="btn-ghost btn-sm" onClick={() => setEdit([...r, { name: `Room ${r.length + 1}`, capacity: 30 }])}>+ Add room</button>
+            {edit && <button className="btn-primary btn-sm" onClick={async () => { try { await api.put('/api/office/exam-rooms', edit); toast('success', 'Rooms saved'); setEdit(null); rooms.refetch(); plan.refetch() } catch (e: any) { toast('error', e.message) } }}>Save rooms</button>}</div>}
+        </div>}
+      </Card>
+    </div>
+  )
+}
+
+// ───────── gate passes and visitors ─────────
+const VISITORS: ResourceDef = {
+  title: 'Visitor log', endpoint: '/api/office/visitors', module: 'gate', sort: '-id',
+  columns: [{ key: 'on_date', label: 'Date', type: 'date' }, { key: 'name', label: 'Name' }, { key: 'phone', label: 'Phone' }, { key: 'purpose', label: 'Purpose' },
+    { key: 'to_meet', label: 'To meet' }, { key: 'in_time', label: 'In' }, { key: 'out_time', label: 'Out' }],
+  fields: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone', type: 'tel' }, { name: 'purpose', label: 'Purpose' }, { name: 'to_meet', label: 'To meet' },
+    { name: 'badge_no', label: 'Visitor badge no.' }, { name: 'in_time', label: 'Time in (blank = now)', type: 'time' }, { name: 'out_time', label: 'Time out', type: 'time', editOnly: true }, { name: 'notes', label: 'Notes', type: 'textarea', full: true }],
+  filters: [{ name: 'on_date', label: 'Date', type: 'date' }],
+  rowActions: (row: any, refresh: () => void) => !row.out_time ? <button className="btn-ghost btn-sm" onClick={async () => { await api.post(`/api/office/visitors/${row.id}/out`); refresh() }}>Left now</button> : null,
+}
+
+export function GatePage() {
+  const { can } = useAuth()
+  const [tab, setTab] = useState('pickup')
+  const [d, setD] = useState(today())
+  const q = useQuery({ queryKey: ['gate', d], queryFn: () => api.get(`/api/office/gate-passes?on_date=${d}`), enabled: tab === 'pickup' })
+  const [open, setOpen] = useState(false)
+  const toast = useToast()
+  return (
+    <div>
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'pickup', label: 'Early pickups' }, { key: 'visitors', label: 'Visitors' }]} />
+      {tab === 'pickup' && <div>
+        <PageHeader title="Early pickups" subtitle="Record who took a child home before school ended. The child's parents are told in the app straight away."
+          actions={can('gate:write') && <button className="btn-primary" onClick={() => setOpen(true)}>+ Gate pass</button>} />
+        <input type="date" className="input mb-3 w-44" value={d} onChange={e => setD(e.target.value || today())} />
+        <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty="No early pickups that day" columns={[{ key: 'out_time', label: 'Time' }, { key: 'student', label: 'Child', render: r => `${r.student} · ${r.section}` },
+          { key: 'collected_by', label: 'Collected by', render: r => `${r.collected_by}${r.relation ? ` (${r.relation})` : ''}` }, { key: 'phone', label: 'Phone' }, { key: 'reason', label: 'Reason' },
+          { key: 'parents_told', label: 'Parents told', render: r => r.parents_told ? `✓ ${r.parents_told}` : 'No parent login' }]} />}</div>
+        <Modal open={open} title="Gate pass" onClose={() => setOpen(false)}>
+          <RecordForm submitText="Let the child go" initial={{}} fields={[{ name: 'student_id', label: 'Child', type: 'ref', ref: refs.student, required: true },
+            { name: 'collected_by', label: 'Collected by (name)', required: true }, { name: 'relation', label: 'Relation to child' }, { name: 'phone', label: 'Their phone', type: 'tel' }, { name: 'reason', label: 'Reason', full: true }]}
+            onSubmit={async v => { const r = await api.post('/api/office/gate-passes', v); toast('success', r.parents_told ? 'Recorded, and parents told in the app' : 'Recorded. This child has no parent login yet.'); setOpen(false); q.refetch() }} />
+        </Modal>
+      </div>}
+      {tab === 'visitors' && <ResourcePage def={VISITORS} />}
+    </div>
+  )
+}
+
+// ───────── library: find a student by ID card ─────────
+export function LibraryScan({ onIssue }: { onIssue: (studentId: number) => void }) {
+  const [code, setCode] = useState(() => new URLSearchParams(window.location.search).get('card') || '')
+  const [s, setS] = useState<any>(null)
+  const toast = useToast()
+  const look = async (c = code) => { if (!c.trim()) return; try { setS(await api.get(`/api/office/library-lookup?code=${encodeURIComponent(c.trim())}`)) } catch (e: any) { setS(null); toast('error', e.message) } }
+  useEffect(() => { if (code) look(code) }, [])
+  const ret = async (id: number) => { try { const r = await api.post(`/api/library/loans/${id}/return`); toast('success', 'Returned' + (Number(r.fine) ? ` · fine ₹${r.fine}` : '')); look() } catch (e: any) { toast('error', e.message) } }
+  return (
+    <div className="card mb-4 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">🪪 Student ID card</span>
+        <input className="input max-w-sm" placeholder="Scan the card's QR, or type the student ID" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && look()} />
+        <button className="btn-ghost btn-sm" onClick={() => look()}>Find</button>
+      </div>
+      {s && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><b>{s.name}</b> · Class {s.section} · {s.admission_number}</div>
+          <button className="btn-primary btn-sm" onClick={() => onIssue(s.student_id)}>Issue a book</button></div>
+        {s.loans.length === 0 ? <div className="mt-2 text-slate-500">No books with this student.</div> : <ul className="mt-2 space-y-1">{s.loans.map((l: any) => <li key={l.id} className="flex items-center justify-between gap-2">
+          <span>{l.book_title} · due {fmtDate(l.due_date)}{l.late_days ? <span className="font-semibold text-red-600"> · {l.late_days} days late</span> : ''}</span>
+          <button className="btn-ghost btn-sm" onClick={() => ret(l.id)}>Return</button></li>)}</ul>}
+      </div>}
+    </div>
+  )
+}

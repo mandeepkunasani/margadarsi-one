@@ -397,14 +397,28 @@ def dues(grade_id: int | None = None, section_id: int | None = None, overdue_onl
 
 
 @router.post("/reminders", summary="Send due reminders to parents of students with outstanding fees")
-def reminders(request: Request, overdue_only: bool = True, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
-    data = dues(overdue_only=overdue_only, db=db, p=p)
+def reminders(request: Request, overdue_only: bool = True, due_within_days: int | None = None, db: Session = Depends(get_db),
+              p: Principal = Depends(require("fees:write"))):
+    """Portal reminders only: nothing goes out by SMS, WhatsApp or email. due_within_days reminds parents whose fees fall
+    due in the next few days, before the due date."""
+    if due_within_days is not None:
+        upto = date.today() + timedelta(days=max(0, min(due_within_days, 60)))
+        rows = []
+        stmt = select(FeeInvoice.student_id, func.sum(FeeInvoice.net_amount - FeeInvoice.paid_amount), func.min(FeeInvoice.due_date)).where(
+            FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False),
+            FeeInvoice.due_date >= date.today(), FeeInvoice.due_date <= upto).group_by(FeeInvoice.student_id)
+        for sid, amt, due in db.execute(stmt):
+            s = db.get(Student, sid)
+            rows.append({"student_id": sid, "name": s.full_name, "outstanding": float(money(amt)), "due": due})
+    else:
+        rows = dues(overdue_only=overdue_only, db=db, p=p)["rows"]
     n = 0
-    for r in data["rows"]:
+    for r in rows:
         uids = guardian_user_ids(db, r["student_id"])
         if uids:
-            notify(db, uids, "Fee reminder", f"Rs. {r['outstanding']:.2f} is due for {r['name']}. Please pay at the office or online.", "fees",
-                   loop=getattr(request.app.state, "loop", None))
+            when = f" by {r['due'].strftime('%d %b')}" if r.get("due") else ""
+            notify(db, uids, "Fee reminder", f"Rs. {r['outstanding']:.2f} is due for {r['name']}{when}. You can pay at the office or in the app.",
+                   "fees", link="/parent/fees", channels=(), loop=getattr(request.app.state, "loop", None))
             n += 1
     audit(db, p, "reminders", "fee_invoices", None, after={"sent": n}, request=request)
     db.commit()

@@ -10,6 +10,7 @@ import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
+import { CertificatesPage, ExamPrintPage, GatePage, MySubstitutions, SubstitutesPage, VerifyCertificate } from './pages/Office'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
@@ -49,6 +50,7 @@ export default function App() {
       <Route path="/activate" element={<Activate />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/verify/:kind/:code/:sig" element={<VerifyCard />} />
+      <Route path="/verify-certificate/:a/:b/:c/:sig" element={<VerifyCertificate />} />
       <Route element={<Protected><ChildProvider><Layout /></ChildProvider></Protected>}>
         <Route path="/pending" element={<div className="card"><Empty title="Your account has no role yet" hint="Please wait for the school to approve your registration." /></div>} />
         <Route path="/profile" element={<Profile />} />
@@ -62,6 +64,11 @@ export default function App() {
         <Route path="/id-card" element={<MyIdCards />} />
         <Route path="/checkin" element={<CheckinScan />} />
         <Route path="/my-attendance" element={<MyStaffAttendance />} />
+        <Route path="/my-substitutions" element={<MySubstitutions />} />
+        <Route path="/office/substitutes" element={<Allow perm="timetable:read"><SubstitutesPage /></Allow>} />
+        <Route path="/office/certificates" element={<Allow perm="certificates:read"><CertificatesPage /></Allow>} />
+        <Route path="/office/exam-papers" element={<Allow perm="exams:read"><ExamPrintPage /></Allow>} />
+        <Route path="/office/gate" element={<Allow perm="gate:read"><GatePage /></Allow>} />
         <Route path="/staff-attendance" element={<Allow perm="staff_checkin:approve"><StaffAttendanceBoard /></Allow>} />
         <Route path="/diary" element={<DiaryPage />} />
         <Route path="/admin/id-cards" element={<Allow perm="students:read"><IdCardsPrint /></Allow>} />

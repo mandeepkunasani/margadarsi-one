@@ -100,7 +100,8 @@ export function Dues() {
         <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={f.overdue_only} onChange={e => setF({ ...f, overdue_only: e.target.checked })} /> Overdue only</label>
         <button className="btn-ghost" onClick={() => download('/api/fees/dues' + qs({ ...f, fmt: 'xlsx' }))}>Excel</button>
         <button className="btn-ghost" onClick={() => download('/api/fees/dues' + qs({ ...f, fmt: 'pdf' }))}>PDF</button>
-        <button className="btn-primary" onClick={async () => { if (await confirm({ title: 'Send reminders', message: 'Parents with overdue fees get an in-app reminder (and SMS/WhatsApp/email where configured).' })) { const r = await api.post('/api/fees/reminders'); toast('success', `${r.families_notified} families notified`) } }}>Send reminders</button>
+        <button className="btn-ghost" onClick={async () => { if (await confirm({ title: 'Remind before the due date', message: 'Parents whose fees fall due in the next 7 days get a reminder in the app. Nothing is sent by SMS or WhatsApp.' })) { const r = await api.post('/api/fees/reminders?due_within_days=7'); toast('success', `${r.families_notified} families reminded in the app`) } }}>Remind: due in 7 days</button>
+        <button className="btn-primary" onClick={async () => { if (await confirm({ title: 'Remind overdue families', message: 'Parents with overdue fees get a reminder in the app. Nothing is sent by SMS or WhatsApp.' })) { const r = await api.post('/api/fees/reminders'); toast('success', `${r.families_notified} families reminded in the app`) } }}>Remind overdue</button>
         <LateFeeButton onDone={() => q.refetch()} />
       </>} />
       <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data?.rows || []} empty="No dues 🎉" columns={[{ key: 'admission_number', label: 'Adm. No' }, { key: 'name', label: 'Student' }, { key: 'section', label: 'Class' }, { key: 'invoices', label: 'Invoices' },

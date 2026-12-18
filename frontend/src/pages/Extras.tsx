@@ -593,6 +593,7 @@ export function IdCardsPrint() {
 
 export function VerifyCard() {
   const { kind, code, sig } = useParams()
+  const { user, can } = useAuth()
   const q = useQuery({ queryKey: ['verify', kind, code, sig], queryFn: () => api.get(`/api/public/verify/${kind}/${encodeURIComponent(code || '')}/${sig}`) })
   const d = q.data
   return (
@@ -604,6 +605,7 @@ export function VerifyCard() {
           <div className="mt-3 text-lg font-bold text-slate-800">{d.name}</div>
           <div className="text-sm text-slate-600">{d.type}{d.detail ? ` · ${d.detail}` : ''}</div>
           <div className="mt-3 text-sm text-emerald-700">Valid card of {d.school}{d.year ? ` for ${d.year}` : ''}.</div>
+          {user && kind === 's' && can('library:write') && <Link to={`/library?card=${encodeURIComponent(code || '')}`} className="btn-primary mt-4 inline-block">Issue or return books</Link>}
         </> : <>
           <div className="mx-auto mt-3 grid h-16 w-16 place-items-center rounded-full bg-red-100 text-3xl">✕</div>
           <div className="mt-3 text-sm text-red-700">{d.reason}</div>

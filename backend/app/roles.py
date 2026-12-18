@@ -4,7 +4,7 @@ MODULES = [
     "users", "roles", "settings", "audit", "academics", "students", "guardians", "admissions", "staff",
     "attendance", "staff_attendance", "timetable", "exams", "homework", "leave", "discipline", "fees",
     "finance", "payroll", "transport", "gps", "library", "inventory", "notices", "events", "messages",
-    "reports", "medical", "website",
+    "reports", "medical", "website", "certificates", "gate",
 ]
 ACTIONS = ["read", "write", "approve", "export"]
 
@@ -17,7 +17,8 @@ ROLES: dict[str, dict] = {
     "principal": {"name": "Headmaster / Principal", "permissions": [
         "academics:*", "students:*", "guardians:read", "staff:read", "attendance:*", "staff_attendance:read",
         "timetable:*", "exams:*", "staff_checkin:approve", "homework:read", "leave:*", "discipline:*", "notices:*", "events:*",
-        "messages:*", "reports:read", "reports:export", "admissions:read", "transport:read", "medical:read"]},
+        "messages:*", "reports:read", "reports:export", "admissions:read", "transport:read", "medical:read",
+        "certificates:*", "gate:*", "library:read"]},
     "accountant": {"name": "Accounts Administrator", "permissions": [
         "fees:*", "finance:*", "payroll:*", "students:read", "guardians:read", "staff:read", "academics:read",
         "reports:read", "reports:export", "staff_attendance:read"]},
@@ -25,7 +26,7 @@ ROLES: dict[str, dict] = {
         "fees:read", "fees:write", "students:read", "academics:read", "reports:read"]},
     "admissions": {"name": "Admissions Administrator", "permissions": [
         "admissions:*", "students:read", "students:write", "guardians:*", "academics:read", "fees:read",
-        "fees:write", "reports:read"]},
+        "fees:write", "reports:read", "certificates:*"]},
     "teacher": {"name": "Teacher", "permissions": ["notices:read", "events:read", "messages:write"]},
     "student": {"name": "Student", "permissions": []},
     "parent": {"name": "Parent / Guardian", "permissions": ["messages:write"]},
@@ -37,7 +38,8 @@ ROLES: dict[str, dict] = {
     "hr": {"name": "HR Administrator", "permissions": [
         "staff:*", "staff_attendance:*", "leave:*", "payroll:*", "academics:read", "reports:read"]},
     "receptionist": {"name": "Receptionist", "permissions": [
-        "admissions:read", "admissions:write", "students:read", "notices:read", "events:read"]},
+        "admissions:read", "admissions:write", "students:read", "notices:read", "events:read", "gate:*",
+        "certificates:read", "certificates:write"]},
     "nurse": {"name": "School Nurse", "permissions": ["students:read", "medical:*"]},
     "support_staff": {"name": "Support Staff", "permissions": ["notices:read", "events:read"]},
     "it_admin": {"name": "IT Administrator", "permissions": ["users:*", "roles:read", "settings:*", "audit:read"]},

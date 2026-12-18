@@ -7,6 +7,7 @@ import ResourcePage, { RecordForm } from '../components/ResourcePage'
 import { Badge, Card, Empty, Field, Modal, PageHeader, Pagination, SimpleTable, Spinner, Stat, Tabs, useConfirm, useToast } from '../components/ui'
 import { refs, RESOURCES } from '../resources'
 import { useStructure } from './Academic'
+import { LibraryScan } from './Office'
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accountant', accountant_assistant: 'Accountant assistant',
@@ -212,17 +213,18 @@ export function LibraryDesk() {
   const sum = useQuery({ queryKey: ['lib-sum'], queryFn: () => api.get('/api/library/summary') })
   const [f, setF] = useState<any>({ status: 'issued' })
   const loans = useQuery({ queryKey: ['loans', f], queryFn: () => api.get('/api/library/loans' + qs(f)) })
-  const [issue, setIssue] = useState(false)
+  const [issue, setIssue] = useState<any>(null)
   const toast = useToast()
   const act = async (url: string, msg: string) => { try { const r = await api.post(url); toast('success', msg + (Number(r.fine) ? ` · fine ₹${r.fine}` : '')); loans.refetch(); sum.refetch() } catch (e: any) { toast('error', e.message) } }
   return (
     <div>
-      <PageHeader title="Library circulation" actions={<button className="btn-primary" onClick={() => setIssue(true)}>Issue book</button>} />
+      <PageHeader title="Library circulation" actions={<button className="btn-primary" onClick={() => setIssue({ days: 14 })}>Issue book</button>} />
+      <LibraryScan onIssue={sid => setIssue({ days: 14, student_id: sid })} />
       {sum.data && <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5"><Stat label="Titles" value={sum.data.titles} /><Stat label="Copies" value={sum.data.copies} /><Stat label="Issued" value={sum.data.issued} tone="brand" />
         <Stat label="Overdue" value={sum.data.overdue} tone={sum.data.overdue ? 'red' : 'slate'} /><Stat label="Fines pending" value={`₹${sum.data.fines_pending}`} tone="amber" /></div>}
       <div className="card">
         <div className="flex gap-2 border-b p-3"><select className="input w-40" value={f.status || ''} onChange={e => setF({ ...f, status: e.target.value || undefined })}><option value="">All</option><option value="issued">Issued</option><option value="returned">Returned</option><option value="lost">Lost</option></select>
-          <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={!!f.overdue} onChange={e => setF({ ...f, overdue: e.target.checked || undefined })} /> Overdue only</label></div>
+          <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={!!f.overdue} onChange={e => setF({ ...f, overdue: e.target.checked || undefined, status: e.target.checked ? 'issued' : f.status })} /> Late returns only</label></div>
         {loans.isLoading ? <Spinner /> : <SimpleTable rows={loans.data} empty="No loans" columns={[{ key: 'book_title', label: 'Book' }, { key: 'borrower', label: 'Borrower' }, { key: 'issue_date', label: 'Issued', render: r => fmtDate(r.issue_date) },
           { key: 'due_date', label: 'Due', render: r => <span className={r.overdue ? 'font-semibold text-red-600' : ''}>{fmtDate(r.due_date)}{r.overdue ? ` (${r.overdue_days}d late)` : ''}</span> }, { key: 'renewals', label: 'Renewed' },
           { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'fine', label: 'Fine', render: r => Number(r.fine) ? `₹${r.fine}${r.fine_paid ? ' ✓' : ''}` : '—' },
@@ -232,9 +234,9 @@ export function LibraryDesk() {
             <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/return?lost=true`, 'Marked lost')}>Lost</button></>}
             {Number(r.fine) > 0 && !r.fine_paid && <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/fine-paid`, 'Fine paid')}>Fine paid</button>}</div> }]} />}
       </div>
-      <Modal open={issue} title="Issue book" onClose={() => setIssue(false)}>
+      <Modal open={!!issue} title="Issue book" onClose={() => setIssue(null)}>
         <RecordForm fields={[{ name: 'book_id', label: 'Book', type: 'ref', ref: refs.book, required: true }, { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student }, { name: 'staff_id', label: '…or staff', type: 'ref', ref: refs.staff }, { name: 'days', label: 'Loan days', type: 'number' }]}
-          initial={{ days: 14 }} submitText="Issue" onSubmit={async d => { await api.post('/api/library/issue', d); toast('success', 'Issued'); setIssue(false); loans.refetch(); sum.refetch() }} />
+          initial={issue || { days: 14 }} submitText="Issue" onSubmit={async d => { await api.post('/api/library/issue', d); toast('success', 'Issued'); setIssue(null); loans.refetch(); sum.refetch() }} />
       </Modal>
     </div>
   )

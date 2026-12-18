@@ -1,0 +1,63 @@
+"""Day-to-day office work: substitute teachers, certificates, gate passes and the visitor log."""
+from datetime import date
+
+from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..db import Entity
+
+
+class SubstituteAssignment(Entity):
+    """A free teacher covering one period of an absent teacher's class, confirmed by the headmaster."""
+    __tablename__ = "substitute_assignments"
+    __table_args__ = (UniqueConstraint("on_date", "period_id", "section_id"),)
+    on_date: Mapped[date] = mapped_column(Date, index=True)
+    period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"))
+    section_id: Mapped[int] = mapped_column(ForeignKey("sections.id"), index=True)
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
+    absent_staff_id: Mapped[int] = mapped_column(ForeignKey("staff.id"), index=True)
+    substitute_staff_id: Mapped[int] = mapped_column(ForeignKey("staff.id"), index=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class Certificate(Entity):
+    """A transfer, bonafide or study certificate the office printed, with a serial number anyone can check."""
+    __tablename__ = "certificates"
+    serial_no: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(15), index=True)  # transfer|bonafide|study
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    issued_on: Mapped[date] = mapped_column(Date)
+    purpose: Mapped[str] = mapped_column(String(200), default="")
+    fields: Mapped[dict] = mapped_column(JSON, default=dict)  # extra details for a transfer certificate
+    issued_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    revoke_reason: Mapped[str] = mapped_column(String(200), default="")
+
+
+class GatePass(Entity):
+    """A child taken home before the end of the day, with who collected them."""
+    __tablename__ = "gate_passes"
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    on_date: Mapped[date] = mapped_column(Date, index=True)
+    out_time: Mapped[str] = mapped_column(String(5), default="")  # HH:MM school time
+    collected_by: Mapped[str] = mapped_column(String(120))
+    relation: Mapped[str] = mapped_column(String(40), default="")
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    parents_told: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Visitor(Entity):
+    """Someone who came to the school: who, to meet whom, and when they came and left."""
+    __tablename__ = "visitors"
+    on_date: Mapped[date | None] = mapped_column(Date, index=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    purpose: Mapped[str] = mapped_column(String(200), default="")
+    to_meet: Mapped[str] = mapped_column(String(120), default="")
+    in_time: Mapped[str] = mapped_column(String(5), default="")
+    out_time: Mapped[str] = mapped_column(String(5), default="")
+    badge_no: Mapped[str] = mapped_column(String(20), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
