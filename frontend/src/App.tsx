@@ -10,7 +10,8 @@ import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
-import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, MySubstitutions, SubstitutesPage, VerifyCertificate } from './pages/Office'
+import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
+import { DisciplinePage, FamilyExamsPage, MeetingRequestsPage, MyClassPage, MySubstitutionsPage, SessionsPage, SubCancelRequestsPage } from './pages/Classroom'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
@@ -82,7 +83,13 @@ export default function App() {
         <Route path="/id-card" element={<MyIdCards />} />
         <Route path="/checkin" element={<CheckinScan />} />
         <Route path="/my-attendance" element={<MyStaffAttendance />} />
-        <Route path="/my-substitutions" element={<MySubstitutions />} />
+        <Route path="/my-substitutions" element={<MySubstitutionsPage />} />
+        <Route path="/office/substitute-requests" element={<Allow perm="timetable:write"><SubCancelRequestsPage /></Allow>} />
+        <Route path="/my-class" element={<Allow roles={['teacher']}><MyClassPage /></Allow>} />
+        <Route path="/exam-seats" element={<Allow roles={['parent', 'student']}><FamilyExamsPage /></Allow>} />
+        <Route path="/discipline" element={<DisciplinePage />} />
+        <Route path="/meeting-requests" element={<MeetingRequestsPage />} />
+        <Route path="/sessions" element={<SessionsPage />} />
         <Route path="/office/substitutes" element={<Allow perm="timetable:read"><SubstitutesPage /></Allow>} />
         <Route path="/my-certificates" element={<Allow roles={['parent', 'student']}><MyCertificatesPage /></Allow>} />
         <Route path="/office/certificates" element={<Allow perm="certificates:read"><CertificatesPage /></Allow>} />

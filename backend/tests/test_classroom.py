@@ -159,3 +159,12 @@ def test_family_hall_ticket(client, school, db):
     assert client.get(f"/api/class/exams/{a.id}/hall-ticket", headers=other, params={"student_id": school["st1"].id}).status_code == 403
     assert client.get("/api/class/exams", headers=t).json()["exams"][0]["section"]
     assert client.get(f"/api/class/exams/{a.id}/hall-ticket", headers=t, params={"section_id": school["s10"].id}).status_code == 200
+
+
+def test_my_students_scoped(client, school):
+    r = client.get("/api/class/discipline/students", headers=login(client, "teacher"))
+    assert r.status_code == 200
+    secs = {x["section"] for x in r.json()}
+    assert secs  # teacher sees their own classes only
+    r2 = client.get("/api/class/discipline/students", headers=login(client, "9000000201"))
+    assert r2.status_code == 200 and r2.json() == []
