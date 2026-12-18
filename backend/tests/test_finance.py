@@ -147,6 +147,7 @@ def test_reports_match_records(client, school):
     d = client.get("/api/dashboard/director", headers=h).json()
     assert d["finance"]["collected_today"] == 1234.5 and d["finance"]["expenses_month"] == 500
     assert d["finance"]["outstanding"] == 5000 - 1234.5
+    assert d["finance"]["collected_year"] == 1234.5 and d["finance"]["surplus_year"] == 1234.5 - 500
     s = client.get("/api/reports/strength", headers=h).json()
     assert sum(r["total"] for r in s) == 3
     x = client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}&fmt=xlsx", headers=a)

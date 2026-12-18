@@ -43,6 +43,8 @@ export function DirectorDashboard() {
         <Stat label="Staff" value={d.counts.staff} icon="🧑‍🏫" hint={`${d.counts.teachers} teachers`} />
         <Stat label="Attendance today" value={pct(d.attendance.percentage)} icon="✔️" tone={d.attendance.percentage != null && d.attendance.percentage < 85 ? 'amber' : 'green'} hint={`${d.attendance.absent} absent · ${d.attendance.marked} marked`} />
         <Stat label="Collected this month" value={inr(d.finance.collected_month)} icon="💰" tone="green" hint={`Today ${inr(d.finance.collected_today)}`} />
+        <Stat label="Collected this year" value={inr(d.finance.collected_year)} icon="🏦" tone="green" hint={<Link className="text-brand-600" to="/director/finance">Spent {inr(d.finance.spent_year)} · details</Link>} />
+        <Stat label="Surplus this year" value={inr(d.finance.surplus_year)} icon="📊" tone={d.finance.surplus_year < 0 ? 'red' : 'brand'} hint={`Salaries ${inr(d.finance.salaries_year)}`} />
         <Stat label="Outstanding fees" value={inr(d.finance.outstanding)} icon="⏳" tone="red" hint={`Overdue ${inr(d.finance.overdue)}`} />
         <Stat label="Buses on trip" value={`${d.transport.active_trips}/${d.transport.vehicles}`} icon="🚌" hint={`${d.transport.open_alerts} open alerts`} />
       </div>
@@ -86,7 +88,9 @@ export function AdminDashboard() {
         <Stat label="Parents" value={d.counts.parents} icon="👪" hint={`${d.counts.parent_accounts} registered`} />
         <Stat label="Pending approvals" value={d.pending_approvals} icon="✅" tone={d.pending_approvals ? 'amber' : 'slate'} hint={<Link className="text-brand-600" to="/admin/pending">Review</Link>} />
         <Stat label="Attendance today" value={pct(d.attendance.percentage)} icon="✔️" />
-        <Stat label="Collected this month" value={inr(d.finance.collected_month)} icon="💰" tone="green" />
+        <Stat label="Collected this month" value={inr(d.finance.collected_month)} icon="💰" tone="green" hint={`Today ${inr(d.finance.collected_today)}`} />
+        <Stat label="Collected this year" value={inr(d.finance.collected_year)} icon="🏦" tone="green" hint={<Link className="text-brand-600" to="/director/finance">Spent {inr(d.finance.spent_year)} · details</Link>} />
+        <Stat label="Surplus this year" value={inr(d.finance.surplus_year)} icon="📊" tone={d.finance.surplus_year < 0 ? 'red' : 'brand'} hint={`Salaries ${inr(d.finance.salaries_year)}`} />
         <Stat label="Outstanding" value={inr(d.finance.outstanding)} icon="⏳" tone="red" />
         <Stat label="Buses on trip" value={`${d.transport.active_trips}/${d.transport.vehicles}`} icon="🚌" />
       </div>

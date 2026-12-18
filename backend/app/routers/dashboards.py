@@ -13,7 +13,7 @@ from ..deps import (Principal, assert_student_access, current, parent_student_id
 from ..models import (AcademicYear, AdmissionApplication, Assessment, Attendance, AuditLog, Expense, FeeInvoice, Guardian, Homework,
                       HomeworkSubmission, LeaveRequest, LibraryLoan, Mark, Notification, Payment, PayrollItem, PayrollRun, ReportCard,
                       Section, Staff, StaffAttendance, Student, StudentGuardian, Subject, TeacherAssignment, TimetableEntry,
-                      TransportAlert, TransportTrip, User, Vehicle)
+                      TransportAlert, TransportTrip, User, Vehicle, OtherIncome, Refund)
 from ..services.fees import money, student_outstanding
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboards"])
@@ -55,7 +55,21 @@ def finance_snapshot(db: Session, on: date) -> dict:
         "expenses_month": _sum(db, select(func.sum(Expense.amount)).where(Expense.date >= m0, Expense.is_archived.is_(False))),
         "payroll_month": _sum(db, select(func.sum(PayrollRun.total_net)).where(PayrollRun.year == on.year, PayrollRun.month == on.month)),
         "pending_online": db.scalar(select(func.count()).select_from(Payment).where(Payment.status == "pending")),
+        **_year_totals(db, on),
     }
+
+
+def _year_totals(db: Session, on: date) -> dict:
+    """School year (June to May) collected, spent and surplus up to today, matching the finance summary."""
+    y0 = date(on.year if on.month >= 6 else on.year - 1, 6, 1)
+    collected = _sum(db, select(func.sum(Payment.amount)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(y0, on)))
+    other = _sum(db, select(func.sum(OtherIncome.amount)).where(OtherIncome.date.between(y0, on), OtherIncome.is_archived.is_(False)))
+    salaries = _sum(db, select(func.sum(PayrollItem.net)).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(y0, on)))
+    expenses = _sum(db, select(func.sum(Expense.amount)).where(Expense.date.between(y0, on), Expense.is_archived.is_(False)))
+    refunds = _sum(db, select(func.sum(Refund.amount)).where(Refund.status == "paid", Refund.processed_on.between(y0, on)))
+    spent = round(salaries + expenses + refunds, 2)
+    return {"year_start": y0.isoformat(), "collected_year": round(collected + other, 2), "spent_year": spent,
+            "salaries_year": salaries, "surplus_year": round(collected + other - spent, 2)}
 
 
 def monthly_series(db: Session, months: int = 6) -> list[dict]:
