@@ -922,7 +922,8 @@ def start_meeting(body: MeetingIn, request: Request, db: Session = Depends(get_d
     # Tell every staff member with a login, in the portal only.
     staff_ids = [u for u in db.scalars(select(Staff.user_id).where(Staff.is_archived.is_(False), Staff.user_id.is_not(None))) if u != p.id]
     from ..models import Role, UserRoleAssignment
-    leaders = set(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(["chairman", "director", "principal"]))))
+    leaders = set(db.scalars(select(UserRoleAssignment.user_id).join(Role).join(User, User.id == UserRoleAssignment.user_id)
+                             .where(Role.code.in_(["chairman", "director", "principal"]), User.status == "active")))
     notify(db, sorted(set(staff_ids) | leaders - {p.id}), f"Meeting live: {m['title']}", "The admin has started a staff meeting. Open the portal and tap Join.",
            "meeting", link="/meeting", channels=(), loop=getattr(request.app.state, "loop", None))
     audit(db, p, "start_meeting", "system_settings", MEETING_KEY, after={"title": m["title"]}, request=request)

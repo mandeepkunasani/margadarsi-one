@@ -47,7 +47,9 @@ def guardians_for_stop(db: Session, route_id: int, stop_id: int | None, directio
 
 
 def staff_with_roles(db: Session, roles: list[str]) -> list[int]:
-    return list(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(roles))))
+    from ..models import User
+    return list(db.scalars(select(UserRoleAssignment.user_id).join(Role).join(User, User.id == UserRoleAssignment.user_id)
+                           .where(Role.code.in_(roles), User.status == "active")))
 
 
 def ordered_stops(route: TransportRoute, direction: str):

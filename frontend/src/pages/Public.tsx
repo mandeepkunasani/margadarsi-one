@@ -128,7 +128,7 @@ export function Home() {
         <p className="mt-2 text-slate-600">The people who founded and guide {SCHOOL_NAME}.</p>
         <div className="mt-6 grid gap-6 lg:grid-cols-3">
           {LEADERSHIP.filter(c => c.photo).map(c => (
-            <div key={c.name} className="card flex flex-col items-center p-6 text-center lg:row-span-2">
+            <div key={c.name} className={`card flex flex-col items-center p-6 text-center ${LEADERSHIP.some(x => !x.photo) ? 'lg:row-span-2' : ''}`}>
               <div className="rounded-full bg-gradient-to-br from-saffron-400 to-brand-600 p-1 shadow-lg">
                 <img src={c.photo} alt={`${c.name}, ${c.role}`} className="h-40 w-40 rounded-full border-4 border-white object-cover" />
               </div>
