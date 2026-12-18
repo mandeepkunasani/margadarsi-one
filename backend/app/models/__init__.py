@@ -5,4 +5,5 @@ from .extras import *  # noqa: F401,F403
 from .schoolops import *  # noqa: F401,F403
 from .learning import *  # noqa: F401,F403
 from .classroom import *  # noqa: F401,F403
+from .iit import *  # noqa: F401,F403
 from ..db import Base  # noqa: F401

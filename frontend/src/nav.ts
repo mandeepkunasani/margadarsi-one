@@ -11,6 +11,7 @@ export const NAV: Record<string, NavItem[]> = {
   super_admin: [
     { to: '/admin', label: 'Dashboard', icon: '🏠' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
+    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
     { to: '/id-card', label: 'My ID card & photo', icon: '🪪' },
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
@@ -45,6 +46,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/reports', label: 'Reports', icon: '📊' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
+    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/students', label: 'Students', icon: '🎒' },
     { to: '/hr/staff', label: 'Staff', icon: '🧑‍🏫' },
     { to: '/transport/alerts', label: 'Transport alerts', icon: '🚨' },
@@ -113,6 +115,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/accounts/upi', label: 'UPI payments', icon: '📱', section: 'Fees' },
     { to: '/accounts/refunds', label: 'Refunds', icon: '↩️', section: 'Fees' },
     { to: '/accounts/structures', label: 'Fee structures', icon: '🏷️', section: 'Fees' },
+    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀', section: 'Fees' },
     { to: '/accounts/concessions', label: 'Concessions', icon: '🎓', section: 'Fees' },
     { to: '/accounts/expenses', label: 'Expenses', icon: '📤', section: 'Accounts' },
     { to: '/accounts/income', label: 'Other income', icon: '📥', section: 'Accounts' },

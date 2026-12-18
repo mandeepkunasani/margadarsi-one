@@ -853,6 +853,7 @@ def site(db: Session = Depends(get_db)):
                          for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.kind == "holiday",
                                                                           CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date))],
             "fees": _public_fees(db),
+            "iit": _iit.public_view(db),
             "gallery": _x.public_gallery(db),
             "achievements": _x.public_achievements(db),
             "grades": [{"id": g.id, "name": g.name} for g in db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order))],
@@ -880,6 +881,7 @@ def public_routes(db: Session = Depends(get_db)):
     return out
 
 from . import extras as _x  # noqa: E402
+from . import iit as _iit  # noqa: E402
 
 gallery = crud_router(GalleryItem, "/api/website/gallery", "website", search=["title", "album", "caption"],
                       serializer=_x.gallery_ser, after_change=_x.gallery_after)

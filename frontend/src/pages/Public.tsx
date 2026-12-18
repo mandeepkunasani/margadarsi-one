@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDate, inr } from '../api'
+import { bandRows } from './IIT'
 import { useAuth } from '../auth'
 import { Logo } from '../components/Layout'
 import { Field, Spinner } from '../components/ui'
@@ -15,7 +16,7 @@ function PublicShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
           <Link to="/"><Logo /></Link>
           <nav className="ml-auto hidden gap-5 text-sm font-medium text-slate-600 md:flex">
-            <a href="/#about">About</a><a href="/#leadership">Leadership</a><a href="/#academics">Academics</a><a href="/#day">School day</a><a href="/#transport">Transport</a><a href="/#exams">Exams</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
+            <a href="/#about">About</a><a href="/#leadership">Leadership</a><a href="/#academics">Academics</a><a href="/#iit" className="font-semibold text-amber-600">IIT Foundation</a><a href="/#day">School day</a><a href="/#transport">Transport</a><a href="/#exams">Exams</a><a href="/#events">Events</a><a href="/#contact">Contact</a>
             <Link to="/apply">Admissions</Link>
           </nav>
           <Link to="/login" className="btn-primary ml-auto md:ml-0">Portal sign in</Link>
@@ -74,6 +75,43 @@ const PARENT_FEATURES = [
   { icon: '📲', title: 'Messages on WhatsApp', text: 'The headmaster, chairman, directors and class teachers send school news straight to parents, on WhatsApp and in the portal.' },
   { icon: '🧑‍🏫', title: 'A class teacher for every class', text: 'Each class teacher looks after their own students, and subject teachers keep them updated on every child.' },
 ]
+
+function IITSection({ iit }: { iit: any }) {
+  const year = String(iit.start_year || '').replace(/^(\d{4})-\d{2}(\d{2})$/, '$1-$2')
+  const rows = bandRows(iit)
+  const paid = (iit.classes || []).filter((c: any) => c.fee)
+  return (
+    <section id="iit" className="bg-gradient-to-br from-amber-50 via-white to-brand-50 py-14 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800">
+      <div className="mx-auto max-w-6xl px-4">
+        <span className="inline-block rounded-full bg-amber-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white">New from {year}</span>
+        <h2 className="mt-3 text-2xl font-bold text-brand-800 md:text-3xl">IIT Foundation, Classes 6 to 10</h2>
+        <p className="mt-3 max-w-3xl text-slate-700">IIT Foundation builds strong Maths, Physics and Chemistry from Class 6, so children are ready early for JEE, NEET and the Olympiads. Students learn concepts deeply, practise problem solving every week, and take regular tests, alongside the normal State syllabus.</p>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <div className="rounded-2xl border-2 border-emerald-400 bg-white p-5 shadow-sm dark:bg-slate-800"><div className="text-3xl">🎁</div><h3 className="mt-2 text-lg font-bold text-emerald-700">Class 6: free for everyone</h3><p className="mt-1 text-sm text-slate-600">Every Class 6 student gets foundation classes at no extra cost.</p></div>
+          <div className="rounded-2xl border-2 border-brand-400 bg-white p-5 shadow-sm dark:bg-slate-800"><div className="text-3xl">📝</div><h3 className="mt-2 text-lg font-bold text-brand-700">{iit.exam?.name}</h3><p className="mt-1 text-sm text-slate-600">{iit.exam?.when}, for {String(iit.exam?.who || '').toLowerCase()}. <b>{iit.exam?.total || 300} marks</b>: {(iit.exam?.subjects || []).map((x: any) => `${x.name} ${x.marks}`).join(', ')}.</p></div>
+          <div className="rounded-2xl border-2 border-amber-400 bg-white p-5 shadow-sm dark:bg-slate-800"><div className="text-3xl">🏫</div><h3 className="mt-2 text-lg font-bold text-amber-700">Separate IIT sections</h3><p className="mt-1 text-sm text-slate-600">From {year}, Classes 7 to 10 have IIT sections apart from the State syllabus sections. {iit.faculty?.note}</p></div>
+        </div>
+        <div className="mt-8 grid gap-6 md:grid-cols-2">
+          <div className="overflow-hidden rounded-2xl border-2 border-amber-400 bg-white shadow-md dark:bg-slate-800">
+            <div className="bg-amber-500 px-4 py-3 text-white"><h3 className="text-lg font-bold">🏆 Scholarships on the IIT fee</h3><p className="text-sm text-amber-50">Based on the selection exam marks out of {iit.exam?.total || 300}</p></div>
+            <table className="w-full text-sm"><thead className="bg-amber-50 text-left text-amber-900 dark:bg-slate-700 dark:text-amber-200"><tr><th className="px-4 py-2">Score</th><th className="px-4 py-2">Marks</th><th className="px-4 py-2 text-right">Off the IIT fee</th></tr></thead>
+              <tbody>{rows.map((r, i) => <tr key={i} className={`border-t border-amber-100 ${i === 0 ? 'bg-amber-50/60 dark:bg-slate-700/40' : ''}`}><td className="px-4 py-2.5 font-medium">{r.range}</td><td className="px-4 py-2.5 tabular-nums">{r.marks}</td>
+                <td className="px-4 py-2.5 text-right">{r.off ? <span className="rounded-full bg-emerald-600 px-3 py-1 text-sm font-bold text-white">{r.off}% off</span> : <span className="text-slate-500">Regular fee</span>}</td></tr>)}</tbody></table>
+          </div>
+          <div className="overflow-hidden rounded-2xl border-2 border-brand-400 bg-white shadow-md dark:bg-slate-800">
+            <div className="bg-brand-700 px-4 py-3 text-white"><h3 className="text-lg font-bold">💳 IIT stream fees per year</h3><p className="text-sm text-brand-100">On top of the normal school fees</p></div>
+            <table className="w-full text-sm"><thead className="bg-brand-50 text-left text-brand-800 dark:bg-slate-700 dark:text-brand-200"><tr><th className="px-4 py-2">Class</th><th className="px-4 py-2 text-right">IIT fee</th><th className="px-4 py-2 text-right">IIT books</th></tr></thead>
+              <tbody>
+                <tr className="border-t border-brand-100"><td className="px-4 py-2.5 font-medium">Class 6</td><td className="px-4 py-2.5 text-right font-semibold text-emerald-700" colSpan={2}>Free foundation</td></tr>
+                {paid.map((c: any) => <tr key={c.class} className="border-t border-brand-100"><td className="px-4 py-2.5 font-medium">{c.class}</td><td className="px-4 py-2.5 text-right tabular-nums">{inr(c.fee)}</td><td className="px-4 py-2.5 text-right tabular-nums">{inr(c.books)}</td></tr>)}
+              </tbody></table>
+          </div>
+        </div>
+        <p className="mt-4 text-sm text-slate-600">The scholarship is taken off the IIT fee. Books are charged in full. Admissions to the IIT sections open for {year}.</p>
+      </div>
+    </section>
+  )
+}
 
 export function Home() {
   const q = useQuery({ queryKey: ['site'], queryFn: () => api.get('/api/public/site') })
@@ -247,6 +285,7 @@ export function Home() {
           <div className="mt-6 flex flex-wrap gap-3"><Link to="/register/parent" className="btn-primary">Register as a parent</Link><Link to="/login" className="btn-ghost">Portal sign in</Link></div>
         </div>
       </section>
+      {q.data?.iit && <IITSection iit={q.data.iit} />}
       {(q.data?.fees?.classes || []).length > 0 && (
         <section id="fees" className="mx-auto max-w-6xl px-4 py-14">
           <h2 className="text-2xl font-semibold text-brand-800">Fee structure {q.data.fees.year}</h2>

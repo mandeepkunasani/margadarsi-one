@@ -11,6 +11,7 @@ import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, Librar
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
+import IITFoundationPage from './pages/IIT'
 import { DisciplinePage, FamilyExamsPage, MeetingRequestsPage, MyClassPage, MySubstitutionsPage, SessionsPage, SubCancelRequestsPage } from './pages/Classroom'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
@@ -84,6 +85,7 @@ export default function App() {
         <Route path="/checkin" element={<CheckinScan />} />
         <Route path="/my-attendance" element={<MyStaffAttendance />} />
         <Route path="/my-substitutions" element={<MySubstitutionsPage />} />
+        <Route path="/iit-foundation" element={<Allow perm="fees:read"><IITFoundationPage /></Allow>} />
         <Route path="/office/substitute-requests" element={<Allow perm="timetable:write"><SubCancelRequestsPage /></Allow>} />
         <Route path="/my-class" element={<Allow roles={['teacher']}><MyClassPage /></Allow>} />
         <Route path="/exam-seats" element={<Allow roles={['parent', 'student']}><FamilyExamsPage /></Allow>} />
