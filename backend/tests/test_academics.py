@@ -261,26 +261,24 @@ def test_admin_can_add_and_edit_marks_even_after_approval(client, school, db):
     assert upd.before["marks"] == 18 and upd.after["marks"] == 21 and upd.reason == "Re-totalled after the paper was approved" and upd.user_id
 
 
-def test_leaders_message_teachers_in_portal(client, school):
+def test_leaders_message_staff_by_group(client, school):
     from tests.conftest import login
     h = login(client, "admin")
-    lst = client.get("/api/comms/teachers", headers=h)
-    assert lst.status_code == 200 and len(lst.json()) >= 2
-    ids = {t["name"]: t["id"] for t in lst.json()}
-    pick = lst.json()[0]["id"]
-    r = client.post("/api/comms/teacher-message", headers=h, json={"title": "Staff meeting", "body": "Friday after school", "staff_ids": [pick]})
+    d = client.get("/api/comms/staff?group=teachers", headers=h).json()
+    assert [g["key"] for g in d["groups"]][:2] == ["all", "teachers"] and len(d["staff"]) >= 2
+    pick = d["staff"][0]["id"]
+    r = client.post("/api/comms/staff-message", headers=h, json={"title": "Staff meeting", "body": "Friday after school", "group": "teachers", "staff_ids": [pick]})
     assert r.status_code == 200, r.text
-    assert r.json()["teachers"] == 1
-    r2 = client.post("/api/comms/teacher-message", headers=h, json={"title": "Holiday", "body": "School closed Monday"})
-    assert r2.status_code == 200 and r2.json()["to"] == "All teachers"
-    hist = client.get("/api/comms/teacher-messages", headers=h).json()
+    assert r.json()["reached"] == 1
+    r2 = client.post("/api/comms/staff-message", headers=h, json={"title": "Holiday", "body": "School closed Monday", "group": "teachers"})
+    assert r2.status_code == 200 and r2.json()["to"] == "Teachers"
+    assert client.post("/api/comms/staff-message", headers=h, json={"title": "X", "body": "Y", "group": "nope"}).status_code == 422
+    hist = client.get("/api/comms/staff-messages", headers=h).json()
     assert [m["title"] for m in hist[:2]] == ["Holiday", "Staff meeting"]
-    # Each teacher sees the all-teacher message; only the picked one sees the picked message.
     seen = {}
     for u in ("teacher", "teacher2"):
         th = login(client, u)
         seen[u] = [n["title"] for n in client.get("/api/comms/my-notices", headers=th).json()]
         assert "Holiday" in seen[u]
     assert sum("Staff meeting" in v for v in seen.values()) == 1
-    # Teachers can't send to teachers.
-    assert client.post("/api/comms/teacher-message", headers=login(client, "teacher"), json={"title": "Hi", "body": "Test"}).status_code == 403
+    assert client.post("/api/comms/staff-message", headers=login(client, "teacher"), json={"title": "Hi", "body": "Test"}).status_code == 403

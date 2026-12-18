@@ -120,54 +120,67 @@ export function ClassTeacherUpdate() {
 }
 
 
-// Admin, chairman, directors and headmaster message every teacher or the teachers they pick, in the teacher portal.
-export function TeacherMessages() {
+// Admin, chairman, directors and headmaster message a staff group, or people picked in it, in the staff portal.
+export function StaffMessages() {
   const toast = useToast()
   const confirmBox = useConfirm()
-  const teachers = useQuery({ queryKey: ['message-teachers'], queryFn: () => api.get('/api/comms/teachers') })
-  const history = useQuery({ queryKey: ['teacher-messages'], queryFn: () => api.get('/api/comms/teacher-messages') })
+  const [group, setGroup] = useState('all')
+  const staff = useQuery({ queryKey: ['message-staff', group], queryFn: () => api.get(`/api/comms/staff?group=${group}`), placeholderData: keepPreviousData })
+  const history = useQuery({ queryKey: ['staff-messages'], queryFn: () => api.get('/api/comms/staff-messages') })
   const [picked, setPicked] = useState<number[]>([])
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [problem, setProblem] = useState('')
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState<any>(null)
-  if (teachers.isLoading) return <Spinner />
-  if (teachers.isError) return <ErrorBox error={teachers.error} />
-  const list: any[] = (teachers.data as any[]) || []
+  if (staff.isLoading && !staff.data) return <Spinner />
+  if (staff.isError) return <ErrorBox error={staff.error} />
+  const d: any = staff.data
+  const list: any[] = d.staff || []
+  const groupLabel = (d.groups.find((g: any) => g.key === group) || {}).label || 'Staff'
   const toggle = (id: number) => setPicked(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id])
-  const who = picked.length ? `${picked.length} picked teacher${picked.length === 1 ? '' : 's'}` : `all ${list.length} teachers`
+  const chosen = picked.length ? list.filter(x => picked.includes(x.id)) : list
+  const reach = chosen.filter(x => x.has_login).length
   const send = async () => {
     if (title.trim().length < 2) { setProblem('Please type a title for the message.'); return }
     if (body.trim().length < 2) { setProblem('Please type the message.'); return }
+    if (!reach) { setProblem('None of the staff chosen has a portal login yet, so nobody would get it.'); return }
     setProblem('')
-    if (!(await confirmBox({ title: 'Send to teachers?', message: `This goes to ${who} in the teacher portal.` }))) return
+    if (!(await confirmBox({ title: 'Send to staff?', message: `This goes to ${reach} ${groupLabel.toLowerCase()} in the staff portal.` }))) return
     setSending(true)
     try {
-      const r = await api.post('/api/comms/teacher-message', { title: title.trim(), body: body.trim(), staff_ids: picked })
+      const r = await api.post('/api/comms/staff-message', { title: title.trim(), body: body.trim(), group, staff_ids: picked })
       setResult(r); setTitle(''); setBody(''); setPicked([]); history.refetch()
-      toast('success', 'Message sent to teachers')
+      toast('success', 'Message sent to staff')
     } catch (e: any) { setProblem(`Not sent: ${e.message}`); toast('error', e.message) } finally { setSending(false) }
   }
   return (
     <div className="space-y-6">
-      <PageHeader title="Message teachers" subtitle="Send a message to every teacher, or only to the teachers you pick. It shows on their notice board and as a notification in the teacher portal." />
+      <PageHeader title="Message staff" subtitle="Pick a staff group, then send to everyone in it or only the people you tick. It shows on their notice board and as a notification in their portal." />
       <Card title="Who gets it">
-        <p className="mb-3 text-sm text-slate-600">{picked.length ? 'Only the teachers ticked below.' : 'Nothing ticked means every teacher.'}</p>
+        <Field label="Staff group">
+          <select className="input sm:w-72" value={group} onChange={e => { setGroup(e.target.value); setPicked([]) }}>
+            {d.groups.map((g: any) => <option key={g.key} value={g.key}>{g.label}</option>)}
+          </select>
+        </Field>
+        <p className="my-3 text-sm text-slate-600">{picked.length ? 'Only the people ticked below.' : `Nothing ticked means everyone in ${groupLabel.toLowerCase()}.`} Grey names have no portal login yet, so they can't get messages.</p>
         <div className="flex flex-wrap gap-2">{list.map(t => (
-          <button key={t.id} type="button" title={t.designation} onClick={() => toggle(t.id)} className={`rounded-full border px-3 py-1 text-sm ${picked.includes(t.id) ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>{t.name}</button>))}</div>
+          <button key={t.id} type="button" title={`${t.designation}${t.has_login ? '' : ' · no login yet'}`} onClick={() => toggle(t.id)}
+            className={`rounded-full border px-3 py-1 text-sm ${picked.includes(t.id) ? 'border-brand-600 bg-brand-600 text-white' : t.has_login ? 'border-slate-300 bg-white text-slate-700' : 'border-dashed border-slate-300 bg-slate-50 text-slate-400'}`}>{t.name}</button>))}</div>
+        <p className="mt-3 text-xs text-slate-500">{d.with_login} with a login · {d.without_login} without a login</p>
       </Card>
       <Card title="Message">
         <div className="space-y-3">
           <Field label="Title" required><input className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Staff meeting after school on Friday" /></Field>
           <Field label="Message" required><textarea className="input min-h-[140px]" value={body} onChange={e => setBody(e.target.value)} /></Field>
           {problem && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{problem}</p>}
-          <button type="button" className="btn-primary w-full sm:w-auto" disabled={sending} onClick={send}>{sending ? 'Sending…' : `Send to ${who}`}</button>
+          <button type="button" className="btn-primary w-full sm:w-auto" disabled={sending} onClick={send}>{sending ? 'Sending…' : `Send to ${reach} ${groupLabel.toLowerCase()}`}</button>
         </div>
       </Card>
       {result && (
         <Card title="Sent">
-          <p className="text-sm text-emerald-800">✓ Sent to {result.to === 'All teachers' ? `all ${result.teachers} teachers` : `${result.teachers} teacher${result.teachers === 1 ? '' : 's'}: ${result.names.join(', ')}`}. They see it on their notice board and get a notification in the portal.</p>
+          <p className="text-sm text-emerald-800">✓ Sent to {result.reached} ({result.to.toLowerCase()}). They see it on their notice board and get a notification in the portal.</p>
+          {result.no_login.length > 0 && <p className="mt-2 text-sm text-amber-800">Not reached, no portal login yet: {result.no_login.join(', ')}.</p>}
         </Card>)}
       <Card title="Messages sent before">
         {(history.data as any[] || []).length === 0 ? <Empty title="No messages yet" /> : (

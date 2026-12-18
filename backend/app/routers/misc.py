@@ -204,7 +204,7 @@ def notice_audience_users(db: Session, n: SchoolNotice) -> list[int]:
     stmt = select(User.id).where(User.status == "active")
     ids = set(db.scalars(stmt))
     picked = {int(r[5:]) for r in (n.audience_roles or []) if isinstance(r, str) and r.startswith("user:") and r[5:].isdigit()}
-    roles = [r for r in (n.audience_roles or []) if not (isinstance(r, str) and r.startswith("user:"))]
+    roles = [r for r in (n.audience_roles or []) if not (isinstance(r, str) and (r.startswith("user:") or r.startswith("group:")))]
     if picked:  # a message to chosen people (e.g. picked teachers)
         ids &= picked
     if roles:
@@ -227,8 +227,11 @@ def notice_audience_users(db: Session, n: SchoolNotice) -> list[int]:
 def _audience_label(n) -> str:
     roles = n.audience_roles or []
     picked = [r for r in roles if isinstance(r, str) and r.startswith("user:")]
-    rest = [r for r in roles if r not in picked]
-    parts = rest + ([f"{len(picked)} picked {'person' if len(picked) == 1 else 'people'}"] if picked else [])
+    group = next((r[6:] for r in roles if isinstance(r, str) and r.startswith("group:")), None)
+    rest = [r for r in roles if r not in picked and not (isinstance(r, str) and r.startswith("group:"))]
+    if group:
+        rest.append(STAFF_GROUPS.get(group, "Staff"))
+    parts = rest + ([f"{len(picked)} {'person' if len(picked) == 1 else 'people'}"] if picked else [])
     return ", ".join(parts) or "Everyone"
 
 
@@ -375,57 +378,89 @@ def broadcasts(db: Session = Depends(get_db), p: Principal = Depends(current)):
     return out
 
 
-# ── Messages to teachers (admin, chairman, directors, headmaster) ──
+# ── Messages to staff (admin, chairman, directors, headmaster) ──
+STAFF_GROUPS = {"all": "All staff", "teachers": "Teachers", "headmaster": "Headmaster", "office": "Office & support staff",
+                "drivers": "Bus drivers", "attendants": "Bus attendants"}
+LEADER_TITLES = ("director", "chairman", "founder")
+
+
+def _staff_group(st: Staff) -> str | None:
+    d = (st.designation or "").lower()
+    if any(t in d for t in LEADER_TITLES):
+        return None  # leaders send these messages; they are not on the staff list
+    if st.staff_type == "teaching":
+        return "headmaster" if ("headmaster" in d or "principal" in d) else "teachers"
+    return {"driver": "drivers", "attendant": "attendants"}.get(st.staff_type, "office")
+
+
 class StaffMessageIn(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     body: str = Field(min_length=2, max_length=2000)
-    staff_ids: list[int] = []  # empty = every teacher
+    group: str = "all"
+    staff_ids: list[int] = []  # empty = everyone in the group
 
 
-def _teachers(db: Session) -> list[Staff]:
-    return list(db.scalars(select(Staff).where(Staff.staff_type == "teaching", Staff.is_archived.is_(False), Staff.user_id.is_not(None))
-                           .order_by(Staff.first_name, Staff.last_name)))
+def _staff_in(db: Session, group: str) -> list[Staff]:
+    if group not in STAFF_GROUPS:
+        raise HTTPException(422, "Unknown staff group")
+    out = []
+    for st in db.scalars(select(Staff).where(Staff.is_archived.is_(False)).order_by(Staff.first_name, Staff.last_name)):
+        g = _staff_group(st)
+        if g and (group == "all" or g == group):
+            out.append(st)
+    return out
 
 
-@comms.get("/teachers", summary="Teachers a message can go to")
-def message_teacher_list(db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
-    return [{"id": t.id, "name": t.full_name, "designation": t.designation} for t in _teachers(db) if t.user_id != p.id]
+@comms.get("/staff", summary="Staff a message can go to, by group")
+def message_staff_list(group: str = "all", db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
+    people = [st for st in _staff_in(db, group) if st.user_id != p.id]
+    return {"groups": [{"key": k, "label": v} for k, v in STAFF_GROUPS.items()],
+            "staff": [{"id": st.id, "name": st.full_name, "designation": st.designation, "group": STAFF_GROUPS[_staff_group(st)],
+                       "has_login": bool(st.user_id)} for st in people],
+            "with_login": sum(1 for st in people if st.user_id), "without_login": sum(1 for st in people if not st.user_id)}
 
 
-@comms.post("/teacher-message", summary="Message every teacher, or the teachers picked, in the teacher portal")
-def teacher_message(body: StaffMessageIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
-    teachers = [t for t in _teachers(db) if t.user_id != p.id]
+@comms.post("/staff-message", summary="Message a staff group, or people picked in it, in the staff portal")
+def staff_message(body: StaffMessageIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
+    people = [st for st in _staff_in(db, body.group) if st.user_id != p.id]
     if body.staff_ids:
         wanted = set(body.staff_ids)
-        teachers = [t for t in teachers if t.id in wanted]
-        if not teachers:
-            raise HTTPException(422, "None of the picked people is a teacher with a portal login")
-    user_ids = sorted({t.user_id for t in teachers})
-    audience = [f"user:{u}" for u in user_ids] if body.staff_ids else ["teacher"]
+        people = [st for st in people if st.id in wanted]
+    reach = [st for st in people if st.user_id]
+    if not reach:
+        raise HTTPException(422, "None of these staff has a portal login yet, so the message can't reach anyone")
+    user_ids = sorted({st.user_id for st in reach})
+    label = ("Picked " if body.staff_ids else "") + STAFF_GROUPS[body.group].lower() if body.staff_ids else STAFF_GROUPS[body.group]
+    audience = [f"group:{body.group}"] + [f"user:{u}" for u in user_ids]
     n = SchoolNotice(title=body.title, body=body.body, kind="announcement", audience_roles=audience, section_ids=[], grade_ids=[],
                      published_by=p.id, publish_at=datetime.now(timezone.utc))
     db.add(n)
     db.flush()
     # Portal only: no SMS, email or WhatsApp.
     notify(db, user_ids, body.title, body.body[:500], "notice", link="/notices", channels=(), loop=getattr(request.app.state, "loop", None))
-    audit(db, p, "teacher_message", "school_notices", n.id, after={"teachers": len(user_ids), "picked": bool(body.staff_ids)}, request=request)
+    audit(db, p, "staff_message", "school_notices", n.id, after={"group": body.group, "staff": len(user_ids), "picked": bool(body.staff_ids)},
+          request=request)
     db.commit()
-    return {"ok": True, "notice_id": n.id, "teachers": len(user_ids), "to": "Picked teachers" if body.staff_ids else "All teachers",
-            "names": [t.full_name for t in teachers][:50]}
+    return {"ok": True, "notice_id": n.id, "to": label, "reached": len(user_ids), "names": [st.full_name for st in reach][:60],
+            "no_login": [st.full_name for st in people if not st.user_id][:60]}
 
 
-@comms.get("/teacher-messages", summary="Messages already sent to teachers")
-def teacher_messages(db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
+@comms.get("/staff-messages", summary="Messages already sent to staff")
+def staff_messages(db: Session = Depends(get_db), p: Principal = Depends(require("notices:write"))):
     out = []
     for n in db.scalars(select(SchoolNotice).where(SchoolNotice.is_archived.is_(False)).order_by(SchoolNotice.id.desc()).limit(200)):
         roles = n.audience_roles or []
         picked = [r for r in roles if isinstance(r, str) and r.startswith("user:")]
-        if roles != ["teacher"] and not (picked and len(picked) == len(roles)):
+        group = next((r[6:] for r in roles if isinstance(r, str) and r.startswith("group:")), None)
+        if roles == ["teacher"]:
+            to = "Teachers"
+        elif group or (picked and len(picked) == len(roles)):
+            to = f"{STAFF_GROUPS.get(group or 'teachers', 'Staff')} ({len(picked)} reached)"
+        else:
             continue
         sender = db.get(User, n.published_by) if n.published_by else None
         out.append({"id": n.id, "title": n.title, "body": n.body, "sent_at": n.publish_at.isoformat() if n.publish_at else None,
-                    "to": "All teachers" if roles == ["teacher"] else f"{len(picked)} picked teacher{'s' if len(picked) != 1 else ''}",
-                    "read": len(n.read_by or []), "sent_by": sender.full_name if sender else ""})
+                    "to": to, "read": len(n.read_by or []), "sent_by": sender.full_name if sender else ""})
         if len(out) >= 50:
             break
     return out
