@@ -19,6 +19,11 @@ class SubstituteAssignment(Entity):
     substitute_staff_id: Mapped[int] = mapped_column(ForeignKey("staff.id"), index=True)
     note: Mapped[str] = mapped_column(String(200), default="")
     confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # the substitute can ask to be let off in a serious situation; the headmaster or admin accepts or rejects
+    cancel_status: Mapped[str] = mapped_column(String(10), default="")  # ''|requested|accepted|rejected
+    cancel_reason: Mapped[str] = mapped_column(String(300), default="")
+    cancel_note: Mapped[str] = mapped_column(String(300), default="")
+    cancel_handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class Certificate(Entity):

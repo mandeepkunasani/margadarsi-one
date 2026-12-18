@@ -199,6 +199,12 @@ def assign_sub(body: SubIn, request: Request, db: Session = Depends(get_db), p: 
                f"Please take {sec.label} ({subj.name if subj else ''}) in period {per.number if per else ''} "
                f"({_hhmm(per.start_time) if per else ''}) on {body.on_date.strftime('%d %b')}." + (f" {body.note}" if body.note else ""),
                "timetable", link="/my-substitutions", channels=(), loop=_loop(request))
+    ab = db.get(Staff, e.staff_id)
+    if ab and ab.user_id:
+        notify(db, [ab.user_id], "Your class is covered",
+               f"{sub.full_name} will take {sec.label} ({subj.name if subj else ''}) in period {per.number if per else ''} "
+               f"on {body.on_date.strftime('%d %b')}.", "timetable", link="/my-substitutions", channels=(), loop=_loop(request))
+    a.cancel_status, a.cancel_reason, a.cancel_note = "", "", ""
     audit(db, p, "assign_substitute", "substitute_assignments", a.id, after=body.model_dump(mode="json"), request=request)
     db.commit()
     return {"ok": True, "id": a.id}
@@ -788,12 +794,17 @@ def seating_plan(aid: int, fmt: str | None = None, db: Session = Depends(get_db)
 
 @router.get("/exams/{aid}/hall-tickets", summary="Hall tickets for a class (PDF), two to a page")
 def hall_tickets(aid: int, section_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("exams:read"))):
+    a = db.get(Assessment, aid) or _404("Exam not found")
+    sec = db.get(Section, section_id) or _404("Class not found")
+    return hall_ticket_pdf(db, a, sec)
+
+
+def hall_ticket_pdf(db: Session, a: Assessment, sec: Section, only_student: int | None = None):
+    """Hall tickets for one class, or for one child in it."""
     from reportlab.lib import colors
     from reportlab.lib.units import mm
     from reportlab.platypus import KeepTogether, Paragraph, Spacer, Table, TableStyle
     from ..services.pdf import _build, styles
-    a = db.get(Assessment, aid) or _404("Exam not found")
-    sec = db.get(Section, section_id) or _404("Class not found")
     papers = db.scalars(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id, ExamSchedule.grade_id == sec.grade_id,
                                                   ExamSchedule.is_archived.is_(False)).order_by(ExamSchedule.exam_date, ExamSchedule.start_time)).all()
     subjects = {x.id: x.name for x in db.scalars(select(Subject))}
@@ -801,6 +812,8 @@ def hall_tickets(aid: int, section_id: int, request: Request, db: Session = Depe
     school = db.scalar(select(SchoolProfile))
     studs = db.scalars(select(Student).where(Student.section_id == sec.id, Student.status == "active", Student.is_archived.is_(False))).all()
     studs = sorted(studs, key=lambda s: (s.roll_number or 0, s.full_name))
+    if only_student:
+        studs = [s for s in studs if s.id == only_student]
     story = []
     rows = [["Date", "Day", "Time", "Subject", "Invigilator sign"]] + [
         [x.exam_date.strftime("%d-%m-%Y"), DAYS[x.exam_date.weekday()][:3], f"{_hhmm(x.start_time)}–{_hhmm(x.end_time)}",
@@ -824,7 +837,7 @@ def hall_tickets(aid: int, section_id: int, request: Request, db: Session = Depe
         story.insert(0, Paragraph("<font color='red'>This exam has no papers for this class yet.</font>", styles["Normal"]))
     buf = _build(story)
     return StreamingResponse(buf, media_type="application/pdf",
-                             headers={"Content-Disposition": f'inline; filename="hall-tickets-{sec.label}.pdf"'})
+                             headers={"Content-Disposition": f'inline; filename="hall-tickets-{sec.label.replace(" ", "")}.pdf"'})
 
 
 # ───────────── gate passes and visitors ─────────────
