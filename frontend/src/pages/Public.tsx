@@ -243,11 +243,15 @@ export function Home() {
           <div className="mt-6 flex flex-wrap gap-3"><Link to="/register/parent" className="btn-primary">Register as a parent</Link><Link to="/login" className="btn-ghost">Portal sign in</Link></div>
         </div>
       </section>
-      {(q.data?.events || []).some((e: any) => e.kind === 'holiday') && (
+      {(q.data?.holidays || []).length > 0 && (
         <section id="holidays" className="mx-auto max-w-6xl px-4 py-14">
           <h2 className="text-2xl font-semibold text-brand-800">Holidays 2026-27</h2>
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 md:grid-cols-3">{(q.data?.events || []).filter((e: any) => e.kind === 'holiday').map((e: any) => (
-            <div key={e.id} className="card flex items-center gap-4 p-5"><div className="text-3xl">🎉</div><div><b className="text-brand-800">{e.title}</b><div className="text-sm text-slate-600">{fmtDate(e.start_date)}{e.end_date && e.end_date !== e.start_date ? ` to ${fmtDate(e.end_date)}` : ''}</div></div></div>))}</div>
+          <p className="mt-2 text-slate-600">Festival and national holidays for the school year. Dates for Ramzan, Milad-un-Nabi and Moharrum depend on the moon and may move by a day.</p>
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 md:grid-cols-3">{(q.data?.holidays || []).map((e: any) => {
+            const past = (e.end_date || e.start_date) < new Date().toISOString().slice(0, 10)
+            return (
+              <div key={e.id} className={`card flex items-center gap-4 p-4 ${past ? 'opacity-50' : ''}`}><div className="text-2xl">{past ? '✓' : '🎉'}</div><div><b className="text-brand-800">{e.title}</b><div className="text-sm text-slate-600">{fmtDate(e.start_date)}{e.end_date && e.end_date !== e.start_date ? ` to ${fmtDate(e.end_date)}` : ''}</div></div></div>)
+          })}</div>
           <p className="mt-4 text-sm text-slate-500">School buses do not run on holidays, Sundays or second Saturdays.</p>
         </section>)}
       {(s.facilities || []).length > 0 && (

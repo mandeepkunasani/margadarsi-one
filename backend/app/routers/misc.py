@@ -470,6 +470,9 @@ def site(db: Session = Depends(get_db)):
                                             .order_by(SchoolNotice.id.desc()).limit(10))],
             "events": [to_dict(e) for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.end_date >= today,
                                                                                     CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date).limit(10))],
+            "holidays": [{"id": e.id, "title": e.title, "start_date": e.start_date.isoformat(), "end_date": e.end_date.isoformat() if e.end_date else None}
+                         for e in db.scalars(select(CalendarEvent).where(CalendarEvent.is_public.is_(True), CalendarEvent.kind == "holiday",
+                                                                          CalendarEvent.is_archived.is_(False)).order_by(CalendarEvent.start_date))],
             "gallery": [to_dict(g) for g in db.scalars(select(GalleryItem).where(GalleryItem.is_archived.is_(False)).order_by(GalleryItem.id.desc()).limit(24))],
             "grades": [{"id": g.id, "name": g.name} for g in db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order))],
             "stats": {"students": db.scalar(select(func.count()).select_from(Student).where(Student.status == "active")),
