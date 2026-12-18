@@ -15,7 +15,7 @@ from ..deps import (Principal, accessible_student_ids, assert_student_access, au
                     require, staff_for, student_for, teacher_section_ids, to_dict, class_teacher_section_ids)
 from ..models import (AcademicYear, AdmissionApplication, AssetMaintenance, Book, CalendarEvent, GalleryItem, Grade, Guardian,
                       InventoryItem, LibraryLoan, Message, MessageReply, Notification, SchoolNotice, SchoolProfile, Section,
-                      Staff, StockMovement, Student, StudentGuardian, Subject, Supplier, TeacherAssignment, User, Vehicle)
+                      Staff, StockMovement, Student, StudentGuardian, Subject, Supplier, SystemSetting, TeacherAssignment, User, Vehicle)
 from ..services.infra import limiter, next_number, save_upload, sign_key, verify_signed
 from ..services.notify import _send_whatsapp, channel_status, notify
 
@@ -850,3 +850,77 @@ def app_status(body: StatusIn, request: Request, db: Session = Depends(get_db)):
               "waitlisted": "Waiting list", "admitted": "Admitted"}
     return {"application_no": a.application_no, "student_name": a.student_name, "status": a.status, "label": labels.get(a.status, a.status),
             "test_date": a.test_date.isoformat() if a.test_date else None}
+
+
+# ───────────── Live staff meetings (video) ─────────────
+# Only the admin starts a meeting; every signed-in staff member and leader can join; parents and students never see it.
+# The call itself runs on Jitsi Meet (free, no account for the school): the portal only hands out an unguessable room link.
+meetings = APIRouter(prefix="/api/meetings", tags=["communication"])
+MEETING_KEY = "staff_meeting"
+NOT_STAFF = {"parent", "student"}
+
+
+def _meeting_eligible(p: Principal) -> bool:
+    return any(r not in NOT_STAFF for r in p.roles)
+
+
+def _meeting_row(db: Session) -> SystemSetting | None:
+    return db.scalar(select(SystemSetting).where(SystemSetting.key == MEETING_KEY))
+
+
+def _meeting_out(m: dict | None, p: Principal) -> dict:
+    live = bool(m and m.get("active"))
+    out = {"live": live, "can_start": "super_admin" in p.roles}
+    if live:
+        out.update({k: m.get(k) for k in ("title", "started_at", "started_by")})
+        out["join_url"] = f"https://meet.jit.si/{m['room']}"
+    return out
+
+
+@meetings.get("/current", summary="The staff meeting running now, if any")
+def current_meeting(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not _meeting_eligible(p):
+        raise HTTPException(403, "Staff meetings are for school staff only")
+    row = _meeting_row(db)
+    return _meeting_out(row.value if row and isinstance(row.value, dict) else None, p)
+
+
+class MeetingIn(BaseModel):
+    title: str = Field(default="Staff meeting", min_length=2, max_length=120)
+
+
+@meetings.post("/start", summary="Start a staff meeting (admin only)")
+def start_meeting(body: MeetingIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if "super_admin" not in p.roles:
+        raise HTTPException(403, "Only the admin can start a staff meeting")
+    import secrets
+    row = _meeting_row(db)
+    if row and isinstance(row.value, dict) and row.value.get("active"):
+        raise HTTPException(409, "A meeting is already running. End it before starting another.")
+    m = {"active": True, "title": body.title.strip(), "room": "MargadarsiStaff" + secrets.token_hex(10),
+         "started_at": datetime.now(timezone.utc).isoformat(), "started_by": p.user.full_name}
+    if row:
+        row.value = m
+    else:
+        db.add(SystemSetting(key=MEETING_KEY, value=m, description="Live staff meeting (video)"))
+    # Tell every staff member with a login, in the portal only.
+    staff_ids = [u for u in db.scalars(select(Staff.user_id).where(Staff.is_archived.is_(False), Staff.user_id.is_not(None))) if u != p.id]
+    from ..models import Role, UserRoleAssignment
+    leaders = set(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(["chairman", "director", "principal"]))))
+    notify(db, sorted(set(staff_ids) | leaders - {p.id}), f"Meeting live: {m['title']}", "The admin has started a staff meeting. Open the portal and tap Join.",
+           "meeting", link="/meeting", channels=(), loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "start_meeting", "system_settings", MEETING_KEY, after={"title": m["title"]}, request=request)
+    db.commit()
+    return _meeting_out(m, p)
+
+
+@meetings.post("/end", summary="End the staff meeting (admin only)")
+def end_meeting(request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if "super_admin" not in p.roles:
+        raise HTTPException(403, "Only the admin can end a staff meeting")
+    row = _meeting_row(db)
+    if row and isinstance(row.value, dict) and row.value.get("active"):
+        row.value = {**row.value, "active": False, "ended_at": datetime.now(timezone.utc).isoformat()}
+        audit(db, p, "end_meeting", "system_settings", MEETING_KEY, request=request)
+        db.commit()
+    return {"live": False, "can_start": True}

@@ -13,6 +13,7 @@ import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, Chil
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
 import { Devices, DriverApp, FleetLive, FleetReport, TransportDashboard, TransportStaff, Trips } from './pages/Transport'
 import { ClassTeacherUpdate, ParentMessages, StaffMessages } from './pages/Comms'
+import { MeetingPage } from './pages/Meeting'
 import { RESOURCES } from './resources'
 
 function Protected({ children }: { children: ReactNode }) {
@@ -51,6 +52,7 @@ export default function App() {
         <Route path="/messages" element={<Messages />} />
         <Route path="/comms/parents" element={<ParentMessages />} />
         <Route path="/comms/staff" element={<StaffMessages />} />
+        <Route path="/meeting" element={<MeetingPage />} />
         <Route path="/comms/teachers" element={<StaffMessages />} />
         <Route path="/comms/class-update" element={<ClassTeacherUpdate />} />
         <Route path="/notices" element={<MyNotices />} />

@@ -179,5 +179,7 @@ export function navFor(roles: string[]): NavItem[] {
   const seen = new Set<string>()
   const out: NavItem[] = []
   for (const r of roles) for (const item of NAV[r] || []) if (!seen.has(item.to)) { seen.add(item.to); out.push(item) }
+  // Live staff meetings: every staff role and leader, never parents or students.
+  if (roles.some(r => r !== 'parent' && r !== 'student')) out.push({ to: '/meeting', label: 'Staff meeting', icon: '🎥', section: 'Communication' })
   return out
 }

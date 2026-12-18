@@ -282,3 +282,21 @@ def test_leaders_message_staff_by_group(client, school):
         assert "Holiday" in seen[u]
     assert sum("Staff meeting" in v for v in seen.values()) == 1
     assert client.post("/api/comms/staff-message", headers=login(client, "teacher"), json={"title": "Hi", "body": "Test"}).status_code == 403
+
+
+def test_only_admin_starts_staff_meeting(client, school):
+    from tests.conftest import login
+    th = login(client, "teacher")
+    assert client.get("/api/meetings/current", headers=th).json()["live"] is False
+    assert client.post("/api/meetings/start", headers=th, json={"title": "Try"}).status_code == 403
+    assert client.post("/api/meetings/start", headers=login(client, "principal"), json={"title": "Try"}).status_code == 403
+    h = login(client, "admin")
+    r = client.post("/api/meetings/start", headers=h, json={"title": "Exam planning"})
+    assert r.status_code == 200 and r.json()["join_url"].startswith("https://meet.jit.si/MargadarsiStaff")
+    assert client.post("/api/meetings/start", headers=h, json={"title": "Again"}).status_code == 409
+    cur = client.get("/api/meetings/current", headers=th).json()
+    assert cur["live"] and cur["title"] == "Exam planning" and cur["can_start"] is False
+    assert client.get("/api/meetings/current", headers=login(client, "9000000201")).status_code == 403  # parent
+    assert client.post("/api/meetings/end", headers=th).status_code == 403
+    assert client.post("/api/meetings/end", headers=h).status_code == 200
+    assert client.get("/api/meetings/current", headers=th).json()["live"] is False

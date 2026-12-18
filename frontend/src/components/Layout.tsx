@@ -7,6 +7,7 @@ import { getLang, setLang, t } from '../i18n'
 import { connectLive, disconnectLive, subscribe } from '../live'
 import { navFor } from '../nav'
 import { ErrorBoundary, useToast } from './ui'
+import { MeetingBanner } from '../pages/Meeting'
 
 const ROLE_LABEL: Record<string, string> = {
   super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accounts', admissions: 'Admissions', teacher: 'Teacher',
@@ -115,6 +116,7 @@ export default function Layout() {
             <button className="btn-ghost btn-sm" onClick={async () => { await logout(); navigate('/login') }}>{t('Sign out')}</button>
           </div>
         </header>
+        <MeetingBanner />
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6"><ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary></main>
       </div>
     </div>

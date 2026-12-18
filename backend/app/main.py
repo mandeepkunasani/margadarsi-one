@@ -88,7 +88,7 @@ for r in [auth.router, admin.router, admin.roles_router, admin.settings_router,
           transport.router, transport.vehicles, transport.stops, transport.routes, transport.route_stops, transport.assignments,
           transport.maintenance, transport.fuel, transport.geofences, transport.alerts_crud, transport.ws_router,
           misc.library, misc.books, misc.inventory, misc.items, misc.suppliers, misc.asset_maint, misc.comms, misc.notices,
-          misc.files, misc.public, misc.gallery,
+          misc.files, misc.public, misc.gallery, misc.meetings,
           dashboards.router, dashboards.reports]:
     app.include_router(r)
 
