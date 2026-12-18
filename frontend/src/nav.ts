@@ -10,6 +10,7 @@ const COMMON_END: NavItem[] = [
 export const NAV: Record<string, NavItem[]> = {
   super_admin: [
     { to: '/admin', label: 'Dashboard', icon: '🏠' },
+    { to: '/director/finance', label: 'Finance summary', icon: '💰' },
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/admin/users', label: 'Users & profiles', icon: '👥', section: 'Administration' },
     { to: '/admin/pending', label: 'Approvals', icon: '✅', section: 'Administration' },
@@ -62,6 +63,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/accounts/expenses', label: 'Expenses', icon: '📤', section: 'Accounts' },
     { to: '/accounts/income', label: 'Other income', icon: '📥', section: 'Accounts' },
     { to: '/accounts/cashbook', label: 'Cashbook', icon: '📒', section: 'Accounts' },
+    { to: '/director/finance', label: 'Finance summary', icon: '💰', section: 'Accounts' },
     { to: '/accounts/payroll', label: 'Payroll', icon: '🧮', section: 'Payroll' },
     { to: '/accounts/salary', label: 'Salary structures', icon: '📑', section: 'Payroll' },
     { to: '/reports', label: 'Reports', icon: '📊', section: 'Payroll' },
@@ -159,7 +161,7 @@ const ADMIN_GROUPS: [string, string][] = [['director', 'Executive'], ['principal
 NAV.super_admin = [
   ...NAV.super_admin,
   ...ADMIN_GROUPS.flatMap(([role, title]) => NAV[role]
-    .filter(i => !['/notices', '/messages', '/calendar'].includes(i.to))
+    .filter(i => !['/notices', '/messages', '/calendar', '/director/finance', '/director/live'].includes(i.to))
     .map(i => ({ ...i, label: i.label === 'Dashboard' ? `${title} dashboard` : i.label, section: title }))),
   { to: '/inventory', label: 'Inventory & assets', icon: '📦', section: 'Inventory' },
   ...COMMON_END,

@@ -463,6 +463,83 @@ def income_expenditure(year: int, db: Session = Depends(get_db), p: Principal = 
     return out
 
 
+
+def _fee_head(name: str) -> str:
+    n = (name or "").lower()
+    if "transport" in n or "bus" in n:
+        return "Transport fees"
+    if "uniform" in n or "t-shirt" in n or "tshirt" in n:
+        return "Uniform fees"
+    return "School fees (term, tuition and other)"
+
+
+@router.get("/finance-summary", summary="Money collected and spent by head, month by month", tags=["finance"])
+def finance_summary(start: date | None = None, end: date | None = None, db: Session = Depends(get_db),
+                    p: Principal = Depends(require("finance:read", "reports:read"))):
+    """One table of everything collected and spent for a school year (June to May by default)."""
+    today = date.today()
+    if not start:
+        start = date(today.year if today.month >= 6 else today.year - 1, 6, 1)
+    if not end:
+        end = date(start.year + 1, 5, 31)
+    months, m = [], date(start.year, start.month, 1)
+    while m <= end:
+        months.append(m.strftime("%Y-%m"))
+        m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    inc: dict[str, dict[str, float]] = {}
+    exp: dict[str, dict[str, float]] = {}
+
+    def add(book, head, month, amount):
+        if month in months and amount:
+            book.setdefault(head, {}).setdefault(month, 0.0)
+            book[head][month] = round(book[head][month] + float(amount), 2)
+
+    invoices = {}
+    rows = db.execute(select(FeeAllocation.amount, FeeAllocation.invoice_id, Payment.paid_on).join(Payment, Payment.id == FeeAllocation.payment_id)
+                      .where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end), FeeAllocation.is_archived.is_(False))).all()
+    for amount, inv_id, paid_on in rows:
+        if inv_id not in invoices:
+            inv = db.get(FeeInvoice, inv_id)
+            parts: dict[str, float] = {}
+            for it in (inv.items if inv else []) or []:
+                net = float(it.get("amount") or 0) - float(it.get("discount") or 0)
+                head = _fee_head(it.get("name", ""))
+                parts[head] = parts.get(head, 0) + max(net, 0)
+            invoices[inv_id] = parts or {"School fees (term, tuition and other)": 1.0}
+        parts = invoices[inv_id]
+        total = sum(parts.values()) or 1.0
+        for head, v in parts.items():
+            add(inc, head, paid_on.strftime("%Y-%m"), float(amount) * v / total)
+    allocated = db.scalar(select(func.coalesce(func.sum(FeeAllocation.amount), 0)).join(Payment, Payment.id == FeeAllocation.payment_id)
+                          .where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end), FeeAllocation.is_archived.is_(False)))
+    paid_total = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end)))
+    if float(paid_total) - float(allocated) > 0.5:  # advance payments not yet matched to an invoice
+        for pid, amount, paid_on in db.execute(select(Payment.id, Payment.amount, Payment.paid_on).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(start, end))).all():
+            used = db.scalar(select(func.coalesce(func.sum(FeeAllocation.amount), 0)).where(FeeAllocation.payment_id == pid, FeeAllocation.is_archived.is_(False)))
+            add(inc, "Advance fees (not yet on an invoice)", paid_on.strftime("%Y-%m"), float(amount) - float(used))
+    for cat, d, amount in db.execute(select(OtherIncome.category, OtherIncome.date, OtherIncome.amount).where(OtherIncome.date.between(start, end), OtherIncome.is_archived.is_(False))).all():
+        add(inc, f"Other income: {cat or 'General'}", d.strftime("%Y-%m"), amount)
+    for d, amount in db.execute(select(PayrollItem.paid_on, PayrollItem.net).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(start, end))).all():
+        add(exp, "Salaries", d.strftime("%Y-%m"), amount)
+    for cat, d, amount in db.execute(select(Expense.category, Expense.date, Expense.amount).where(Expense.date.between(start, end), Expense.is_archived.is_(False))).all():
+        add(exp, cat or "Other", d.strftime("%Y-%m"), amount)
+    for d, amount in db.execute(select(Refund.processed_on, Refund.amount).where(Refund.status == "paid", Refund.processed_on.between(start, end))).all():
+        add(exp, "Fee refunds", d.strftime("%Y-%m"), amount)
+
+    def lines(book):
+        out = [{"head": h, "months": {mm: book[h].get(mm, 0.0) for mm in months}, "total": round(sum(book[h].values()), 2)} for h in book]
+        return sorted(out, key=lambda x: -x["total"])
+
+    income, spending = lines(inc), lines(exp)
+    month_rows = []
+    for mm in months:
+        i = round(sum(x["months"][mm] for x in income), 2)
+        e = round(sum(x["months"][mm] for x in spending), 2)
+        month_rows.append({"month": mm, "collected": i, "spent": e, "surplus": round(i - e, 2)})
+    ti, te = round(sum(x["total"] for x in income), 2), round(sum(x["total"] for x in spending), 2)
+    return {"start": start.isoformat(), "end": end.isoformat(), "months": months, "income": income, "expenses": spending,
+            "by_month": month_rows, "total_collected": ti, "total_spent": te, "surplus": round(ti - te, 2)}
+
 # ───────────── HR & Payroll ─────────────
 hr = APIRouter(prefix="/api/hr", tags=["hr"])
 

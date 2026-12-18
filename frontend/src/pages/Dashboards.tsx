@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, fmtDateTime, inr } from '../api'
@@ -184,6 +185,70 @@ export function FinanceTrend() {
           <Line dataKey="income" stroke="#1c4370" strokeWidth={2} /><Line dataKey="expenditure" stroke="#e8891a" strokeWidth={2} /><Line dataKey="surplus" stroke="#10b981" strokeWidth={2} /></LineChart>
       </ResponsiveContainer></Card>
       <Card><SimpleTable rows={q.data} columns={['month', 'fee_income', 'other_income', 'expenses', 'refunds', 'payroll', 'surplus'].map(k => ({ key: k, label: k.replace('_', ' '), render: (r: any) => k === 'month' ? r.month : inr(r[k]) }))} /></Card>
+    </div>
+  )
+}
+
+
+const EDIT_LINKS: [RegExp, string, string][] = [
+  [/^Salaries/, '/accounts/payroll', 'Payroll'],
+  [/^Fee refunds/, '/accounts/refunds', 'Refunds'],
+  [/^Other income/, '/accounts/income', 'Other income'],
+  [/fees/i, '/accounts/invoices', 'Invoices'],
+]
+
+function editLink(head: string, kind: 'income' | 'expense') {
+  for (const [re, to, label] of EDIT_LINKS) if (re.test(head)) return { to, label }
+  return kind === 'expense' ? { to: '/accounts/expenses', label: 'Expenses' } : { to: '/accounts/payments', label: 'Payments' }
+}
+
+function schoolYearStart(d = new Date()) { return d.getMonth() >= 5 ? d.getFullYear() : d.getFullYear() - 1 }
+
+export function FinanceSummary() {
+  const [y, setY] = useState(schoolYearStart())
+  const [month, setMonth] = useState('')
+  const q = useQuery({ queryKey: ['finance-summary', y], queryFn: () => api.get(`/api/fees/finance-summary?start=${y}-06-01&end=${y + 1}-05-31`) })
+  if (q.isLoading) return <Spinner />
+  if (q.isError) return <ErrorBox error={q.error} />
+  const d: any = q.data
+  const amt = (l: any) => month ? l.months[month] || 0 : l.total
+  const inc = d.income.filter((l: any) => amt(l)), exp = d.expenses.filter((l: any) => amt(l))
+  const ti = inc.reduce((a: number, l: any) => a + amt(l), 0), te = exp.reduce((a: number, l: any) => a + amt(l), 0)
+  const mLabel = (m: string) => new Date(m + '-01').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  const Lines = ({ rows, kind }: { rows: any[]; kind: 'income' | 'expense' }) => (
+    <table className="w-full text-sm"><tbody>
+      {rows.map((l: any) => { const e = editLink(l.head, kind); return (
+        <tr key={l.head} className="border-b border-slate-100"><td className="py-2">{l.head}</td><td className="py-2 text-right font-medium tabular-nums">{inr(amt(l))}</td>
+          <td className="py-2 pl-3 text-right"><Link className="text-xs text-brand-700 underline" to={e.to}>Edit in {e.label}</Link></td></tr>) })}
+      {rows.length === 0 && <tr><td className="py-3 text-slate-500">Nothing recorded.</td></tr>}
+    </tbody></table>)
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Finance summary" actions={<div className="flex gap-2">
+        <select className="input" value={y} onChange={e => { setY(+e.target.value); setMonth('') }}>{[0, 1, 2].map(k => schoolYearStart() - k).map(v => <option key={v} value={v}>{v}-{String(v + 1).slice(2)} (June to May)</option>)}</select>
+        <select className="input" value={month} onChange={e => setMonth(e.target.value)}><option value="">Whole year</option>{d.months.map((m: string) => <option key={m} value={m}>{mLabel(m)}</option>)}</select>
+      </div>} />
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <Stat label="Total collected" value={inr(ti)} icon="📥" /><Stat label="Total spent" value={inr(te)} icon="📤" /><Stat label={ti - te >= 0 ? 'Surplus' : 'Shortfall'} value={inr(ti - te)} icon="💰" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title={`Money collected${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={inc} kind="income" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total collected</span><span className="tabular-nums">{inr(ti)}</span></div></Card>
+        <Card title={`Money spent${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={exp} kind="expense" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total spent</span><span className="tabular-nums">{inr(te)}</span></div></Card>
+      </div>
+      <Card title="Month by month">
+        <div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead><tr className="border-b text-left text-slate-500"><th className="py-2">Head</th>{d.months.map((m: string) => <th key={m} className="py-2 text-right">{mLabel(m)}</th>)}<th className="py-2 text-right">Year</th></tr></thead>
+          <tbody>
+            <tr><td colSpan={d.months.length + 2} className="pt-3 font-semibold text-brand-800">Collected</td></tr>
+            {d.income.map((l: any) => <tr key={'i' + l.head} className="border-b border-slate-100"><td className="py-1.5 pr-3">{l.head}</td>{d.months.map((m: string) => <td key={m} className="py-1.5 text-right tabular-nums">{l.months[m] ? inr(l.months[m]) : '–'}</td>)}<td className="py-1.5 text-right font-medium tabular-nums">{inr(l.total)}</td></tr>)}
+            <tr><td colSpan={d.months.length + 2} className="pt-3 font-semibold text-brand-800">Spent</td></tr>
+            {d.expenses.map((l: any) => <tr key={'e' + l.head} className="border-b border-slate-100"><td className="py-1.5 pr-3">{l.head}</td>{d.months.map((m: string) => <td key={m} className="py-1.5 text-right tabular-nums">{l.months[m] ? inr(l.months[m]) : '–'}</td>)}<td className="py-1.5 text-right font-medium tabular-nums">{inr(l.total)}</td></tr>)}
+            <tr className="border-t-2 font-semibold"><td className="py-2">Total collected</td>{d.by_month.map((r: any) => <td key={r.month} className="py-2 text-right tabular-nums">{inr(r.collected)}</td>)}<td className="py-2 text-right tabular-nums">{inr(d.total_collected)}</td></tr>
+            <tr className="font-semibold"><td className="py-2">Total spent</td>{d.by_month.map((r: any) => <td key={r.month} className="py-2 text-right tabular-nums">{inr(r.spent)}</td>)}<td className="py-2 text-right tabular-nums">{inr(d.total_spent)}</td></tr>
+            <tr className="font-semibold text-emerald-700"><td className="py-2">Surplus</td>{d.by_month.map((r: any) => <td key={r.month} className="py-2 text-right tabular-nums">{inr(r.surplus)}</td>)}<td className="py-2 text-right tabular-nums">{inr(d.surplus)}</td></tr>
+          </tbody></table></div>
+        <p className="mt-3 text-xs text-slate-500">Totals come straight from fee payments, other income, expenses, paid salaries and refunds, so any edit made through the links above shows here on the next refresh.</p>
+      </Card>
     </div>
   )
 }

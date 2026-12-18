@@ -45,6 +45,10 @@ def test_partial_payment_allocation_receipt_and_overpay(client, school):
     # parent of st2 can download; another parent can't
     assert client.get(f"/api/fees/receipts/{r['receipt_id']}/pdf", headers=login(client, "9000000201")).status_code == 200
     assert client.get(f"/api/fees/receipts/{r['receipt_id']}/pdf", headers=login(client, "9000000202")).status_code == 403
+    client.post("/api/finance/expenses", headers=h, json={"date": str(date.today()), "category": "Fuel", "amount": 500, "description": "test"})
+    fs = client.get(f"/api/fees/finance-summary?start={date.today()}&end={date.today()}", headers=h).json()
+    assert fs["total_collected"] == 6000 and fs["surplus"] == fs["total_collected"] - fs["total_spent"]
+    assert sum(x["total"] for x in fs["income"]) == 6000
     col = client.get(f"/api/fees/collections?start={date.today()}&end={date.today()}", headers=h).json()
     assert col["total"] == 6000 and col["rows"][0]["upi"] == 6000
     dues = client.get("/api/fees/dues", headers=h).json()

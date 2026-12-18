@@ -7,7 +7,7 @@ import { Empty, Spinner } from './components/ui'
 import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamControl, HomeworkCompletion, ImportStudents, LeavePage, Materials, MarksEntry, MyStudents,
   StaffAttendanceRegister, StudentsPage, TeacherDashboard, TeacherHomework, TimetableGrid, Workload } from './pages/Academic'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
-import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
+import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds } from './pages/Finance'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
 import { Activate, ApplicationStatus, Apply, ForgotPassword, Home, Login, RegisterParent, RegisterStaff } from './pages/Public'
@@ -67,7 +67,8 @@ export default function App() {
         {/* Director */}
         <Route path="/director" element={<Allow perm="reports:read"><DirectorDashboard /></Allow>} />
         <Route path="/director/live" element={<Allow perm="gps:read"><FleetLive /></Allow>} />
-        <Route path="/director/finance" element={<Allow perm="finance:read"><FinanceTrend /></Allow>} />
+        <Route path="/director/finance" element={<Allow perm="finance:read"><FinanceSummary /></Allow>} />
+        <Route path="/director/finance/trend" element={<Allow perm="finance:read"><FinanceTrend /></Allow>} />
         <Route path="/reports" element={<Allow perm="reports:read"><Reports /></Allow>} />
 
         {/* Headmaster */}
