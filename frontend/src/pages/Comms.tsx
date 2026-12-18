@@ -39,7 +39,7 @@ export function ParentMessages() {
   }
   return (
     <div className="space-y-6">
-      <PageHeader title="Message parents" subtitle={p.can_message_all ? 'Send a message to every parent, or to the parents of the classes you pick.' : 'Send a message to the parents of your class.'} />
+      <PageHeader title="Message parents" subtitle={p.can_message_all ? 'Send a message to every parent, or to the parents of the classes you pick.' : 'Send a message to the parents of your class.'} actions={p.can_message_all ? <Link to="/comms/staff" className="btn-ghost btn-sm">👥 Message staff</Link> : undefined} />
       {p.whatsapp !== 'configured' && (
         <div className="card border-amber-200 bg-amber-50 text-sm text-amber-900">
           WhatsApp sending is not switched on yet. Messages still reach parents in the portal, and after sending you can open WhatsApp with the message ready to post in a class group.

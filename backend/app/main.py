@@ -118,4 +118,5 @@ if DIST.exists():
         f = DIST / full_path
         if full_path and f.is_file() and DIST in f.resolve().parents:
             return FileResponse(f)
-        return FileResponse(DIST / "index.html")
+        # Always fetch the latest page, so phones pick up new menu items after each update.
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
