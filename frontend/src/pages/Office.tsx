@@ -95,7 +95,7 @@ export function CertificatesPage() {
           { name: 'purpose', label: 'Purpose', hint: 'For example: bank account, scholarship, passport' },
           { name: 'issued_on', label: 'Date', type: 'date' },
           ...(issue === 'transfer' ? [{ name: 'leaving_date', label: 'Date of leaving (dd-mm-yyyy)' }, { name: 'conduct', label: 'Conduct' }, { name: 'reason', label: 'Reason for leaving' }] : [])]}
-          onSubmit={async d => { const c = await api.post('/api/office/certificates', d); toast('success', `Certificate ${c.serial_no} issued`); setIssue(null); q.refetch(); print(c) }} />}
+          onSubmit={async d => { const c = await api.post('/api/office/certificates', { ...d, kind: issue }); toast('success', `Certificate ${c.serial_no} issued`); setIssue(null); q.refetch(); print(c) }} />}
       </Modal>
       <Modal open={!!revoke} title={`Cancel ${revoke?.serial_no}`} onClose={() => setRevoke(null)}>
         <RecordForm submitText="Cancel certificate" initial={{}} fields={[{ name: 'reason', label: 'Why', required: true }]}

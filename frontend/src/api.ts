@@ -25,7 +25,11 @@ function messageOf(data: any, status: number): string {
   const d = data?.detail
   if (typeof d === 'string') return d
   if (d?.message) return d.message
-  if (Array.isArray(d)) return d.map((e: any) => `${(e.loc || []).slice(1).join('.')}: ${e.msg}`).join('; ')
+  if (Array.isArray(d)) return d.map((e: any) => {
+    const name = String((e.loc || []).slice(1).join(' ') || 'A field').replace(/_id$/, '').replace(/_/g, ' ')
+    const what = name.charAt(0).toUpperCase() + name.slice(1)
+    return /field required|missing/i.test(e.msg || '') ? `${what} is missing. Please fill it in.` : `${what}: ${String(e.msg || '').replace(/^Value error, /, '')}`
+  }).join(' ')
   return status === 0 ? 'Network error — is the server running?' : `Request failed (${status})`
 }
 
