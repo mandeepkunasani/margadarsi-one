@@ -106,7 +106,7 @@ export function Home() {
       {q.isLoading && <Spinner />}
       <section id="about" className="mx-auto max-w-6xl px-4 py-14">
         <h2 className="text-2xl font-semibold text-brand-800">Welcome to {SCHOOL_NAME}</h2>
-        <div className="mt-6 grid gap-6 md:grid-cols-3">
+        <div className="mx-auto mt-6 grid max-w-3xl gap-6">
           {MESSAGES.map(m => {
             const text = (m.key === 'headmaster' && s.principal_message) || (m.key === 'chairman' && s.director_message) || m.text
             return (

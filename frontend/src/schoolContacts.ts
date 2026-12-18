@@ -22,11 +22,11 @@ export const MESSAGES: Message[] = [
     text: 'Margadarsi High School was started with one hope: that every child in Bantumilli and the villages around it can learn well close to home. We want our students to grow up confident, kind and curious, with strong roots in Telugu and the skills the world asks for today, from science and computers to coding. Thank you to every parent who trusts us with their child.',
   },
   {
-    key: 'headmaster', title: 'From our Headmaster', from: 'Rajababu', role: 'Headmaster',
-    text: 'Every school day at Margadarsi begins together at morning assembly. From there, our teachers give each class a planned timetable, regular unit tests and steady attention, so no child is left behind. Classes 9 and 10 stay for extra study each evening as they prepare for their board exams. I invite parents to follow their child’s homework, marks and bus in our school app, and to speak with us any time.',
-  },
-  {
     key: 'directors', title: 'From our Director', from: 'K.L.S. Charan', role: 'Director', photo: '/director-charan.jpg',
     text: 'We want Margadarsi to be a school where learning and safety go hand in hand. Buses reach the villages around Bantumilli with a driver and an attendant on board, and parents can track their child’s bus live. Our school app keeps families close to everyday school life. We are always glad to hear from parents about how we can do better.',
+  },
+  {
+    key: 'headmaster', title: 'From our Headmaster', from: 'Rajababu', role: 'Headmaster',
+    text: 'Every school day at Margadarsi begins together at morning assembly. From there, our teachers give each class a planned timetable, regular unit tests and steady attention, so no child is left behind. Classes 9 and 10 stay for extra study each evening as they prepare for their board exams. I invite parents to follow their child’s homework, marks and bus in our school app, and to speak with us any time.',
   },
 ]
