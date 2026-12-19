@@ -1,3 +1,5 @@
+import SchoolBot from './components/SchoolBot'
+import PageFx from './components/PageFx'
 import { ReactNode, useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth'
@@ -52,6 +54,7 @@ export default function App() {
   const { user } = useAuth()
   return (<>
     <ThemeByPage />
+    <PageFx />
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/apply" element={<Apply />} />
@@ -225,6 +228,7 @@ export default function App() {
         <Route path="*" element={<div className="card"><Empty title="Page not found" /></div>} />
       </Route>
     </Routes>
+    <SchoolBot />
   </>
   )
 }
