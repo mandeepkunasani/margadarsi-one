@@ -44,7 +44,8 @@ def user_payload(db: Session, u: User) -> dict:
     for r in db.scalars(select(Role).where(Role.code.in_(roles or ["-"]))):
         perms.update(r.permissions or [])
     home = next((HOME[r] for r in HOME if r in roles), "/pending")
-    return {"id": u.id, "username": u.username, "full_name": u.full_name, "email": u.email, "phone": u.phone,
+    from .extras import signed
+    return {"profile_photo": signed(u.profile_photo_url or ""), "id": u.id, "username": u.username, "full_name": u.full_name, "email": u.email, "phone": u.phone,
             "roles": roles, "permissions": sorted(perms), "home": home, "mfa_enabled": u.mfa_enabled,
             "status": u.status, "preferred_language": u.preferred_language,
             "notification_prefs": {k: v for k, v in (u.notification_prefs or {}).items() if k != "issued_password"}}

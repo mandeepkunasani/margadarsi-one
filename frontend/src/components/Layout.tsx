@@ -43,18 +43,19 @@ function Bell() {
       <button className="relative rounded-lg p-2 hover:bg-slate-100" onClick={() => setOpen(o => !o)} aria-label="Notifications">
         🔔{q.data?.unread > 0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{q.data.unread}</span>}
       </button>
+      {open && <div className="fixed inset-0 z-[1190]" onClick={() => setOpen(false)} aria-hidden />}
       {open && (
-        <div className="absolute right-0 z-[1200] mt-2 w-80 card shadow-xl">
+        <div className="card fixed inset-x-2 top-16 z-[1200] shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96">
           <div className="flex items-center justify-between border-b px-3 py-2 text-sm font-semibold">
             {t('Notifications')}
             <button className="text-xs text-brand-600" onClick={async () => { await api.post('/api/comms/notifications/read-all'); qc.invalidateQueries({ queryKey: ['notifications'] }) }}>Mark all read</button>
           </div>
-          <ul className="max-h-96 overflow-y-auto">
+          <ul className="max-h-[70dvh] overflow-y-auto overscroll-contain sm:max-h-96">
             {items.length === 0 && <li className="p-4 text-sm text-slate-500">No notifications</li>}
             {items.map((n: any) => (
               <li key={n.id} className={`border-b border-slate-100 px-3 py-2 text-sm ${n.read_at ? '' : 'bg-brand-50'}`}>
-                <div className="font-medium">{n.title}</div>
-                {n.body && <div className="text-xs text-slate-600">{n.body}</div>}
+                <div className="break-words font-medium">{n.title}</div>
+                {n.body && <div className="break-words text-xs text-slate-600">{n.body}</div>}
                 <div className="mt-0.5 flex flex-wrap gap-1 text-[10px] text-slate-400">
                   {ago(n.created_at)} · {Object.entries(n.delivery || {}).map(([ch, st]) => `${ch}: ${st}`).join(' · ')}
                 </div>
@@ -122,7 +123,7 @@ export default function Layout() {
             <ThemeToggle />
             <Bell />
             <Link to="/profile" className="hidden items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 sm:flex">
-              <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{user?.full_name?.[0]}</span>
+              {(user as any)?.profile_photo ? <img src={(user as any).profile_photo} alt="" className="h-8 w-8 rounded-full object-cover" /> : <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{user?.full_name?.[0]}</span>}
               <span className="text-left text-xs leading-tight"><b className="block text-slate-700">{user?.full_name}</b>
                 <span className="text-slate-500">{user?.roles.map(r => ROLE_LABEL[r] || r).join(', ')}</span></span>
             </Link>

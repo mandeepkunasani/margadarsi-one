@@ -1,3 +1,4 @@
+import { MyPhotos } from './Extras'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -336,6 +337,7 @@ export function Profile() {
   return (
     <div className="max-w-3xl space-y-4">
       <PageHeader title="My profile" />
+      <MyPhotos />
       <Card title="Account"><dl className="grid grid-cols-2 gap-2 text-sm"><dt className="text-slate-500">Name</dt><dd>{user.full_name}</dd><dt className="text-slate-500">Username</dt><dd>{user.username}</dd>
         <dt className="text-slate-500">Mobile</dt><dd>{user.phone || '—'}</dd><dt className="text-slate-500">Email</dt><dd>{user.email || '—'}</dd><dt className="text-slate-500">Roles</dt><dd>{user.roles.join(', ')}</dd></dl></Card>
       <Card title="Edit my details"><RecordForm isEdit submitText="Save details" fields={[{ name: 'full_name', label: 'Full name', required: true }, { name: 'email', label: 'Email', type: 'email' }, { name: 'phone', label: 'Mobile', type: 'tel' }]}

@@ -4,7 +4,7 @@ import hmac
 import os
 import re
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
@@ -74,15 +74,20 @@ def _is_staff(p: Principal) -> bool:
 @media.post("", summary="Upload a picture (resized in the browser first)")
 async def upload(file: UploadFile = File(...), purpose: str = Form("general"), db: Session = Depends(get_db),
                  p: Principal = Depends(current)):
-    if not _is_staff(p):
+    own = purpose in ("id_photo", "profile_photo")  # anyone may upload a picture of themselves
+    if not _is_staff(p) and not own:
         raise HTTPException(403, "Only school staff can upload pictures")
+    if not _is_staff(p):
+        since = datetime.now(timezone.utc) - timedelta(days=1)
+        if (db.scalar(select(func.count()).select_from(MediaFile).where(MediaFile.uploaded_by == p.id, MediaFile.created_at >= since)) or 0) >= 20:
+            raise HTTPException(429, "Too many pictures today. Try again tomorrow.")
     data = await file.read()
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "Picture larger than 2 MB")
     mime = next((k for k, sigs in MAGIC.items() if any(data.startswith(s) for s in sigs)), None)
     if not mime or (mime == "image/webp" and data[8:12] != b"WEBP"):
         raise HTTPException(422, "Only JPEG, PNG or WebP pictures")
-    purpose = purpose if purpose in ("student_photo", "staff_photo", "gallery", "achievement", "diary") else "general"
+    purpose = purpose if purpose in ("student_photo", "staff_photo", "gallery", "achievement", "diary", "id_photo", "profile_photo") else "general"
     m = MediaFile(mime=mime, size=len(data), purpose=purpose, is_public=False, uploaded_by=p.id, data=data)
     db.add(m)
     db.commit()
@@ -203,25 +208,89 @@ def _set_user_photo(db, u: User, url: str):
     u.photo_url = url
 
 
-@profiles.put("/me/photo", summary="Chairman, directors and the admin set their own ID card photo")
+def _own_media(db: Session, p: Principal, url: str) -> None:
+    """A picture someone sets on themselves must be one they uploaded."""
+    if not url:
+        return
+    mid = media_id(url)
+    if not mid:
+        raise HTTPException(422, "Upload the picture first")
+    if not _is_staff(p) and db.scalar(select(MediaFile.uploaded_by).where(MediaFile.id == mid)) != p.id:
+        raise HTTPException(403, "Upload your own picture")
+
+
+def _official(db: Session, u: User) -> tuple[str, object]:
+    """Where this person's ID photo lives: their staff record, their student record, or (parents, leaders) the user."""
+    st = db.scalar(select(Staff).where(Staff.user_id == u.id, Staff.is_archived.is_(False)))
+    if st:
+        return "staff", st
+    stu = db.scalar(select(Student).where(Student.user_id == u.id, Student.is_archived.is_(False)))
+    if stu:
+        return "student", stu
+    return "user", u
+
+
+@profiles.get("/me/photos", summary="My ID photo (set once) and my private profile photo")
+def my_photos(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    u = db.get(User, p.id)
+    kind, rec = _official(db, u)
+    idp = rec.photo_url or ""
+    leader = _leader(db, u)
+    return {"id_photo": signed(idp), "id_locked": bool(idp) and not leader, "leader": leader, "kind": kind,
+            "profile_photo": signed(u.profile_photo_url or "")}
+
+
+@profiles.put("/me/photo", summary="Set my ID photo: once for everyone; the chairman, directors and admin can change theirs")
 def my_photo(body: PhotoIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
     u = db.get(User, p.id)
+    _own_media(db, p, body.url)
+    kind, rec = _official(db, u)
     if not _leader(db, u):
-        raise HTTPException(403, "Ask the office to change your ID card photo")
-    if body.url and not media_id(body.url):
-        raise HTTPException(422, "Upload the picture first")
-    _set_user_photo(db, u, body.url)
-    audit(db, p, "photo", "users", u.id, request=request)
+        if rec.photo_url:
+            raise HTTPException(403, "Your ID photo is already set. Ask the office to change it.")
+        if not body.url:
+            raise HTTPException(422, "Choose a photo")
+    if kind == "staff" or rec is u:
+        _set_user_photo(db, u, body.url)
+    else:
+        rec.photo_url = body.url
+    audit(db, p, "photo", "users", u.id, after={"kind": kind, "self": True}, request=request)
     db.commit()
     return {"photo": signed(body.url)}
 
 
-@profiles.put("/users/{user_id}/photo", summary="The admin sets the ID photo of a chairman, director or administrator")
+@profiles.put("/me/profile-photo", summary="Set or clear my profile picture. Only I see it.")
+def my_profile_photo(body: PhotoIn, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    _own_media(db, p, body.url)
+    u = db.get(User, p.id)
+    u.profile_photo_url = body.url
+    db.commit()
+    return {"profile_photo": signed(body.url)}
+
+
+@profiles.get("/guardians", summary="Parents with their ID photo, for the admin")
+def guardian_photos(q: str = "", db: Session = Depends(get_db), p: Principal = Depends(require("guardians:write", "students:write"))):
+    from ..models import Guardian
+    stmt = select(Guardian).where(Guardian.is_archived.is_(False), Guardian.user_id.is_not(None))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(Guardian.full_name.ilike(like) | Guardian.phone.ilike(like))
+    out = []
+    for g in db.scalars(stmt.order_by(Guardian.full_name).limit(30)):
+        u = db.get(User, g.user_id)
+        out.append({"id": g.id, "user_id": g.user_id, "name": g.full_name, "phone": g.phone, "photo": signed(u.photo_url if u else "")})
+    return out
+
+
+@profiles.put("/users/{user_id}/photo", summary="The admin sets the ID photo of a chairman, director, administrator or parent")
 def user_photo(user_id: int, body: PhotoIn, request: Request, db: Session = Depends(get_db),
-               p: Principal = Depends(require("staff:write"))):
+               p: Principal = Depends(require("staff:write", "students:write"))):
     u = db.get(User, user_id) or _404()
-    if not _leader(db, u):
+    kind, _ = _official(db, u)
+    if kind == "student" or (kind == "staff" and not _leader(db, u)):
         raise HTTPException(400, "Use the staff or student photo instead")
+    if not _leader(db, u) and not p.can("students:write") and not p.has_role("super_admin"):
+        raise HTTPException(403, "Only the office can change a parent's photo")
     if body.url and not media_id(body.url):
         raise HTTPException(422, "Upload the picture first")
     _set_user_photo(db, u, body.url)

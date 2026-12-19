@@ -578,7 +578,8 @@ function SendFeedback() {
     <Section title="What you've sent">
       {mine.isLoading ? <Spinner /> : (mine.data || []).length === 0 ? <p className="text-sm text-slate-500">Nothing yet.</p> :
         mine.data.map((x: any) => <div key={x.id} className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700"><div className="flex justify-between gap-2"><b>{x.subject}</b><Badge value={x.status} /></div>
-          <div className="text-xs text-slate-500">{x.kind} · {x.category} · {fmtDate(x.created_at)}</div>{x.response && <p className="mt-2 rounded-lg bg-brand-50 p-2 dark:bg-brand-900/30">School: {x.response}</p>}</div>)}
+          <div className="text-xs text-slate-500">{x.kind} · {x.category} · {fmtDate(x.created_at)}</div>{x.response && <p className="mt-2 rounded-lg bg-brand-50 p-2 dark:bg-brand-900/30">School: {x.response}</p>}
+          {x.status === 'closed' && x.close_reason && <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-100">Closed{x.closed_by_name ? ` by ${x.closed_by_name}` : ''}{x.closed_at ? ` on ${fmtDateTime(x.closed_at)}` : ''}. Reason: {x.close_reason}</p>}</div>)}
     </Section>
   </div>
 }
@@ -588,27 +589,39 @@ function AllFeedback() {
   const [status, setStatus] = useState('')
   const q = useQuery({ queryKey: ['feedback-all', status], queryFn: () => api.get('/api/learn/feedback' + qs({ status: status || undefined })) })
   const [open, setOpen] = useState<any>(null)
-  const save = async (patch: any) => { try { await api.patch(`/api/learn/feedback/${open.id}`, patch); toast('success', 'Updated'); setOpen(null); q.refetch() } catch (e: any) { toast('error', e.message) } }
+  const [reason, setReason] = useState('')
+  const done = (msg: string) => { toast('success', msg); setOpen(null); setReason(''); q.refetch() }
+  const save = async (patch: any) => { try { await api.patch(`/api/learn/feedback/${open.id}`, patch); done('Updated') } catch (e: any) { toast('error', e.message) } }
+  const close = async () => { try { await api.post(`/api/learn/feedback/${open.id}/close`, { reason }); done('Closed. The sender sees the reason.') } catch (e: any) { toast('error', e.message) } }
+  const reopen = async () => { try { await api.post(`/api/learn/feedback/${open.id}/reopen`); done('Reopened') } catch (e: any) { toast('error', e.message) } }
   const c = q.data?.counts || {}
   return <div className="space-y-3">
     <div className="grid grid-cols-3 gap-3"><Stat label="Open" value={c.open || 0} tone="red" /><Stat label="Being looked at" value={c.in_progress || 0} tone="amber" /><Stat label="Closed" value={c.closed || 0} tone="green" /></div>
     <select className="input w-auto" data-native="1" value={status} onChange={e => setStatus(e.target.value)}><option value="">All</option><option value="open">Open</option><option value="in_progress">Being looked at</option><option value="closed">Closed</option></select>
     <div className="card">{q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : <SimpleTable rows={q.data.items} empty="No feedback yet" columns={[
-      { key: 'subject', label: 'Subject', render: r => <button className="text-left font-medium text-brand-700" onClick={() => setOpen({ ...r })}>{r.subject}</button> },
+      { key: 'subject', label: 'Subject', render: r => <button className="text-left font-medium text-brand-700" onClick={() => { setOpen({ ...r }); setReason('') }}>{r.subject}</button> },
       { key: 'kind', label: 'Type', render: r => <Badge value={r.kind} /> }, { key: 'category', label: 'About' },
       { key: 'from', label: 'From', render: r => `${r.from_name || '–'} (${r.from_role})` }, { key: 'created_at', label: 'Sent', render: r => fmtDate(r.created_at) },
-      { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }]} />}</div>
+      { key: 'status', label: 'Status', render: r => <div><Badge value={r.status} />{r.status === 'closed' && r.closed_by_name && <div className="mt-0.5 text-[11px] text-slate-500">by {r.closed_by_name}{r.closed_at ? `, ${fmtDateTime(r.closed_at)}` : ''}</div>}</div> },
+      { key: 'act', label: '', render: r => r.status === 'closed' ? null : <button className="btn-primary btn-sm" onClick={() => { setOpen({ ...r }); setReason('') }}>Close</button> }]} />}</div>
     <Modal open={!!open} title={open?.subject || ''} onClose={() => setOpen(null)}>
       {open && <div className="space-y-3">
         <div className="text-xs text-slate-500">{open.kind} · {open.category} · from {open.from_name} ({open.from_role}) · {fmtDateTime(open.created_at)}</div>
         <p className="whitespace-pre-line text-sm">{open.body}</p>
-        {open.anonymous ? <p className="text-xs text-slate-500">Sent anonymously, so a reply can't reach the sender.</p> :
-          <Field label="How it was resolved (the sender sees this)"><textarea className="input" rows={3} value={open.response || ''} onChange={e => setOpen({ ...open, response: e.target.value })} /></Field>}
-        {open.handled_by_name && <p className="text-xs text-slate-500">Last handled by {open.handled_by_name}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <button className="btn-secondary" onClick={() => save({ status: 'in_progress', response: open.response ?? '' })}>Mark being looked at</button>
-          <button className="btn-primary" onClick={() => save({ status: 'closed', response: open.response ?? '' })}>Resolve and close</button>
-        </div>
+        {open.status === 'closed' ? <>
+          <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-100">
+            <b>Closed{open.closed_by_name ? ` by ${open.closed_by_name}` : ''}{open.closed_at ? ` on ${fmtDateTime(open.closed_at)}` : ''}</b><div className="mt-1 whitespace-pre-line">Reason: {open.close_reason || open.response || '–'}</div></div>
+          <div className="flex justify-end"><button className="btn-ghost" onClick={reopen}>Reopen</button></div>
+        </> : <>
+          {!open.anonymous && <Field label="Reply to the sender (optional, they see it)"><textarea className="input" rows={2} value={open.response || ''} onChange={e => setOpen({ ...open, response: e.target.value })} /></Field>}
+          <div className="flex justify-end"><button className="btn-secondary" onClick={() => save({ status: 'in_progress', response: open.response ?? '' })}>Mark being looked at</button></div>
+          <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+            <Field label="Reason for closing" required hint={open.anonymous ? 'Sent anonymously, so the sender can\'t be told.' : 'The sender sees this, with your name and the time.'}>
+              <textarea className="input" rows={3} value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Spoke to the bus driver; the bus now leaves 10 minutes earlier." /></Field>
+            <div className="mt-2 flex justify-end"><button className="btn-primary" disabled={reason.trim().length < 3} onClick={close}>Close it</button></div>
+          </div>
+        </>}
+        {open.handled_by_name && open.status !== 'closed' && <p className="text-xs text-slate-500">Last handled by {open.handled_by_name}</p>}
       </div>}
     </Modal>
   </div>

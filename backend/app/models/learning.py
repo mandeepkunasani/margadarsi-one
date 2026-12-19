@@ -118,6 +118,9 @@ class Feedback(Entity):
     response: Mapped[str] = mapped_column(Text, default="")
     handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     closed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    close_reason: Mapped[str] = mapped_column(Text, default="", server_default="")
+    closed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DbBackup(Entity):

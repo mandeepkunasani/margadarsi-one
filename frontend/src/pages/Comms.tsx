@@ -88,7 +88,7 @@ export function ClassTeacherUpdate() {
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const students = useQuery({ queryKey: ['class-students', section], enabled: !!section,
-    queryFn: () => api.get(`/api/students/records?section_id=${section}&page_size=200&sort=first_name`) })
+    queryFn: () => api.get(`/api/class/discipline/students?section_id=${section}`) })
   if (classes.isLoading) return <Spinner />
   if (classes.isError) return <ErrorBox error={classes.error} />
   const list: any[] = (classes.data as any[] || []).filter(c => !c.i_am_class_teacher)
@@ -109,7 +109,7 @@ export function ClassTeacherUpdate() {
             <Field label="Class" required><select className="input" value={section} onChange={e => { setSection(e.target.value ? Number(e.target.value) : ''); setStudent('') }}>
               <option value="">Choose a class</option>{list.map(c => <option key={c.id} value={c.id}>{c.label}{c.class_teacher ? ` (class teacher: ${c.class_teacher})` : ''}</option>)}</select></Field>
             {section !== '' && <Field label="Student (leave empty for the whole class)"><select className="input" value={student} onChange={e => setStudent(e.target.value ? Number(e.target.value) : '')}>
-              <option value="">Whole class</option>{rows.map((s: any) => <option key={s.id} value={s.id}>{s.full_name || `${s.first_name} ${s.last_name || ''}`}</option>)}</select></Field>}
+              <option value="">{students.isLoading ? 'Loading students…' : 'Whole class'}</option>{rows.map((s: any) => <option key={s.id} value={s.id}>{s.roll ? `${s.roll}. ` : ''}{s.name || s.full_name}</option>)}</select></Field>}
             <Field label="About" required><input className="input" value={subject} onChange={e => setSubject(e.target.value)} placeholder="e.g. Maths homework not submitted" /></Field>
             <Field label="Update" required><textarea className="input min-h-[120px]" value={body} onChange={e => setBody(e.target.value)} /></Field>
             <button className="btn-primary" disabled={!section || subject.trim().length < 2 || body.trim().length < 2} onClick={send}>Send to {cls?.class_teacher || 'the class teacher'}</button>

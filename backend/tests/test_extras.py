@@ -146,3 +146,35 @@ def test_diary_posting_rules_and_parent_feed(client, school):
     assert client.put(f"/api/diary/{eid}", headers=admin, json={"section_id": s10.id, "entry_date": today, "note": "Edited"}).json()["note"] == "Edited"
     assert client.delete(f"/api/diary/{eid}", headers=admin).status_code in (200, 204)
     assert client.get(f"/api/diary?section_id={s10.id}", headers=admin).json()["days"] == []
+
+
+def test_own_id_photo_once_and_private_profile_photo(client, school, db):
+    student, parent, admin = login(client, "student1"), login(client, "9000000201"), login(client, "admin")
+    assert _upload(client, parent, "gallery").status_code == 403  # families can only upload pictures of themselves
+    mine = _upload(client, student, "id_photo").json()["url"]
+    other = _upload(client, parent, "id_photo").json()["url"]
+    assert client.put("/api/profiles/me/photo", headers=student, json={"url": other}).status_code == 403  # not their upload
+    assert client.put("/api/profiles/me/photo", headers=student, json={"url": mine}).status_code == 200
+    ph = client.get("/api/profiles/me/photos", headers=student).json()
+    assert ph["id_photo"] and ph["id_locked"] and ph["kind"] == "student"
+    again = _upload(client, student, "id_photo").json()["url"]
+    assert client.put("/api/profiles/me/photo", headers=student, json={"url": again}).status_code == 403
+    assert client.put(f"/api/profiles/students/{school['st1'].id}/photo", headers=admin, json={"url": again}).status_code == 200
+    # parent: own ID photo once; the admin can change it
+    assert client.put("/api/profiles/me/photo", headers=parent, json={"url": other}).status_code == 200
+    assert client.put("/api/profiles/me/photo", headers=parent, json={"url": other}).status_code == 403
+    g = client.get("/api/profiles/guardians", headers=admin, params={"q": "9000000201"}).json()
+    assert g and g[0]["photo"]
+    assert client.put(f"/api/profiles/users/{g[0]['user_id']}/photo", headers=admin, json={"url": other}).status_code == 200
+    # profile photo: change any time, shown only to the person
+    p1 = _upload(client, student, "profile_photo").json()["url"]
+    assert client.put("/api/profiles/me/profile-photo", headers=student, json={"url": p1}).status_code == 200
+    assert client.get("/api/auth/me", headers=student).json()["profile_photo"]
+    assert client.put("/api/profiles/me/profile-photo", headers=student, json={"url": ""}).status_code == 200
+    assert client.get("/api/auth/me", headers=student).json()["profile_photo"] == ""
+
+
+def test_subject_teacher_can_pick_a_student_for_the_class_teacher(client, school):
+    t = login(client, "teacher")
+    rows = client.get("/api/class/discipline/students", headers=t, params={"section_id": school["s10"].id}).json()
+    assert all(r["section_id"] == school["s10"].id for r in rows)

@@ -486,24 +486,61 @@ export function IdCardView({ c }: { c: any }) {
 
 export const ID_ASPECT = 4 / 5
 
+// Every login: an ID photo (set once; after that only the office changes it, except the chairman, directors and admin)
+// and a private profile picture they can change any time, which only they see.
+export function MyPhotos() {
+  const q = useQuery({ queryKey: ['my-photos'], queryFn: () => api.get('/api/profiles/me/photos') })
+  const { reload } = useAuth()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [busy, setBusy] = useState('')
+  if (q.isLoading || q.error || !q.data) return null
+  const d = q.data
+  const setId = async (f: File[]) => {
+    if (!d.leader && !await confirm({ title: 'Use this as your ID photo?', message: 'You can add your ID photo only once. After that, only the school office can change it.', confirmText: 'Save ID photo' })) return
+    setBusy('id')
+    try { const up = await uploadImage(f[0], 'id_photo', 600, ID_ASPECT); await api.put('/api/profiles/me/photo', { url: up.url }); toast('success', 'ID photo saved'); q.refetch() }
+    catch (e: any) { toast('error', e.message) } finally { setBusy('') }
+  }
+  const setProfile = async (f: File[] | null) => {
+    setBusy('p')
+    try {
+      const url = f ? (await uploadImage(f[0], 'profile_photo', 400, 1)).url : ''
+      await api.put('/api/profiles/me/profile-photo', { url }); toast('success', f ? 'Profile photo updated' : 'Profile photo removed'); q.refetch(); reload()
+    } catch (e: any) { toast('error', e.message) } finally { setBusy('') }
+  }
+  return (
+    <div className="mb-6 grid gap-4 md:grid-cols-2">
+      <div className="card flex items-center gap-4 p-4">
+        {d.id_photo ? <img src={d.id_photo} alt="" className="h-24 w-20 rounded-lg object-cover" /> : <div className="grid h-24 w-20 place-items-center rounded-lg bg-slate-100 text-2xl text-slate-400 dark:bg-slate-700">🪪</div>}
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold text-slate-800">ID photo</h3>
+          <p className="mt-1 text-xs text-slate-500">{d.leader ? 'Goes on your ID card. You can change it any time.' : d.id_locked ? 'Set. To change it, ask the school office.' : 'Goes on your ID card. You can add it once, so choose a clear, recent face photo.'}</p>
+          {(d.leader || !d.id_locked) && <div className="mt-2"><PickPhotos label={d.id_photo ? '📷 Change ID photo' : '📷 Add ID photo'} busy={busy === 'id'} className="btn-primary btn-sm" onFiles={setId} /></div>}
+        </div>
+      </div>
+      <div className="card flex items-center gap-4 p-4">
+        {d.profile_photo ? <img src={d.profile_photo} alt="" className="h-20 w-20 rounded-full object-cover" /> : <div className="grid h-20 w-20 place-items-center rounded-full bg-slate-100 text-2xl text-slate-400 dark:bg-slate-700">🙂</div>}
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold text-slate-800">Profile photo</h3>
+          <p className="mt-1 text-xs text-slate-500">Shows at the top of your portal. Only you see it. Change it whenever you like.</p>
+          <div className="mt-2 flex flex-wrap gap-2"><PickPhotos label={d.profile_photo ? '📷 Change' : '📷 Add profile photo'} busy={busy === 'p'} onFiles={f => setProfile(f)} />
+            {d.profile_photo && <button className="btn-ghost btn-sm" onClick={() => setProfile(null)}>Remove</button>}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function MyIdCards() {
   const params = new URLSearchParams(location.search)
   const sid = params.get('student')
   const q = useQuery({ queryKey: ['idcards', sid], queryFn: () => sid ? api.get(`/api/id-cards/student/${sid}`).then(c => [c]) : api.get('/api/id-cards/me') })
-  const { hasRole } = useAuth()
-  const toast = useToast()
-  const [busy, setBusy] = useState(false)
-  const leader = !sid && hasRole('chairman', 'director', 'super_admin')
-  const setPhoto = async (f: File[]) => {
-    setBusy(true)
-    try { const up = await uploadImage(f[0], 'staff_photo', 600, ID_ASPECT); await api.put('/api/profiles/me/photo', { url: up.url }); toast('success', 'Photo saved on your ID card'); q.refetch() }
-    catch (e: any) { toast('error', e.message) } finally { setBusy(false) }
-  }
   return (
     <div>
       <PageHeader title="ID card" subtitle="Show this on your phone, or ask the office for a printed card."
-        actions={<div className="flex gap-2">{leader && <PickPhotos label="📷 Add or change my photo" busy={busy} className="btn-primary btn-sm" onFiles={setPhoto} />}
-          <button className="btn-ghost btn-sm" onClick={() => window.print()}>🖨️ Print</button></div>} />
+        actions={<div className="flex gap-2"><button className="btn-ghost btn-sm" onClick={() => window.print()}>🖨️ Print</button></div>} />
+      {!sid && <MyPhotos />}
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : !q.data.length ? <div className="card"><Empty title="No ID card for this login" /></div> :
         <div className="grid gap-6 md:grid-cols-2">{q.data.map((c: any) => <IdCardView key={c.kind + c.id} c={c} />)}</div>}
     </div>
@@ -532,6 +569,34 @@ function StudentPhotos({ section }: { section: string }) {
           }} />}
         </div>))}</div>
     </div>
+  )
+}
+
+
+function ParentPhotos() {
+  const { can, hasRole } = useAuth()
+  const toast = useToast()
+  const [find, setFind] = useState('')
+  const [busy, setBusy] = useState(0)
+  const q = useQuery({ queryKey: ['parent-photos', find], queryFn: () => api.get('/api/profiles/guardians' + qs({ q: find })), enabled: find.length >= 2 })
+  if (!(hasRole('super_admin') || can('students:write'))) return null
+  return (
+    <Card title="Parent photos">
+      <input className="input mb-3" placeholder="Search a parent's name or phone" value={find} onChange={e => setFind(e.target.value)} />
+      {find.length < 2 ? <p className="text-sm text-slate-500">Parents add their own photo once. Search to change one.</p> : q.isLoading ? <Spinner /> :
+        <div className="divide-y divide-slate-100">{(q.data || []).map((g: any) => (
+          <div key={g.id} className="flex items-center gap-3 py-2">
+            <Avatar name={g.name} src={g.photo} size={36} />
+            <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{g.name}</div><div className="truncate text-xs text-slate-500">{g.phone}</div></div>
+            <PickPhotos label={g.photo ? 'Change photo' : 'Add photo'} busy={busy === g.id} onFiles={async f => {
+              setBusy(g.id)
+              try { const up = await uploadImage(f[0], 'staff_photo', 600, ID_ASPECT); await api.put(`/api/profiles/users/${g.user_id}/photo`, { url: up.url }); toast('success', 'Photo saved'); q.refetch() }
+              catch (e: any) { toast('error', e.message) } finally { setBusy(0) }
+            }} />
+          </div>))}
+          {!(q.data || []).length && <p className="py-3 text-sm text-slate-500">No parent with a login matches.</p>}
+        </div>}
+    </Card>
   )
 }
 
@@ -585,6 +650,7 @@ export function IdCardsPrint() {
           </div>}
         <p className="mt-3 text-xs text-slate-500">To change a name, designation or employee ID, edit the person on the <Link className="text-brand-600" to="/hr/staff">Staff page</Link>. The card updates by itself.</p>
       </Card>
+      <ParentPhotos />
       <p className="text-sm text-slate-500">Cards without a photo show the person's initials. Add student photos from each student's profile page (Students → Profile).</p>
       <Modal open={!!open} title="ID card" onClose={() => setOpen(null)}>{open && <IdCardView c={open} />}</Modal>
     </div>

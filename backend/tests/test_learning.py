@@ -134,8 +134,13 @@ def test_insights_and_feedback(client, school, db):
     assert client.patch(f"/api/learn/feedback/{fid}", headers=admin, json={"status": "closed", "response": ""}).status_code == 422
     items = client.get("/api/learn/feedback", headers=admin).json()["items"]
     assert {i["from_name"] for i in items} >= {"Anonymous"}
-    assert client.patch(f"/api/learn/feedback/{fid}", headers=admin, json={"status": "closed", "response": "Thank you"}).json()["status"] == "closed"
-    assert client.get("/api/learn/feedback/mine", headers=parent).json()[0]["response"] == "Thank you"
+    assert client.post(f"/api/learn/feedback/{fid}/close", headers=admin, json={"reason": ""}).status_code == 422  # a reason is needed
+    r = client.post(f"/api/learn/feedback/{fid}/close", headers=admin, json={"reason": "Thank you, shared with the PE teacher"}).json()
+    assert r["status"] == "closed" and r["closed_by_name"] and r["closed_at"]
+    mine = client.get("/api/learn/feedback/mine", headers=parent).json()[0]
+    assert mine["close_reason"].startswith("Thank you") and mine["closed_by_name"]
+    assert client.post(f"/api/learn/feedback/{fid}/close", headers=admin, json={"reason": "again"}).status_code == 409
+    assert client.post(f"/api/learn/feedback/{fid}/reopen", headers=admin).json()["status"] == "open"
 
 
 def test_low_stock_alert(client, school, db):

@@ -118,7 +118,8 @@ def test_leaders_set_their_own_id_photo(client, school):
     from tests.test_extras import _upload
     admin, director, teacher = login(client, "admin"), login(client, "director"), login(client, "teacher")
     url = _upload(client, admin, "staff_photo").json()["url"]
-    assert client.put("/api/profiles/me/photo", headers=teacher, json={"url": url}).status_code == 403
+    assert client.put("/api/profiles/me/photo", headers=teacher, json={"url": url}).status_code == 200  # once
+    assert client.put("/api/profiles/me/photo", headers=teacher, json={"url": url}).status_code == 403  # then only the office
     assert client.put("/api/profiles/me/photo", headers=director, json={"url": url}).status_code == 200
     card = client.get("/api/id-cards/me", headers=director).json()[0]
     assert card["photo"]

@@ -1,4 +1,5 @@
 // Office tools: substitute teachers, certificates, exam hall tickets and seating, gate passes and visitors.
+import { QrScanButton } from '../components/QrScanner'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -389,8 +390,9 @@ export function LibraryScan({ onIssue }: { onIssue: (studentId: number) => void 
     <div className="card mb-4 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">🪪 Student ID card</span>
-        <input className="input max-w-sm" placeholder="Scan the card's QR, or type the student ID" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && look()} />
+        <input className="input max-w-sm flex-1" placeholder="Type the student ID, or tap Scan" value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && look()} />
         <button className="btn-ghost btn-sm" onClick={() => look()}>Find</button>
+        <QrScanButton label="📷 Scan ID card" onCode={t => { setCode(t); look(t) }} />
       </div>
       {s && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><b>{s.name}</b> · Class {s.section} · {s.admission_number}</div>

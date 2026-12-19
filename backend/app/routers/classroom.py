@@ -277,15 +277,17 @@ def _disc_row(db: Session, r: DisciplineRecord) -> dict:
 
 
 @router.get("/discipline/students", summary="Students I can write notes on or ask parents to meet: my classes (teachers), everyone (leaders)")
-def my_students(db: Session = Depends(get_db), p: Principal = Depends(current)):
+def my_students(section_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
     st = staff_for(db, p)
     stmt = select(Student).where(Student.status == "active", Student.section_id.is_not(None))
+    if section_id:
+        stmt = stmt.where(Student.section_id == section_id)
     if not (_leader(p) or p.can("discipline:read")):
         if not st:
             return []
         stmt = stmt.where(Student.section_id.in_(_my_sections(db, p, st) or {0}))
     rows = sorted(db.scalars(stmt), key=lambda s: (s.section.label if s.section else "", s.roll_number or 0, s.full_name))
-    return [{"id": s.id, "name": s.full_name, "section": s.section.label if s.section else "", "roll": s.roll_number} for s in rows]
+    return [{"id": s.id, "name": s.full_name, "section": s.section.label if s.section else "", "section_id": s.section_id, "roll": s.roll_number} for s in rows]
 
 
 @router.get("/discipline", summary="Discipline notes: my students (teachers), my children (parents), everyone (leaders)")

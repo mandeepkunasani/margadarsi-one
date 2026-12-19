@@ -981,8 +981,9 @@ def feedback_add(body: FeedbackIn, request: Request, db: Session = Depends(get_d
 def _fb_row(db: Session, f: Feedback, admin: bool) -> dict:
     u = db.get(User, f.user_id) if f.user_id and admin else None
     h = db.get(User, f.handled_by) if f.handled_by else None
+    cb = db.get(User, f.closed_by) if f.closed_by else None
     d = to_dict(f, extra={"from_name": "Anonymous" if f.anonymous else (u.full_name if u else ""),
-                          "handled_by_name": h.full_name if h else ""})
+                          "handled_by_name": h.full_name if h else "", "closed_by_name": cb.full_name if cb else ""})
     if not admin:
         d.pop("user_id", None)
     return d
@@ -1014,14 +1015,13 @@ def feedback_edit(fid: int, body: FeedbackEdit, request: Request, db: Session = 
         _403()
     f = db.get(Feedback, fid) or _404()
     if body.status:
-        if body.status not in ("open", "in_progress", "closed"):
-            raise HTTPException(422, "Status must be open, in progress or closed")
+        if body.status not in ("open", "in_progress"):
+            raise HTTPException(422, "Use Close, with a reason, to close it")
+        if f.status == "closed":
+            raise HTTPException(409, "It's closed. Reopen it first.")
         f.status = body.status
-        f.closed_on = date.today() if f.status == "closed" else None
     if body.response is not None:
         f.response = body.response.strip()[:4000]
-    if f.status == "closed" and not f.anonymous and len((f.response or "").strip()) < 3:
-        raise HTTPException(422, "Write how it was resolved before closing it")
     f.handled_by = p.id
     if f.user_id and (body.status or body.response):
         notify(db, [f.user_id], f"Your {f.kind} was updated: {f.subject}",
@@ -1029,6 +1029,40 @@ def feedback_edit(fid: int, body: FeedbackEdit, request: Request, db: Session = 
                + (f". Reply: {f.response[:300]}" if f.response else ""), "feedback", link="/feedback",
                channels=(), loop=getattr(request.app.state, "loop", None))
     audit(db, p, "update", "feedback", f.id, after={"status": f.status}, request=request)
+    db.commit()
+    return _fb_row(db, f, True)
+
+
+class CloseIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/feedback/{fid}/close", summary="Leaders: close a complaint or suggestion with the reason; records who and when")
+def feedback_close(fid: int, body: CloseIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.has_role(*FEEDBACK_ADMINS):
+        _403()
+    f = db.get(Feedback, fid) or _404()
+    if f.status == "closed":
+        raise HTTPException(409, "Already closed")
+    f.status, f.close_reason, f.closed_by, f.closed_at = "closed", body.reason.strip(), p.id, datetime.now(timezone.utc)
+    f.closed_on = date.today()
+    f.handled_by = p.id
+    if f.user_id:
+        notify(db, [f.user_id], f"Your {f.kind} was closed: {f.subject}", f"Closed by {p.user.full_name}. Reason: {f.close_reason[:300]}",
+               "feedback", link="/feedback", channels=(), loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "close", "feedback", f.id, after={"reason": f.close_reason}, request=request)
+    db.commit()
+    return _fb_row(db, f, True)
+
+
+@router.post("/feedback/{fid}/reopen", summary="Leaders: reopen a closed item")
+def feedback_reopen(fid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.has_role(*FEEDBACK_ADMINS):
+        _403()
+    f = db.get(Feedback, fid) or _404()
+    before = {"reason": f.close_reason, "closed_by": f.closed_by}
+    f.status, f.close_reason, f.closed_by, f.closed_at, f.closed_on = "open", "", None, None, None
+    audit(db, p, "reopen", "feedback", f.id, before=before, request=request)
     db.commit()
     return _fb_row(db, f, True)
 
