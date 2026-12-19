@@ -148,3 +148,21 @@ def test_starter_library_bulk(db):
     assert db.query(BookCopy).filter(BookCopy.accession_no == "MHS-00001").count() == 1
     assert seed_library(db) == {"skipped": True}
     assert db.query(Book).count() == r["books"]
+
+
+def test_lost_book_charges_its_price_and_tells_the_family(client, school, db):
+    from app.models import Notification
+    h = login(client, "librarian")
+    b = client.post("/api/library/books", headers=h, json={"title": "Panchatantra", "author": "Vishnu Sharma", "total_copies": 1,
+                                                          "available_copies": 1, "price": 250}).json()
+    loan = client.post("/api/library/issue", headers=h, json={"book_id": b["id"], "student_id": school["st1"].id}).json()
+    r = client.post(f"/api/library/loans/{loan['id']}/return?lost=true", headers=h).json()
+    assert float(r["fine"]) == 250 and r["status"] == "lost" and "lost" in r["fine_reason"]
+    assert db.query(Notification).filter(Notification.title.like("Library fine%")).count() >= 1
+    parent_fines = client.get("/api/library/fines", headers=login(client, "9000000201")).json()
+    assert len(parent_fines) == 1 and parent_fines[0]["book_title"] == "Panchatantra"
+    # a book with no price asks for one
+    b2 = client.post("/api/library/books", headers=h, json={"title": "No price", "total_copies": 1, "available_copies": 1}).json()
+    l2 = client.post("/api/library/issue", headers=h, json={"book_id": b2["id"], "student_id": school["st2"].id}).json()
+    assert client.post(f"/api/library/loans/{l2['id']}/return?lost=true", headers=h).status_code == 422
+    assert float(client.post(f"/api/library/loans/{l2['id']}/return?lost=true&lost_fine=180", headers=h).json()["fine"]) == 180

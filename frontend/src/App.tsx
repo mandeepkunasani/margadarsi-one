@@ -7,7 +7,7 @@ import { Empty, Spinner } from './components/ui'
 import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamControl, HomeworkCompletion, ImportStudents, LeavePage, Materials, MarksEntry, MyStudents,
   StaffAttendanceRegister, StudentsPage, TeacherDashboard, TeacherHomework, TimetableGrid, Workload } from './pages/Academic'
 import { LoginsPage } from './pages/Logins'
-import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
+import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, LibraryFinesPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
@@ -215,6 +215,7 @@ export default function App() {
         <Route path="/library" element={<Allow perm="library:read"><LibraryDesk /></Allow>} />
         <Route path="/library/books" element={<Allow perm="library:read">{R('books')}</Allow>} />
         <Route path="/library/search" element={<BookSearchPage />} />
+        <Route path="/library/fines" element={<LibraryFinesPage />} />
         <Route path="/hr/staff" element={<Allow perm="staff:read"><StaffPage /></Allow>} />
         <Route path="/hr/import" element={<Allow perm="staff:write"><ImportStaff /></Allow>} />
         <Route path="/hr/attendance" element={<Allow perm="staff_attendance:write"><StaffAttendanceRegister /></Allow>} />

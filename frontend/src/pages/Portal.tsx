@@ -239,7 +239,7 @@ export function ChildLibrary() {
 function LibView({ id }: { id: number }) {
   const q = useQuery({ queryKey: ['loans', id], queryFn: () => api.get(`/api/library/loans?student_id=${id}`) })
   return q.isLoading ? <Spinner /> : <div className="card"><SimpleTable rows={q.data} empty={t("No books borrowed")} columns={[{ key: 'book_title', label: t('Book') }, { key: 'issue_date', label: t('Issued'), render: r => fmtDate(r.issue_date) },
-    { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) }, { key: 'status', label: t('Status'), render: r => <>{<Badge value={r.status} />} {r.overdue && <Badge value="late" />}</> }, { key: 'fine', label: t('Fine'), render: r => Number(r.fine) ? inr(r.fine) : '—' }]} /></div>
+    { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) }, { key: 'status', label: t('Status'), render: r => <>{<Badge value={r.status} />} {r.overdue && <Badge value="late" />}</> }, { key: 'fine', label: t('Fine'), render: r => Number(r.fine) ? <span>{inr(r.fine)}{r.fine_paid ? ' ✓' : ''}{r.fine_reason && <span className="block text-[11px] text-slate-500">{r.fine_reason}</span>}</span> : '—' }]} /></div>
 }
 
 export function ChildBus() {

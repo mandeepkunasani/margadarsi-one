@@ -215,6 +215,7 @@ export function LibraryDesk() {
   const [f, setF] = useState<any>({ status: 'issued' })
   const loans = useQuery({ queryKey: ['loans', f], queryFn: () => api.get('/api/library/loans' + qs(f)) })
   const [issue, setIssue] = useState<any>(null)
+  const [lost, setLost] = useState<any>(null)
   const toast = useToast()
   const act = async (url: string, msg: string) => { try { const r = await api.post(url); toast('success', msg + (Number(r.fine) ? ` · fine ₹${r.fine}` : '')); loans.refetch(); sum.refetch() } catch (e: any) { toast('error', e.message) } }
   return (
@@ -229,13 +230,23 @@ export function LibraryDesk() {
           <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={!!f.overdue} onChange={e => setF({ ...f, overdue: e.target.checked || undefined, status: e.target.checked ? 'issued' : f.status })} /> Late returns only</label></div>
         {loans.isLoading ? <Spinner /> : <SimpleTable rows={loans.data} empty="No loans" columns={[{ key: 'book_title', label: 'Book' }, { key: 'borrower', label: 'Borrower' }, { key: 'issue_date', label: 'Issued', render: r => fmtDate(r.issue_date) },
           { key: 'due_date', label: 'Due', render: r => <span className={r.overdue ? 'font-semibold text-red-600' : ''}>{fmtDate(r.due_date)}{r.overdue ? ` (${r.overdue_days}d late)` : ''}</span> }, { key: 'renewals', label: 'Renewed' },
-          { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'fine', label: 'Fine', render: r => Number(r.fine) ? `₹${r.fine}${r.fine_paid ? ' ✓' : ''}` : '—' },
+          { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> }, { key: 'fine', label: 'Fine', render: r => Number(r.fine) ? <span>₹{r.fine}{r.fine_paid ? ' ✓' : ''}{r.fine_reason && <span className="block text-[11px] text-slate-500">{r.fine_reason}</span>}</span> : '—' },
           { key: 'x', label: '', render: r => <div className="flex gap-1">{r.status === 'issued' && <>
             <button className="btn-primary btn-sm" onClick={() => act(`/api/library/loans/${r.id}/return`, 'Returned')}>Return</button>
             <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/renew`, 'Renewed')}>Renew</button>
-            <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/return?lost=true`, 'Marked lost')}>Lost</button></>}
+            <button className="btn-ghost btn-sm" onClick={() => setLost({ loan: r, price: r.book_price || '' })}>Lost</button></>}
             {Number(r.fine) > 0 && !r.fine_paid && <button className="btn-ghost btn-sm" onClick={() => act(`/api/library/loans/${r.id}/fine-paid`, 'Fine paid')}>Fine paid</button>}</div> }]} />}
       </div>
+      <Modal open={!!lost} title="Book lost" onClose={() => setLost(null)}>
+        {lost && <div className="space-y-3">
+          <p className="text-sm"><b>{lost.loan.book_title}</b>, with {lost.loan.borrower}{lost.loan.overdue ? `, ${lost.loan.overdue_days} days late` : ''}.</p>
+          <Field label="Charge for the lost book (₹)" hint={lost.loan.book_price ? 'The price in the catalogue. Change it if needed.' : 'This book has no price in the catalogue yet. What you enter is saved as its price.'}>
+            <input className="input w-40" inputMode="decimal" value={lost.price} onChange={e => setLost({ ...lost, price: e.target.value })} /></Field>
+          <p className="text-xs text-slate-500">The fine shows in the {lost.loan.student_id ? "student's, parents' and class teacher's" : "staff member's"} portal{lost.loan.overdue ? ', with ₹1 a day for the late days added' : ''}.</p>
+          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => setLost(null)}>Cancel</button>
+            <button className="btn-primary" disabled={!(Number(lost.price) > 0)} onClick={async () => { await act(`/api/library/loans/${lost.loan.id}/return?lost=true&lost_fine=${Number(lost.price)}`, 'Marked lost'); setLost(null) }}>Mark lost and charge</button></div>
+        </div>}
+      </Modal>
       <Modal open={!!issue} title="Issue book" onClose={() => setIssue(null)}>
         <RecordForm fields={[{ name: 'book_id', label: 'Book', type: 'ref', ref: refs.book }, { name: 'accession_no', label: '…or accession number (MHS-00001)' }, { name: 'student_id', label: 'Student', type: 'ref', ref: refs.student }, { name: 'staff_id', label: '…or staff', type: 'ref', ref: refs.staff }, { name: 'days', label: 'Loan days', type: 'number' }]}
           initial={issue || { days: 14 }} submitText="Issue" onSubmit={async d => { await api.post('/api/library/issue', d); toast('success', 'Issued'); setIssue(null); loans.refetch(); sum.refetch() }} />
@@ -273,6 +284,24 @@ export function BookSearch({ onIssue }: { onIssue?: (accession: string) => void 
             </div>) : <div className="text-sm text-slate-500">Copies get their accession numbers the first time one is issued.</div>}</div>}
           </li>)}
         </ul></>}
+    </div>
+  )
+}
+
+export function LibraryFinesPage() {
+  const q = useQuery({ queryKey: ['lib-fines'], queryFn: () => api.get('/api/library/fines') })
+  const rows = q.data || []
+  const due = rows.filter((r: any) => !r.fine_paid).reduce((a: number, r: any) => a + Number(r.fine), 0)
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Library fines" subtitle="Fines for late or lost library books. Pay them at the library." />
+      {due > 0 && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">Still to pay: <b>₹{due}</b></div>}
+      <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={rows} empty="No library fines" columns={[
+        { key: 'borrower', label: 'Who', render: (r: any) => <span>{r.borrower}{r.class ? <span className="text-slate-500"> · {r.class}</span> : ''}</span> },
+        { key: 'book_title', label: 'Book' }, { key: 'status', label: 'Status', render: (r: any) => <Badge value={r.status} /> },
+        { key: 'fine', label: 'Fine', render: (r: any) => <span><b>₹{r.fine}</b>{r.fine_reason && <span className="block text-[11px] text-slate-500">{r.fine_reason}</span>}</span> },
+        { key: 'fine_paid', label: 'Paid', render: (r: any) => r.fine_paid ? 'Paid' : <span className="font-semibold text-red-600">Not yet</span> },
+        { key: 'return_date', label: 'Date', render: (r: any) => r.return_date ? fmtDate(r.return_date) : '' }]} />}</div>
     </div>
   )
 }

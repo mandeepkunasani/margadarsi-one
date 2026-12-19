@@ -29,7 +29,7 @@ def _loan_ser(db, l: LibraryLoan):
     who = db.get(Student, l.student_id).full_name if l.student_id else (db.get(Staff, l.staff_id).full_name if l.staff_id else "")
     overdue = l.status == "issued" and l.due_date < date.today()
     cp = db.get(BookCopy, l.copy_id) if l.copy_id else None
-    return {"book_title": b.title if b else "", "borrower": who, "overdue": overdue, "accession_no": cp.accession_no if cp else "",
+    return {"book_title": b.title if b else "", "book_price": float(b.price or 0) if b else 0, "borrower": who, "overdue": overdue, "accession_no": cp.accession_no if cp else "",
             "overdue_days": (date.today() - l.due_date).days if overdue else 0}
 
 
@@ -137,15 +137,44 @@ def issue(body: IssueIn, request: Request, db: Session = Depends(get_db), p: Pri
     return to_dict(l, extra=_loan_ser(db, l))
 
 
+def _fine_people(db, l: LibraryLoan) -> list[int]:
+    """Who hears about a library fine: the student, their parents and class teacher; or the staff member."""
+    from .attendance import guardian_user_ids
+    ids: set[int] = set()
+    if l.student_id:
+        s = db.get(Student, l.student_id)
+        if s and s.user_id:
+            ids.add(s.user_id)
+        ids.update(guardian_user_ids(db, l.student_id))
+        sec = db.get(Section, s.section_id) if s and s.section_id else None
+        ct = db.get(Staff, sec.class_teacher_id) if sec and sec.class_teacher_id else None
+        if ct and ct.user_id:
+            ids.add(ct.user_id)
+    elif l.staff_id:
+        st = db.get(Staff, l.staff_id)
+        if st and st.user_id:
+            ids.add(st.user_id)
+    return sorted(ids)
+
+
 @library.post("/loans/{lid}/return")
-def return_book(lid: int, request: Request, lost: bool = False, db: Session = Depends(get_db), p: Principal = Depends(require("library:write"))):
+def return_book(lid: int, request: Request, lost: bool = False, lost_fine: float | None = None, db: Session = Depends(get_db),
+                p: Principal = Depends(require("library:write"))):
     l = db.get(LibraryLoan, lid)
     if not l or l.status != "issued":
         raise HTTPException(404, "Open loan not found")
-    late = max(0, (date.today() - l.due_date).days)
-    l.fine = FINE_PER_DAY * late
-    l.return_date, l.status = date.today(), "lost" if lost else "returned"
     b = db.get(Book, l.book_id)
+    late = max(0, (date.today() - l.due_date).days)
+    late_fine = FINE_PER_DAY * late
+    price = Decimal(str(lost_fine)) if lost_fine is not None else Decimal(b.price or 0)
+    if lost and price <= 0:
+        raise HTTPException(422, "This book has no price yet. Enter the price to charge for the lost book.")
+    if lost and lost_fine is not None and not b.price:
+        b.price = price  # remember it for the next copy
+    l.fine = late_fine + (price if lost else 0)
+    parts = ([f"book lost ₹{price:g}"] if lost else []) + ([f"{late} days late ₹{late_fine:g}"] if late else [])
+    l.fine_reason = ", ".join(parts)
+    l.return_date, l.status = date.today(), "lost" if lost else "returned"
     cp = db.get(BookCopy, l.copy_id) if l.copy_id else None
     if cp:
         cp.status = "lost" if lost else "available"
@@ -153,9 +182,40 @@ def return_book(lid: int, request: Request, lost: bool = False, db: Session = De
         b.total_copies = max(0, b.total_copies - 1)
     else:
         b.available_copies = min(b.total_copies, b.available_copies + 1)
-    audit(db, p, l.status, "library_loans", l.id, after={"fine": float(l.fine)}, request=request)
+    audit(db, p, l.status, "library_loans", l.id, after={"fine": float(l.fine), "reason": l.fine_reason}, request=request)
+    if l.fine and l.fine > 0:
+        who = db.get(Student, l.student_id).full_name if l.student_id else (db.get(Staff, l.staff_id).full_name if l.staff_id else "")
+        notify(db, _fine_people(db, l), f"Library fine ₹{l.fine:g}: {b.title}",
+               f"{who}: {l.fine_reason}. Please pay at the library.", "library", link="/library/fines", channels=(),
+               loop=getattr(request.app.state, "loop", None))
     db.commit()
     return to_dict(l, extra=_loan_ser(db, l))
+
+
+@library.get("/fines", summary="Library fines: mine or my children's (families, staff), my class (class teacher), everyone (library)")
+def fines(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    stmt = select(LibraryLoan).where(LibraryLoan.fine > 0)
+    if not p.can("library:read"):
+        conds = []
+        ids = set(accessible_student_ids(db, p) or set())
+        st = staff_for(db, p)
+        if st:
+            conds.append(LibraryLoan.staff_id == st.id)
+            secs = [s.id for s in db.scalars(select(Section).where(Section.class_teacher_id == st.id))]
+            if secs:
+                ids |= set(db.scalars(select(Student.id).where(Student.section_id.in_(secs))))
+        if ids:
+            conds.append(LibraryLoan.student_id.in_(ids))
+        if not conds:
+            return []
+        from sqlalchemy import or_
+        stmt = stmt.where(or_(*conds))
+    out = []
+    for l in db.scalars(stmt.order_by(LibraryLoan.fine_paid, LibraryLoan.id.desc()).limit(500)):
+        s = db.get(Student, l.student_id) if l.student_id else None
+        out.append({**to_dict(l, extra=_loan_ser(db, l)), "class": s.section.label if s and s.section else "",
+                    "kind": "student" if l.student_id else "staff"})
+    return out
 
 
 @library.post("/loans/{lid}/renew")

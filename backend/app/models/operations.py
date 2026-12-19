@@ -357,6 +357,7 @@ class Book(Entity):
     total_copies: Mapped[int] = mapped_column(Integer, default=1)
     available_copies: Mapped[int] = mapped_column(Integer, default=1)
     shelf: Mapped[str] = mapped_column(String(30), default="")
+    price: Mapped[Decimal] = mapped_column(Money, default=0, server_default="0")  # charged as the fine if a copy is lost
 
 
 class LibraryLoan(Entity):
@@ -371,6 +372,7 @@ class LibraryLoan(Entity):
     fine: Mapped[Decimal] = mapped_column(Money, default=0)
     fine_paid: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(15), default="issued", index=True)  # issued|returned|lost
+    fine_reason: Mapped[str] = mapped_column(String(120), default="", server_default="")
     copy_id: Mapped[int | None] = mapped_column(ForeignKey("book_copies.id"), nullable=True, index=True)
 
 

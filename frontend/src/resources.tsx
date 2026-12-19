@@ -308,9 +308,9 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   books: {
     title: 'Book catalogue', endpoint: '/api/library/books', module: 'library', sort: 'title',
-    columns: [{ key: 'title', label: 'Title' }, { key: 'author', label: 'Author' }, { key: 'isbn', label: 'ISBN' }, { key: 'category', label: 'Category' }, { key: 'publisher', label: 'Publisher' }, { key: 'total_copies', label: 'Copies' }, { key: 'available_copies', label: 'Available' }, { key: 'shelf', label: 'Shelf' }],
+    columns: [{ key: 'title', label: 'Title' }, { key: 'author', label: 'Author' }, { key: 'isbn', label: 'ISBN' }, { key: 'category', label: 'Category' }, { key: 'publisher', label: 'Publisher' }, { key: 'total_copies', label: 'Copies' }, { key: 'available_copies', label: 'Available' }, { key: 'price', label: 'Price (₹)' }, { key: 'shelf', label: 'Shelf' }],
     fields: [f('title', 'Title', 'text', { required: true, full: true }), f('author', 'Author'), f('isbn', 'ISBN'), f('publisher', 'Publisher'), f('category', 'Category', 'text', { default: 'General' }),
-      f('language', 'Language', 'text', { default: 'English' }), f('total_copies', 'Total copies', 'number', { default: 1 }), f('available_copies', 'Available copies', 'number', { default: 1 }), f('shelf', 'Shelf')],
+      f('language', 'Language', 'text', { default: 'English' }), f('total_copies', 'Total copies', 'number', { default: 1 }), f('available_copies', 'Available copies', 'number', { default: 1 }), f('shelf', 'Shelf'), f('price', 'Price (₹), charged if lost', 'number', { default: 0 })],
   },
   inventory: {
     title: 'Inventory & assets', endpoint: '/api/inventory/items', module: 'inventory', sort: 'name',
