@@ -92,6 +92,7 @@ async def guard(request: Request, call_next):
     if settings.ENV == "production":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.url.path.startswith("/api/"):
+        response.headers.setdefault("X-Robots-Tag", "noindex")
         log.info(json.dumps({"method": request.method, "path": request.url.path, "status": response.status_code,
                              "ms": round((time.perf_counter() - start) * 1000, 1), "ip": ip}))
     return response
@@ -130,13 +131,30 @@ def health():
     return {"status": "ok" if ok else "degraded", "database": ok, "cache": cache.backend, "env": settings.ENV}
 
 
+# Search engines: robots.txt and sitemap.xml for the public website.
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response  # noqa: E402
+
+from . import seo  # noqa: E402
+from .routers.extras import base_url  # noqa: E402
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots_txt(request: Request):
+    return PlainTextResponse(seo.robots(base_url(request)))
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+def sitemap_xml(request: Request):
+    return Response(seo.sitemap(base_url(request)), media_type="application/xml")
+
+
 # Serve the built frontend (one process for small deployments). In development the Vite dev server is used instead.
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    def spa(full_path: str):
+    def spa(full_path: str, request: Request):
         f = DIST / full_path
         if full_path and f.is_file() and DIST in f.resolve().parents:
             if full_path in ("sw.js", "manifest.webmanifest"):
@@ -144,4 +162,16 @@ if DIST.exists():
                 return FileResponse(f, media_type=media, headers={"Cache-Control": "no-cache"})
             return FileResponse(f)
         # Always fetch the latest page, so phones pick up new menu items after each update.
-        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+        nocache = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+        page = (DIST / "index.html").read_text(encoding="utf-8")
+        path = full_path.strip("/")
+        if path in seo.PUBLIC_PATHS:
+            db = SessionLocal()
+            try:
+                return HTMLResponse(seo.render_index(db, page, base_url(request), path), headers=nocache)
+            except Exception as e:  # never let a crawler-only extra break the home page
+                log.error(json.dumps({"event": "seo_render_error", "error": repr(e)}))
+                return HTMLResponse(page, headers=nocache)
+            finally:
+                db.close()
+        return HTMLResponse(seo.noindex(page), headers={**nocache, "X-Robots-Tag": "noindex, nofollow"})
