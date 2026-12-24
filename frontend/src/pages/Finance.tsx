@@ -31,7 +31,13 @@ export function GenerateInvoices() {
 export function CollectPayment() {
   const [q, setQ] = useState('')
   const [student, setStudent] = useState<any>(null)
-  const search = useQuery({ queryKey: ['stu-search', q], queryFn: () => api.get('/api/students/records' + qs({ q, page_size: 10 })), enabled: q.length >= 2 })
+  // Pick a class and section to list its students (current academic year), then search inside it; or just search everyone.
+  const st = useStructure()
+  const [grade, setGrade] = useState('')
+  const [section, setSection] = useState('')
+  const sections = (st.data?.sections || []).filter((x: any) => !grade || String(x.grade_id) === grade)
+  const search = useQuery({ queryKey: ['stu-search', q, section], enabled: q.length >= 2 || !!section,
+    queryFn: () => api.get('/api/students/records' + qs({ q: q || undefined, section_id: section || undefined, status: 'active', sort: section ? 'roll_number' : undefined, page_size: section ? 100 : 10 })) })
   const acc = useQuery({ queryKey: ['fee-acc', student?.id], queryFn: () => api.get(`/api/fees/student/${student.id}`), enabled: !!student })
   const [sel, setSel] = useState<number[]>([])
   const [d, setD] = useState<any>({ method: 'cash', paid_on: today() })
@@ -53,8 +59,15 @@ export function CollectPayment() {
       <PageHeader title="Collect fee" subtitle="Cash, UPI, bank transfer, card or cheque at the counter. Receipts are generated automatically." />
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="1. Find student">
-          <input className="input" placeholder="Name, admission number, village…" value={q} onChange={e => setQ(e.target.value)} autoFocus />
-          <ul className="mt-2 divide-y">{search.data?.items?.map((s: any) => <li key={s.id}><button className={`w-full py-2 text-left text-sm ${student?.id === s.id ? 'font-semibold text-brand-700' : ''}`} onClick={() => setStudent(s)}>{s.full_name} <span className="text-slate-500">· {s.admission_number} · {s.section_label}</span></button></li>)}</ul>
+          <div className="mb-2 grid grid-cols-2 gap-2">
+            <select className="input" aria-label="Class" value={grade} onChange={e => { setGrade(e.target.value); setSection('') }}>
+              <option value="">All classes</option>{(st.data?.grades || []).map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+            <select className="input" aria-label="Section" value={section} onChange={e => setSection(e.target.value)}>
+              <option value="">{grade ? 'Pick a section' : 'All sections'}</option>{sections.map((x: any) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+          </div>
+          <input className="input" placeholder={section ? 'Search in this section…' : 'Name, admission number, village…'} value={q} onChange={e => setQ(e.target.value)} autoFocus />
+          {section && <div className="mt-2 text-xs text-slate-500">{search.data?.total ?? '…'} students{q ? ' match' : ' in this section'}</div>}
+          <ul className="mt-2 max-h-[28rem] divide-y overflow-y-auto">{search.data?.items?.map((s: any) => <li key={s.id}><button className={`w-full py-2 text-left text-sm ${student?.id === s.id ? 'font-semibold text-brand-700' : ''}`} onClick={() => setStudent(s)}>{s.roll_number && section ? <span className="mr-1 text-slate-400">{s.roll_number}.</span> : null}{s.full_name} <span className="text-slate-500">· {s.admission_number} · {s.section_label}</span></button></li>)}</ul>
         </Card>
         <Card title={student ? `2. Dues — ${student.full_name}` : '2. Dues'} className="lg:col-span-2" actions={student && <button className="btn-ghost btn-sm" onClick={() => setManual(true)}>+ One-off invoice</button>}>
           {!student ? <Empty title="Select a student" /> : acc.isLoading ? <Spinner /> : <>
