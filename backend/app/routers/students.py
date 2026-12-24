@@ -53,7 +53,11 @@ def _student_save(db: Session, p, s: Student, data: dict, is_new: bool):
 
 
 def _student_ser(db, s: Student):
-    return {"full_name": s.full_name, "section_label": s.section.label if s.section else "", "has_account": bool(s.user_id)}
+    from ..models import Concession
+    sc = db.scalar(select(Concession.reason).where(Concession.student_id == s.id, Concession.kind == "staff_child",
+                                                   Concession.is_archived.is_(False), Concession.academic_year_id == s.academic_year_id).limit(1))
+    return {"full_name": s.full_name, "section_label": s.section.label if s.section else "", "has_account": bool(s.user_id),
+            "staff_child": bool(sc), "staff_child_of": (sc or "").replace("Staff child of ", "")}
 
 
 def _guardian_save(db, p, g: Guardian, data, is_new):

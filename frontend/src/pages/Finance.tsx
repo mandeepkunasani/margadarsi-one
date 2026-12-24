@@ -44,6 +44,8 @@ export function CollectPayment() {
   const [d, setD] = useState<any>({ method: 'cash', paid_on: today() })
   const [manual, setManual] = useState(false)
   const [disc, setDisc] = useState(false)
+  const [staffChild, setStaffChild] = useState(false)
+  const isStaffChild = (acc.data?.concessions || []).some((c: any) => c.kind === 'staff_child')
   const { can } = useAuth()
   const [last, setLast] = useState<any>(null)
   const toast = useToast()
@@ -70,14 +72,22 @@ export function CollectPayment() {
           </div>
           <input className="input" placeholder={section ? 'Search in this section…' : 'Name, admission number, village…'} value={q} onChange={e => setQ(e.target.value)} autoFocus />
           {section && <div className="mt-2 text-xs text-slate-500">{search.data?.total ?? '…'} students{q ? ' match' : ' in this section'}</div>}
-          <ul className="mt-2 max-h-[28rem] divide-y overflow-y-auto">{search.data?.items?.map((s: any) => <li key={s.id}><button className={`w-full py-2 text-left text-sm ${student?.id === s.id ? 'font-semibold text-brand-700' : ''}`} onClick={() => setStudent(s)}>{s.roll_number && section ? <span className="mr-1 text-slate-400">{s.roll_number}.</span> : null}{s.full_name} <span className="text-slate-500">· {s.admission_number} · {s.section_label}</span></button></li>)}</ul>
+          <ul className="mt-2 max-h-[28rem] divide-y overflow-y-auto">{search.data?.items?.map((s: any) => <li key={s.id}><button className={`w-full py-2 text-left text-sm ${student?.id === s.id ? 'font-semibold text-brand-700' : ''}`} onClick={() => setStudent(s)}>{s.roll_number && section ? <span className="mr-1 text-slate-400">{s.roll_number}.</span> : null}{s.full_name} <span className="text-slate-500">· {s.admission_number} · {s.section_label}</span>{s.staff_child && <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-800">Staff child</span>}</button></li>)}</ul>
         </Card>
-        <Card title={student ? `2. Dues — ${student.full_name}` : '2. Dues'} className="lg:col-span-2" actions={student && <div className="flex gap-1">{can('discounts:write') && <button className="btn-ghost btn-sm" onClick={() => setDisc(true)}>Give discount</button>}<button className="btn-ghost btn-sm" onClick={() => setManual(true)}>+ One-off invoice</button></div>}>
+        <Card title={student ? `2. Dues — ${student.full_name}` : '2. Dues'} className="lg:col-span-2" actions={student && <div className="flex gap-1">{can('discounts:write') && <><button className="btn-ghost btn-sm" onClick={() => setDisc(true)}>Give discount</button>
+            {isStaffChild ? <button className="btn-ghost btn-sm" onClick={async () => { if (!confirm('Remove the staff-child mark? Their unpaid fees become payable again.')) return; const r = await api.del(`/api/fees/staff-child/${student.id}`); toast('success', `Removed. Dues now ${inr(r.outstanding)}.`); acc.refetch(); search.refetch() }}>Remove staff child</button>
+              : <button className="btn-ghost btn-sm" onClick={() => setStaffChild(true)}>Staff child</button>}</>}<button className="btn-ghost btn-sm" onClick={() => setManual(true)}>+ One-off invoice</button></div>}>
           {!student ? <Empty title="Select a student" /> : acc.isLoading ? <Spinner /> : <>
             <div className="mb-3 text-sm">Outstanding: <b className="text-lg text-red-600">{inr(acc.data.outstanding)}</b></div>
+            {(acc.data.concessions || []).length > 0 && <div className="mb-3 flex flex-wrap gap-2 text-xs">{acc.data.concessions.map((c: any) => (
+              <span key={c.id} className="rounded-full bg-emerald-100 px-2 py-1 text-emerald-800" title={c.reason}>
+                {c.kind === 'staff_child' ? 'Staff child · free ' : ''}{c.percent ? `${c.percent}% off` : `${inr(c.fixed_amount)} off`} {c.category_name}{c.concession_amount ? ` (− ${inr(c.concession_amount)})` : ''} · {c.year_name}{c.approved_by_name ? ` · by ${c.approved_by_name}` : ''}</span>))}</div>}
             <SimpleTable rows={acc.data.invoices} empty="No invoices" columns={[
               { key: 's', label: '', render: r => ['unpaid', 'partial'].includes(r.status) && <input type="checkbox" checked={sel.includes(r.id)} onChange={e => setSel(x => e.target.checked ? [...x, r.id] : x.filter(i => i !== r.id))} /> },
-              { key: 'invoice_no', label: 'Invoice' }, { key: 'title', label: 'Title' }, { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) }, { key: 'net_amount', label: 'Amount', render: r => inr(r.net_amount) },
+              { key: 'invoice_no', label: 'Invoice' }, { key: 'title', label: 'Title', render: r => <div>{r.title}<div className="text-xs text-slate-500">{(r.items || []).map((i: any) => `${i.name} ${inr(i.amount)}${Number(i.discount) ? ` − ${inr(i.discount)}` : ''}`).join(' · ')}</div></div> },
+              { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) }, { key: 'gross_amount', label: 'Fee', render: r => inr(r.gross_amount) },
+              { key: 'discount_amount', label: 'Discount', render: r => Number(r.discount_amount) ? <span className="text-emerald-700">− {inr(r.discount_amount)}</span> : '–' },
+              { key: 'net_amount', label: 'Payable', render: r => inr(r.net_amount) },
               { key: 'paid_amount', label: 'Paid', render: r => inr(r.paid_amount) }, { key: 'balance', label: 'Balance', render: r => <b>{inr(r.balance)}</b> }, { key: 'status', label: '', render: r => <Badge value={r.status} /> }]} />
             {open.length > 0 && <div className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-4">
               <Field label="Amount (₹)"><input type="number" className="input" value={d.amount ?? ''} onChange={e => setD({ ...d, amount: Number(e.target.value) })} /></Field>
@@ -94,15 +104,32 @@ export function CollectPayment() {
           </>}
         </Card>
       </div>
+      <Modal open={staffChild} title={student ? `${student.full_name}: staff member's child` : 'Staff child'} onClose={() => setStaffChild(false)}>
+        <p className="mb-3 text-sm text-slate-600">One child per staff member studies free. Still paid: uniform, books (and IIT books), lab, exam and board exam fees, the application fee and the bus fee.</p>
+        <RecordForm submitText="Mark as staff child" initial={{ academic_year_id: st.data?.year?.id }} fields={[
+          { name: 'staff_id', label: 'Parent on the staff', type: 'ref', ref: refs.staff, required: true },
+          { name: 'academic_year_id', label: 'Academic year', type: 'ref', ref: refs.year, required: true }]}
+          onSubmit={async d => {
+            const r = await api.post('/api/fees/staff-child', { ...d, student_id: student.id })
+            setStaffChild(false); acc.refetch(); search.refetch()
+            toast('success', `Marked as staff child. Free: ${r.free.join(', ')}. Dues now ${inr(r.outstanding)}.`)
+          }} />
+      </Modal>
       <Modal open={disc} title={student ? `Discount for ${student.full_name}` : 'Discount'} onClose={() => setDisc(false)}>
-        <p className="mb-3 text-sm text-slate-600">Pick one fee (books, uniform, term fee, IIT fee…) or leave it empty for all fees. Give a percent or a fixed amount. The unpaid bills change at once; paid ones are never touched.</p>
-        <RecordForm submitText="Give discount" initial={{ academic_year_id: st.data?.year?.id, kind: 'concession', percent: 0, fixed_amount: 0 }} fields={[
+        <p className="mb-3 text-sm text-slate-600">Discounts are only on the <b>IIT Foundation fee</b>. Give a percent or a fixed amount. The unpaid bills change at once; paid ones are never touched. For a staff member's child use “Staff child”.</p>
+        <RecordForm submitText="Give discount" initial={{ academic_year_id: st.data?.year?.id, kind: 'scholarship', percent: 0, fixed_amount: 0 }} fields={[
           { name: 'academic_year_id', label: 'Academic year', type: 'ref', ref: refs.year, required: true },
-          { name: 'category_id', label: 'On fee (empty = all fees)', type: 'ref', ref: refs.category },
-          { name: 'kind', label: 'Type', type: 'select', options: [['concession', 'Concession'], ['scholarship', 'Scholarship'], ['sibling', 'Sibling'], ['staff_child', 'Staff child'], ['merit', 'Merit']] },
+          { name: 'kind', label: 'Type', type: 'select', options: [['scholarship', 'Scholarship'], ['concession', 'Concession'], ['merit', 'Merit'], ['sibling', 'Sibling']] },
           { name: 'percent', label: 'Percent off', type: 'number' }, { name: 'fixed_amount', label: 'Or fixed amount off (₹)', type: 'number' },
           { name: 'reason', label: 'Reason', required: true }]}
-          onSubmit={async d => { await api.post('/api/fees/concessions', { ...d, student_id: student.id }); toast('success', 'Discount given; dues updated'); setDisc(false); acc.refetch() }} />
+          onSubmit={async d => {
+            const before = Number(acc.data?.outstanding || 0)
+            await api.post('/api/fees/concessions', { ...d, student_id: student.id })
+            const after = Number((await acc.refetch()).data?.outstanding || 0)
+            setDisc(false)
+            if (before - after > 0.5) toast('success', `Discount given. Dues down by ${inr(before - after)}, now ${inr(after)}.`)
+            else toast('error', 'Discount saved, but this student has no unpaid IIT Foundation fee for that year, so nothing changed.')
+          }} />
       </Modal>
       <Modal open={manual} title="One-off invoice" onClose={() => setManual(false)}>
         <RecordForm fields={[{ name: 'academic_year_id', label: 'Year', type: 'ref', ref: refs.year, required: true }, { name: 'title', label: 'Title', required: true }, { name: 'due_date', label: 'Due', type: 'date', required: true },

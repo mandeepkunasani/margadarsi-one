@@ -1,6 +1,6 @@
 // IIT Foundation programme (from 2027-28): fees and books per class, the end-of-Class-6 selection exam,
 // scholarship bands on the IIT fee, and the exam results. The website reads the same settings.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, inr } from '../api'
 import { useAuth } from '../auth'
@@ -136,13 +136,15 @@ function Results() {
   const [search, setSearch] = useState('')
   const [pick, setPick] = useState<any>(null)
   const { hasRole, can } = useAuth()
+  const qc = useQueryClient()
   const canFinal = hasRole('super_admin') || can('discounts:write')
   const [editing, setEditing] = useState<any>(null)
   const [filter, setFilter] = useState('')
   const saveFinal = async () => {
     try {
       const r = await api.patch(`/api/iit/results/${editing.id}/scholarship`, { scholarship_percent: Number(editing.pct), reason: editing.reason })
-      toast('success', `Saved: ${r.scholarship_percent}% off the IIT fee. ${r.invoices_updated} bill(s) updated.`); setEditing(null); q.refetch()
+      toast('success', r.invoices_updated ? `Saved: ${r.scholarship_percent}% off the IIT fee. ${r.invoices_updated} unpaid bill(s) updated; Collect fee shows the new dues.` : `Saved: ${r.scholarship_percent}% off the IIT fee (the bills already had this figure).`)
+      setEditing(null); q.refetch(); qc.invalidateQueries({ queryKey: ['fee-acc'] }); qc.invalidateQueries({ queryKey: ['iit-collections'] })
     } catch (e: any) { toast('error', e.message) }
   }
   const shown = (q.data || []).filter((r: any) => !filter || `${r.candidate_name} ${r.admission_no || ''} ${r.section_label || ''} ${r.for_class}`.toLowerCase().includes(filter.toLowerCase()))

@@ -68,8 +68,21 @@ def _conc_ser(db, c):
     cat = db.get(FeeCategory, c.category_id) if c.category_id else None
     y = db.get(AcademicYear, c.academic_year_id) if c.academic_year_id else None
     u = db.get(User, c.approved_by) if c.approved_by else None
+    # what the discount is worth on this student's bills for that year: the fee it applies to and the money off
+    fee_on, off = Decimal("0"), Decimal("0")
+    for inv in db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == c.student_id, FeeInvoice.academic_year_id == c.academic_year_id,
+                                                   FeeInvoice.status != "cancelled", FeeInvoice.is_archived.is_(False))):
+        for it in inv.items or []:
+            if c.category_id is None or it.get("category_id") == c.category_id:
+                amt = Decimal(str(it.get("amount") or 0))
+                fee_on += amt
+                off += amt * Decimal(str(c.percent or 0)) / 100
+    if fee_on:
+        off = min(off + Decimal(str(c.fixed_amount or 0)), fee_on)
     return {"student_name": s.full_name if s else "", "admission_number": s.admission_number if s else "",
-            "category_name": cat.name if cat else "All fees", "year_name": y.name if y else "", "approved_by_name": u.full_name if u else ""}
+            "category_name": cat.name if cat else "All fees", "year_name": y.name if y else "", "approved_by_name": u.full_name if u else "",
+            "fee_amount": float(round(fee_on, 2)), "concession_amount": float(round(off, 2)), "payable_after": float(round(fee_on - off, 2)),
+            "on_bills": bool(fee_on)}
 
 
 def _pay_ser(db, x: Payment):
@@ -86,6 +99,19 @@ def _conc_changed(db, c: Concession):
 
 
 def _conc_save(db, p, c: Concession, data, is_new):
+    """School rule: a discount (concession or scholarship) is only ever on the IIT Foundation fee, never on the term fee,
+    books, uniform or anything else. An empty fee means the IIT fee."""
+    iit = db.scalar(select(FeeCategory).where(FeeCategory.code == "IIT")) or db.scalar(select(FeeCategory).where(FeeCategory.name == "IIT Foundation Fee"))
+    if not iit:
+        iit = FeeCategory(name="IIT Foundation Fee", code="IIT")
+        db.add(iit)
+        db.flush()
+    if c.kind == "staff_child":
+        raise HTTPException(422, "Use “Staff child” on Collect fee to mark a staff member's child (one child per staff member)")
+    if c.category_id is None:
+        c.category_id = iit.id
+    if c.category_id != iit.id:
+        raise HTTPException(422, "Discounts can only be given on the IIT Foundation fee")
     c.approved_by = p.id  # who gave or changed the discount
 
 
@@ -322,8 +348,11 @@ def student_fees(student_id: int, db: Session = Depends(get_db), p: Principal = 
             raise HTTPException(403, "Teachers cannot view fee accounts")
     invs = db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == student_id, FeeInvoice.is_archived.is_(False)).order_by(FeeInvoice.due_date)).all()
     pays = db.scalars(select(Payment).where(Payment.student_id == student_id).order_by(Payment.id.desc())).all()
+    conc = db.scalars(select(Concession).where(Concession.student_id == student_id, Concession.is_archived.is_(False))
+                      .order_by(Concession.academic_year_id.desc(), Concession.id)).all()
     return {"invoices": [to_dict(i, extra={"balance": float(i.balance)}) for i in invs],
             "payments": [to_dict(x, extra=_pay_ser(db, x)) for x in pays],
+            "concessions": [to_dict(c, extra=_conc_ser(db, c)) for c in conc],
             "outstanding": float(student_outstanding(db, student_id))}
 
 
@@ -1061,3 +1090,71 @@ def upi_decide(pid: int, body: UpiDecideIn, request: Request, db: Session = Depe
     audit(db, p, "upi_decide", "payments", pid, after={"approve": body.approve}, request=request)
     db.commit()
     return out
+
+
+# ───────────── Staff child: one child per staff member studies free ─────────────
+# Still paid: uniform, books, IIT books, lab, exam and board exam fees, application fee and the bus fee.
+STAFF_CHILD_PAID = {"UNIFORM", "BOOKS", "IIT_BOOKS", "LAB", "EXAM", "AP BOARD", "APPLICATION", "TRANSPORT"}
+
+
+class StaffChildIn(BaseModel):
+    student_id: int
+    staff_id: int
+    academic_year_id: int | None = None
+
+
+def _staff_child_rows(db: Session, student_id: int, year_id: int) -> list[Concession]:
+    return db.scalars(select(Concession).where(Concession.student_id == student_id, Concession.academic_year_id == year_id,
+                                               Concession.kind == "staff_child", Concession.is_archived.is_(False))).all()
+
+
+@router.post("/staff-child", summary="Mark a student as a staff member's child: fees free except uniform, books, lab, exam and application")
+def mark_staff_child(body: StaffChildIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("discounts:write"))):
+    st = db.get(Student, body.student_id) or _404()
+    staff = db.get(Staff, body.staff_id) or _404()
+    if staff.employment_status != "active" or staff.is_archived:
+        raise HTTPException(409, "That staff member is not working here now")
+    y = db.get(AcademicYear, body.academic_year_id) if body.academic_year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    if not y:
+        raise HTTPException(404, "Academic year not found")
+    tag = f"({staff.employee_id})"
+    other = db.scalar(select(Concession).where(Concession.academic_year_id == y.id, Concession.kind == "staff_child", Concession.is_archived.is_(False),
+                                               Concession.reason.like(f"%{tag}%"), Concession.student_id != st.id))
+    if other:
+        o = db.get(Student, other.student_id)
+        raise HTTPException(409, f"{staff.full_name} already has a child marked for {y.name}: {o.full_name if o else 'another student'}. "
+                                 "Only one child per staff member studies free.")
+    for c in _staff_child_rows(db, st.id, y.id):  # marking again (or for another parent) replaces the old mark
+        c.is_archived = True
+    sec = db.get(Section, st.section_id) if st.section_id else None
+    cats = db.scalars(select(FeeCategory).where(FeeCategory.id.in_(
+        select(FeeStructure.category_id).where(FeeStructure.academic_year_id == y.id, FeeStructure.is_archived.is_(False),
+                                               *( [FeeStructure.grade_id == sec.grade_id] if sec else [])))))
+    free = [c for c in cats if (c.code or "").strip().upper() not in STAFF_CHILD_PAID]
+    if not free:
+        raise HTTPException(409, "No fee in this class's fee structure for that year can be made free")
+    for c in free:
+        db.add(Concession(student_id=st.id, academic_year_id=y.id, category_id=c.id, kind="staff_child", percent=100, fixed_amount=0,
+                          reason=f"Staff child of {staff.full_name} {tag}", approved_by=p.id))
+    db.flush()
+    changed = reapply_concessions(db, st.id, y.id)
+    audit(db, p, "staff_child", "students", st.id, after={"staff": staff.employee_id, "year": y.name, "free": [c.name for c in free],
+                                                          "invoices_updated": changed}, request=request)
+    db.commit()
+    return {"ok": True, "free": [c.name for c in free], "invoices_updated": changed, "outstanding": float(student_outstanding(db, st.id))}
+
+
+@router.delete("/staff-child/{student_id}", summary="Remove the staff-child mark (fees become payable again on unpaid bills)")
+def unmark_staff_child(student_id: int, request: Request, year_id: int | None = None, db: Session = Depends(get_db),
+                       p: Principal = Depends(require("discounts:write"))):
+    y = db.get(AcademicYear, year_id) if year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    rows = _staff_child_rows(db, student_id, y.id) if y else []
+    if not rows:
+        raise HTTPException(404, "This student is not marked as a staff child for that year")
+    for c in rows:
+        c.is_archived = True
+    db.flush()
+    changed = reapply_concessions(db, student_id, y.id)
+    audit(db, p, "staff_child_removed", "students", student_id, after={"invoices_updated": changed}, request=request)
+    db.commit()
+    return {"ok": True, "invoices_updated": changed, "outstanding": float(student_outstanding(db, student_id))}

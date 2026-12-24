@@ -15,8 +15,32 @@ def _gen(client, h, school, **kw):
     return client.post("/api/fees/invoices/generate", headers=h, json=body).json()
 
 
-def test_invoice_generation_concessions_transport(client, school):
+def _iit_setup(db, school, sid):
+    """Put a student in an IIT section with an IIT Foundation fee of 4000 on their class."""
+    from decimal import Decimal
+    from app.models import FeeCategory, FeeStructure, Section, Student
+    iit = db.query(FeeCategory).filter_by(code="IIT").first() or FeeCategory(name="IIT Foundation Fee", code="IIT")
+    db.add(iit)
+    db.flush()
+    st = db.get(Student, sid)
+    sec0 = db.get(Section, st.section_id)
+    sec = Section(grade_id=sec0.grade_id, academic_year_id=sec0.academic_year_id, name="IIT-A", capacity=40, room="")
+    db.add(sec)
+    db.flush()
+    st.section_id = sec.id
+    if not db.query(FeeStructure).filter_by(academic_year_id=school["year"].id, grade_id=sec0.grade_id, category_id=iit.id).first():
+        db.add(FeeStructure(academic_year_id=school["year"].id, grade_id=sec0.grade_id, category_id=iit.id, amount=Decimal("4000")))
+    db.commit()
+    return iit
+
+
+def test_invoice_generation_concessions_transport(client, school, db):
     h = login(client, "accounts")
+    # discounts are only on the IIT fee: a discount on any other fee is refused
+    other = client.post("/api/fees/concessions", headers=login(client, "admin"), json={"student_id": school["st1"].id, "academic_year_id": school["year"].id,
+                                                          "category_id": 1, "percent": 10, "reason": "sibling"})
+    assert other.status_code == 422
+    # an empty fee means the IIT fee, which st1 doesn't pay (not in an IIT section): their bill is unchanged
     client.post("/api/fees/concessions", headers=login(client, "admin"), json={"student_id": school["st1"].id, "academic_year_id": school["year"].id,
                                                           "percent": 10, "reason": "sibling"})
     r = _gen(client, h, school, grade_id=school["g10"].id)
@@ -24,8 +48,8 @@ def test_invoice_generation_concessions_transport(client, school):
     again = _gen(client, h, school, grade_id=school["g10"].id)
     assert again["created"] == 0 and again["skipped"] == 2  # idempotent
     inv = client.get(f"/api/fees/student/{school['st1'].id}", headers=h).json()["invoices"][0]
-    # st1: tuition 5000 + transport 3000 (has bus) − 10% = 7200
-    assert inv["gross_amount"] == 8000 and inv["discount_amount"] == 800 and inv["net_amount"] == 7200
+    # st1: tuition 5000 + transport 3000 (has bus), no discount
+    assert inv["gross_amount"] == 8000 and inv["discount_amount"] == 0 and inv["net_amount"] == 8000
     inv3 = client.get(f"/api/fees/student/{school['st3'].id}", headers=h).json()["invoices"][0]
     assert inv3["net_amount"] == 8000
 
@@ -154,20 +178,23 @@ def test_reports_match_records(client, school):
     assert x.content[:2] == b"PK"
 
 
-def test_concession_added_later_updates_open_dues(client, school):
+def test_concession_added_later_updates_open_dues(client, school, db):
     h = login(client, "accounts")
     sid = school["st3"].id
-    _gen(client, h, school, grade_id=school["g10"].id)
+    _iit_setup(db, school, sid)
+    _gen(client, h, school, student_ids=[sid])
     before = client.get(f"/api/fees/student/{sid}", headers=h).json()
-    assert before["outstanding"] == 8000
-    c = client.post("/api/fees/concessions", headers=login(client, "admin"), json={"student_id": sid, "academic_year_id": school["year"].id,
-                                                              "percent": 25, "reason": "staff child"}).json()
+    base = before["outstanding"]
+    assert any(i["name"] == "IIT Foundation Fee" and i["amount"] == 2000 for i in before["invoices"][0]["items"])  # half of 4000
+    a = login(client, "admin")
+    c = client.post("/api/fees/concessions", headers=a, json={"student_id": sid, "academic_year_id": school["year"].id,
+                                                              "percent": 25, "reason": "merit"}).json()
     after = client.get(f"/api/fees/student/{sid}", headers=h).json()
-    assert after["outstanding"] == 6000 and after["invoices"][0]["discount_amount"] == 2000
-    client.patch(f"/api/fees/concessions/{c['id']}", headers=login(client, "admin"), json={"percent": 0, "fixed_amount": 500})
-    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 7500
-    client.delete(f"/api/fees/concessions/{c['id']}", headers=login(client, "admin"))
-    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 8000
+    assert after["outstanding"] == base - 500 and after["invoices"][0]["discount_amount"] == 500  # 25% of the IIT fee only
+    client.patch(f"/api/fees/concessions/{c['id']}", headers=a, json={"percent": 0, "fixed_amount": 300})
+    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == base - 300
+    client.delete(f"/api/fees/concessions/{c['id']}", headers=a)
+    assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == base
 
 
 def test_fee_head_books():
@@ -238,7 +265,9 @@ def test_discounts_only_by_admin_chairman_director(client, school, db):
     from tests.conftest import login
     from app.models import AcademicYear, FeeCategory
     y = db.query(AcademicYear).filter_by(is_current=True).first()
-    cat = db.query(FeeCategory).first()
+    cat = db.query(FeeCategory).filter_by(code="IIT").first() or FeeCategory(name="IIT Foundation Fee", code="IIT")
+    db.add(cat)
+    db.commit()
     body = {"student_id": school["st1"].id, "academic_year_id": y.id, "category_id": cat.id, "kind": "concession", "percent": 10, "fixed_amount": 0, "reason": "Sibling"}
     assert client.post("/api/fees/concessions", headers=login(client, "accounts"), json=body).status_code == 403
     r = client.post("/api/fees/concessions", headers=login(client, "director"), json=body)
@@ -264,3 +293,54 @@ def test_salaries_counted_in_their_salary_month(client, school, db):
     assert any(l["head"] == "Salaries" and l["months"]["2031-06"] == 1000 for l in y31["expenses"])
     y30 = client.get("/api/fees/finance-summary?start=2030-06-01&end=2031-05-31", headers=h).json()
     assert not any(l["head"] == "Salaries" for l in y30["expenses"])
+
+
+def test_concession_shows_amount_and_student_account_lists_it(client, school, db):
+    from tests.conftest import login
+    h = login(client, "admin")
+    y = school["year"]
+    sid = school["st1"].id
+    _iit_setup(db, school, sid)
+    client.post("/api/fees/invoices/generate", headers=h, json={"academic_year_id": y.id, "title": "Year fee", "due_date": "2030-06-30", "student_ids": [sid]})
+    c = client.post("/api/fees/concessions", headers=h, json={"student_id": sid, "academic_year_id": y.id, "kind": "merit",
+                                                               "percent": 10, "fixed_amount": 0, "reason": "Topper"}).json()
+    assert c["on_bills"] and c["fee_amount"] == 4000 and c["concession_amount"] == 400 and c["category_name"] == "IIT Foundation Fee"
+    acc = client.get(f"/api/fees/student/{sid}", headers=h).json()
+    assert any(x["id"] == c["id"] for x in acc["concessions"])
+
+
+def test_staff_child_free_except_paid_heads_and_one_child_only(client, school, db):
+    from decimal import Decimal
+    from app.models import FeeCategory, FeeStructure, Staff, Student
+    a = login(client, "admin")
+    y = school["year"]
+    s1, s3 = db.get(Student, school["st1"].id), db.get(Student, school["st3"].id)
+    from app.models import Section
+    g = db.get(Section, s1.section_id).grade_id
+    for code, name, amt in [("BOOKS", "Books Fee", "2000"), ("APPLICATION", "Application Fee", "600")]:
+        cat = db.query(FeeCategory).filter_by(code=code).first() or FeeCategory(name=name, code=code)
+        db.add(cat)
+        db.flush()
+        if not db.query(FeeStructure).filter_by(academic_year_id=y.id, grade_id=g, category_id=cat.id).first():
+            db.add(FeeStructure(academic_year_id=y.id, grade_id=g, category_id=cat.id, amount=Decimal(amt)))
+    db.commit()
+    _gen(client, a, school, student_ids=[s1.id], percent_of_annual=100, title="Year")
+    staff = db.query(Staff).filter(Staff.employment_status == "active").first()
+    assert client.post("/api/fees/staff-child", headers=login(client, "accounts"), json={"student_id": s1.id, "staff_id": staff.id}).status_code == 403
+    r = client.post("/api/fees/staff-child", headers=a, json={"student_id": s1.id, "staff_id": staff.id})
+    assert r.status_code == 200, r.text
+    inv = client.get(f"/api/fees/student/{s1.id}", headers=a).json()["invoices"][0]
+    for it in inv["items"]:
+        if it["name"] in ("Books Fee", "Application Fee", "Transport Fee"):
+            assert it["discount"] == 0, it
+        else:
+            assert it["discount"] == it["amount"], it
+    # only one child per staff member
+    assert client.post("/api/fees/staff-child", headers=a, json={"student_id": s3.id, "staff_id": staff.id}).status_code == 409
+    rec = client.get(f"/api/students/records/{s1.id}", headers=a).json()
+    assert rec["staff_child"]
+    assert client.delete(f"/api/fees/staff-child/{s1.id}", headers=a).status_code == 200
+    inv = client.get(f"/api/fees/student/{s1.id}", headers=a).json()["invoices"][0]
+    assert inv["discount_amount"] == 0
+    # the plain discount form can't be used for it
+    assert client.post("/api/fees/concessions", headers=a, json={"student_id": s1.id, "academic_year_id": y.id, "kind": "staff_child", "percent": 100, "reason": "x"}).status_code == 422
