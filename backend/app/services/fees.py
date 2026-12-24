@@ -244,3 +244,16 @@ def compute_payslip(db: Session, staff: Staff, year: int, month: int, working_da
     total_ded = sum((money(d["amount"]) for d in deductions), D0)
     return {"days_payable": float(wd - lop), "lop_days": float(lop), "basic": basic, "allowances": allowances,
             "deductions": deductions, "gross": gross, "total_deductions": total_ded, "net": money(gross - total_ded)}
+
+
+def paid_salaries_by_month(db: Session, start: date, end: date) -> list[tuple[date, float]]:
+    """Paid salaries counted under the month they are for (the payroll run's month), not the day they were paid,
+    so June's salary paid late is still June's. Covers every salary month from start's month to end's month."""
+    from ..models import PayrollItem, PayrollRun
+    k0, k1 = start.year * 100 + start.month, end.year * 100 + end.month
+    key = PayrollRun.year * 100 + PayrollRun.month
+    rows = db.execute(select(PayrollRun.year, PayrollRun.month, func.sum(PayrollItem.net))
+                      .join(PayrollRun, PayrollRun.id == PayrollItem.run_id)
+                      .where(PayrollItem.payment_status == "paid", PayrollItem.is_archived.is_(False), key >= k0, key <= k1)
+                      .group_by(PayrollRun.year, PayrollRun.month)).all()
+    return [(date(y, m, 1), float(v or 0)) for y, m, v in rows]

@@ -244,3 +244,23 @@ def test_discounts_only_by_admin_chairman_director(client, school, db):
     r = client.post("/api/fees/concessions", headers=login(client, "director"), json=body)
     assert r.status_code in (200, 201) and r.json()["category_name"] == cat.name
     assert client.post("/api/fees/concessions", headers=login(client, "admin"), json={**body, "percent": 5}).status_code in (200, 201)
+
+
+def test_salaries_counted_in_their_salary_month(client, school, db):
+    from datetime import date
+    from decimal import Decimal
+    from tests.conftest import login
+    from app.models import PayrollItem, PayrollRun, Staff
+    st = db.query(Staff).first()
+    run = PayrollRun(year=2031, month=6, status="paid", working_days=26, total_gross=Decimal("1000"), total_net=Decimal("1000"))
+    db.add(run)
+    db.flush()
+    # June 2031 salary, paid late in December 2030 (the day the button was pressed)
+    db.add(PayrollItem(run_id=run.id, staff_id=st.id, days_payable=26, lop_days=0, basic=Decimal("1000"), allowances=[], deductions=[],
+                       gross=Decimal("1000"), total_deductions=Decimal("0"), net=Decimal("1000"), payment_status="paid", paid_on=date(2030, 12, 24)))
+    db.commit()
+    h = login(client, "admin")
+    y31 = client.get("/api/fees/finance-summary?start=2031-06-01&end=2032-05-31", headers=h).json()
+    assert any(l["head"] == "Salaries" and l["months"]["2031-06"] == 1000 for l in y31["expenses"])
+    y30 = client.get("/api/fees/finance-summary?start=2030-06-01&end=2031-05-31", headers=h).json()
+    assert not any(l["head"] == "Salaries" for l in y30["expenses"])

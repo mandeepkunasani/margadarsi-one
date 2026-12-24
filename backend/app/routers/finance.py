@@ -506,7 +506,8 @@ def income_expenditure(year: int, db: Session = Depends(get_db), p: Principal = 
         other = db.scalar(select(func.coalesce(func.sum(OtherIncome.amount), 0)).where(OtherIncome.date.between(s, e), OtherIncome.is_archived.is_(False)))
         exp = db.scalar(select(func.coalesce(func.sum(Expense.amount), 0)).where(Expense.date.between(s, e), Expense.is_archived.is_(False)))
         ref = db.scalar(select(func.coalesce(func.sum(Refund.amount), 0)).where(Refund.status == "paid", Refund.processed_on.between(s, e)))
-        pay = db.scalar(select(func.coalesce(func.sum(PayrollItem.net), 0)).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(s, e)))
+        from ..services.fees import paid_salaries_by_month
+        pay = sum(v for _, v in paid_salaries_by_month(db, s, e))
         inc, ex = float(fees_in) + float(other), float(exp) + float(ref) + float(pay)
         out.append({"month": f"{year}-{m:02d}", "fee_income": float(fees_in), "other_income": float(other), "expenses": float(exp),
                     "refunds": float(ref), "payroll": float(pay), "income": inc, "expenditure": ex, "surplus": round(inc - ex, 2)})
@@ -654,7 +655,8 @@ def finance_summary(start: date | None = None, end: date | None = None, db: Sess
             add(inc, "Advance fees (not yet on an invoice)", paid_on.strftime("%Y-%m"), float(amount) - float(used))
     for cat, d, amount in db.execute(select(OtherIncome.category, OtherIncome.date, OtherIncome.amount).where(OtherIncome.date.between(start, end), OtherIncome.is_archived.is_(False))).all():
         add(inc, f"Other income: {cat or 'General'}", d.strftime("%Y-%m"), amount)
-    for d, amount in db.execute(select(PayrollItem.paid_on, PayrollItem.net).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(start, end))).all():
+    from ..services.fees import paid_salaries_by_month
+    for d, amount in paid_salaries_by_month(db, start, end):  # under the salary month, not the day it was paid
         add(exp, "Salaries", d.strftime("%Y-%m"), amount)
     for cat, d, amount in db.execute(select(Expense.category, Expense.date, Expense.amount).where(Expense.date.between(start, end), Expense.is_archived.is_(False))).all():
         add(exp, cat or "Other", d.strftime("%Y-%m"), amount)

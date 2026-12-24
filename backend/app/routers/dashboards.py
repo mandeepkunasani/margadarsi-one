@@ -75,7 +75,8 @@ def _year_totals(db: Session, on: date) -> dict:
         y0 = date(on.year if on.month >= 6 else on.year - 1, 6, 1)
     collected = _sum(db, select(func.sum(Payment.amount)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(y0, on)))
     other = _sum(db, select(func.sum(OtherIncome.amount)).where(OtherIncome.date.between(y0, on), OtherIncome.is_archived.is_(False)))
-    salaries = _sum(db, select(func.sum(PayrollItem.net)).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(y0, on)))
+    from ..services.fees import paid_salaries_by_month
+    salaries = round(sum(v for _, v in paid_salaries_by_month(db, y0, on)), 2)
     expenses = _sum(db, select(func.sum(Expense.amount)).where(Expense.date.between(y0, on), Expense.is_archived.is_(False)))
     refunds = _sum(db, select(func.sum(Refund.amount)).where(Refund.status == "paid", Refund.processed_on.between(y0, on)))
     spent = round(salaries + expenses + refunds, 2)
@@ -84,6 +85,7 @@ def _year_totals(db: Session, on: date) -> dict:
 
 
 def monthly_series(db: Session, months: int = 6) -> list[dict]:
+    from ..services.fees import paid_salaries_by_month
     out, today = [], date.today()
     y, m = today.year, today.month
     for _ in range(months):
@@ -92,7 +94,7 @@ def monthly_series(db: Session, months: int = 6) -> list[dict]:
         out.append({"month": s.strftime("%b %Y"),
                     "revenue": _sum(db, select(func.sum(Payment.amount)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(s, e))),
                     "expenses": _sum(db, select(func.sum(Expense.amount)).where(Expense.date.between(s, e), Expense.is_archived.is_(False))),
-                    "payroll": _sum(db, select(func.sum(PayrollItem.net)).where(PayrollItem.paid_on.between(s, e)))})
+                    "payroll": round(sum(v for _, v in paid_salaries_by_month(db, s, e)), 2)})
         m -= 1
         if m == 0:
             y, m = y - 1, 12
