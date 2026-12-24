@@ -30,8 +30,8 @@ export default function IITFoundationPage() {
   return (
     <div>
       <PageHeader title="IIT Foundation" subtitle="Classes 6 to 10, from 2027-28. The website shows these same fees, exam and scholarship bands." />
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'setup', label: 'Fees and scholarships' }, { key: 'results', label: 'Selection exam results' }]} />
-      <div className="mt-4">{tab === 'setup' ? <Setup /> : <Results />}</div>
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'setup', label: 'Fees and scholarships' }, { key: 'results', label: 'Selection exam results' }, { key: 'collections', label: 'IIT fee collections' }]} />
+      <div className="mt-4">{tab === 'setup' ? <Setup /> : tab === 'results' ? <Results /> : <Collections />}</div>
     </div>
   )
 }
@@ -177,6 +177,46 @@ function Results() {
           { key: 'id', label: '', render: r => edit && <button className="btn-ghost text-red-600" onClick={async () => { if (await confirm({ title: 'Remove this result?', message: 'Its scholarship is removed too.', confirmText: 'Remove', danger: true })) { await api.del(`/api/iit/results/${r.id}`); q.refetch() } }}>Remove</button> },
         ]} />}
       {cfg.data && <p className="text-xs text-slate-500">IIT fee per class: {cfg.data.classes.filter(c => c.fee).map(c => `${c.class} ${inr(c.fee)}`).join(', ')}.</p>}
+    </div>
+  )
+}
+
+// IIT fee and IIT books: charged (after scholarships) and collected, by class and by section, with each class teacher.
+function Collections() {
+  const years = useQuery({ queryKey: ['years-list'], queryFn: () => api.get<any>('/api/academics/years?page_size=50') })
+  const [year, setYear] = useState<string>('')
+  const q = useQuery({ queryKey: ['iit-collections', year], queryFn: () => api.get<any>(`/api/iit/collections${year ? `?year_id=${year}` : ''}`) })
+  const d = q.data
+  const pct = (a: number, b: number) => (b ? `${Math.round(a * 100 / b)}%` : '–')
+  const money = (k: string) => ({ key: k, label: '', render: (r: any) => inr(r[k] || 0) })
+  const cols = (first: any[]) => [...first,
+    { key: 'students', label: 'Students' },
+    { key: 'scholarships', label: 'Scholarships' },
+    { ...money('fee_charged'), label: 'IIT fee due (after scholarship)' },
+    { ...money('fee_collected'), label: 'IIT fee collected', render: (r: any) => <span className="font-medium text-emerald-700">{inr(r.fee_collected || 0)} <span className="text-xs text-slate-500">({pct(r.fee_collected, r.fee_charged)})</span></span> },
+    { ...money('fee_due'), label: 'IIT fee balance' },
+    { ...money('books_charged'), label: 'IIT books due' },
+    { ...money('books_collected'), label: 'IIT books collected', render: (r: any) => <span className="font-medium text-emerald-700">{inr(r.books_collected || 0)} <span className="text-xs text-slate-500">({pct(r.books_collected, r.books_charged)})</span></span> },
+    { ...money('books_due'), label: 'IIT books balance' }]
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Academic year"><select className="input w-48" value={year || d?.year?.id || ''} onChange={e => setYear(e.target.value)}>
+          {(years.data?.items || []).map((y: any) => <option key={y.id} value={y.id}>{y.name}{y.is_current ? ' (current)' : ''}</option>)}
+        </select></Field>
+      </div>
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} retry={q.refetch} /> : !d?.sections?.length ? <Empty title="No IIT sections in this year" /> : <>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {[['IIT students', String(d.totals.students)], ['IIT fee collected', `${inr(d.totals.fee_collected)} of ${inr(d.totals.fee_charged)}`],
+            ['Scholarships given', inr(d.totals.fee_discount)], ['IIT books collected', `${inr(d.totals.books_collected)} of ${inr(d.totals.books_charged)}`]].map(([l, v]) => (
+            <div key={l} className="card p-4"><div className="text-xs uppercase tracking-wide text-slate-500">{l}</div><div className="mt-1 text-lg font-semibold text-slate-800">{v}</div></div>))}
+        </div>
+        <div className="card p-4"><h3 className="mb-2 font-semibold text-slate-800">Class by class</h3>
+          <SimpleTable rows={d.classes} columns={cols([{ key: 'class', label: 'Class' }, { key: 'sections', label: 'IIT sections' }])} /></div>
+        <div className="card p-4"><h3 className="mb-2 font-semibold text-slate-800">Section by section, with class teachers</h3>
+          <SimpleTable rows={d.sections} columns={cols([{ key: 'class', label: 'Class' }, { key: 'section', label: 'Section' }, { key: 'class_teacher', label: 'Class teacher', render: (r: any) => r.class_teacher || '–' }])} /></div>
+        <p className="text-xs text-slate-500">When an invoice is paid in part, the payment is shared across its fee lines in proportion. Scholarships apply to the IIT fee only, never to IIT books.</p>
+      </>}
     </div>
   )
 }

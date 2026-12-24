@@ -35,7 +35,7 @@ function useTeachOptions() {
   const { hasRole } = useAuth()
   const leader = hasRole(...LEADERS)
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !leader && hasRole('teacher') })
-  const secs = useQuery({ queryKey: ['all-sections'], queryFn: () => api.get('/api/academics/sections?page_size=500'), enabled: leader })
+  const secs = useQuery({ queryKey: ['all-sections'], queryFn: () => api.get('/api/academics/sections?academic_year_id=current&page_size=500'), enabled: leader })
   const subs = useQuery({ queryKey: ['all-subjects'], queryFn: () => api.get('/api/academics/subjects?page_size=500'), enabled: leader })
   return useMemo(() => {
     if (leader) {

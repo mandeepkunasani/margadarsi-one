@@ -87,8 +87,25 @@ invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoic
                        default_sort="-issue_date", extra_filters={"grade_id": _inv_by_grade})
 payments = crud_router(Payment, "/api/fees/payments", "fees", search=["reference", "gateway_order_id"], serializer=_pay_ser,
                        write_perm="fees:approve", default_sort="-id")
-expenses = crud_router(Expense, "/api/finance/expenses", "finance", search=["category", "description", "vendor"], default_sort="-date", tag="finance")
-income = crud_router(OtherIncome, "/api/finance/income", "finance", search=["category", "description"], default_sort="-date", tag="finance")
+def _by_year(model):
+    """Filter by academic year: rows dated inside the year's start and end dates. 'current' means the current year."""
+    def f(stmt, val):
+        if val == "current":
+            cond = AcademicYear.is_current.is_(True)
+        elif str(val).isdigit():
+            cond = AcademicYear.id == int(val)
+        else:
+            raise HTTPException(422, "Invalid academic year")
+        y0 = select(AcademicYear.start_date).where(cond).limit(1).scalar_subquery()
+        y1 = select(AcademicYear.end_date).where(cond).limit(1).scalar_subquery()
+        return stmt.where(model.date >= y0, model.date <= y1)
+    return f
+
+
+expenses = crud_router(Expense, "/api/finance/expenses", "finance", search=["category", "description", "vendor"], default_sort="-date", tag="finance",
+                       extra_filters={"academic_year_id": _by_year(Expense)})
+income = crud_router(OtherIncome, "/api/finance/income", "finance", search=["category", "description"], default_sort="-date", tag="finance",
+                     extra_filters={"academic_year_id": _by_year(OtherIncome)})
 
 
 class GenerateIn(BaseModel):

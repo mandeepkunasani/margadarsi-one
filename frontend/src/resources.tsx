@@ -6,7 +6,7 @@ const R = (url: string, label: (r: any) => string) => ({ url: url + (url.include
 export const refs = {
   year: R('/api/academics/years', r => r.name),
   grade: R('/api/academics/grades?sort=order', r => r.name),
-  section: R('/api/academics/sections', r => r.label),
+  section: R('/api/academics/sections?academic_year_id=current&sort=grade_id', r => r.label),
   subject: R('/api/academics/subjects?sort=name', r => `${r.name} (${r.code})`),
   staff: R('/api/hr/staff', r => `${r.full_name} · ${r.employee_id}`),
   teacher: R('/api/hr/staff?staff_type=teaching', r => r.full_name),
@@ -44,11 +44,11 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   sections: {
     title: 'Sections', endpoint: '/api/academics/sections', module: 'academics',
-    columns: [{ key: 'label', label: 'Section' }, { key: 'capacity', label: 'Capacity' }, { key: 'room', label: 'Room' }, { key: 'class_teacher_name', label: 'Class teacher' }],
+    columns: [{ key: 'label', label: 'Section' }, { key: 'year_name', label: 'Year' }, { key: 'capacity', label: 'Capacity' }, { key: 'room', label: 'Room' }, { key: 'class_teacher_name', label: 'Class teacher' }],
     fields: [f('grade_id', 'Grade', 'ref', { ref: refs.grade, required: true }), f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, required: true }),
       f('name', 'Section name (A, B…)', 'text', { required: true }), f('capacity', 'Capacity', 'number', { default: 40 }), f('room', 'Room'),
       f('class_teacher_id', 'Class teacher', 'ref', { ref: refs.teacher })],
-    filters: [f('grade_id', 'Grade', 'ref', { ref: refs.grade })],
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }), f('grade_id', 'Grade', 'ref', { ref: refs.grade })],
   },
   subjects: {
     title: 'Subjects', endpoint: '/api/academics/subjects', module: 'academics',
@@ -62,7 +62,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
     columns: [{ key: 'staff_name', label: 'Teacher' }, { key: 'section_label', label: 'Class' }, { key: 'subject_name', label: 'Subject' }, { key: 'is_class_teacher', label: 'Class teacher', type: 'bool' }],
     fields: [f('staff_id', 'Teacher', 'ref', { ref: refs.teacher, required: true }), f('section_id', 'Section', 'ref', { ref: refs.section, required: true }),
       f('subject_id', 'Subject (empty for class-teacher duty)', 'ref', { ref: refs.subject }), f('is_class_teacher', 'Class teacher', 'bool')],
-    filters: [f('section_id', 'Section', 'ref', { ref: refs.section })],
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }), f('section_id', 'Section', 'ref', { ref: refs.section })],
   },
   periods: {
     title: 'Periods', endpoint: '/api/academics/periods', module: 'timetable', sort: 'number',
@@ -76,7 +76,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
     fields: [f('section_id', 'Section', 'ref', { ref: refs.section, required: true }), f('day_of_week', 'Day', 'select', { options: DAYS, required: true }),
       f('period_id', 'Period', 'ref', { ref: refs.period, required: true }), f('subject_id', 'Subject', 'ref', { ref: refs.subject, required: true }),
       f('staff_id', 'Teacher', 'ref', { ref: refs.teacher, required: true }), f('room', 'Room')],
-    filters: [f('section_id', 'Section', 'ref', { ref: refs.section }), f('staff_id', 'Teacher', 'ref', { ref: refs.teacher })],
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }), f('section_id', 'Section', 'ref', { ref: refs.section }), f('staff_id', 'Teacher', 'ref', { ref: refs.teacher })],
   },
   events: {
     title: 'Calendar & holidays', endpoint: '/api/academics/events', module: 'events', sort: 'start_date',
@@ -94,7 +94,8 @@ export const RESOURCES: Record<string, ResourceDef> = {
       f('address', 'Address', 'textarea'), f('village', 'Village / town'), f('mandal', 'Mandal'), f('district', 'District', 'text', { default: 'Krishna' }), f('state', 'State', 'text', { default: 'Andhra Pradesh' }),
       f('pincode', 'PIN code'), f('previous_school', 'Previous school'), f('photo_url', 'Photo URL'),
       f('status', 'Status', 'select', { options: [['active', 'Active'], ['transferred', 'Transferred'], ['withdrawn', 'Withdrawn'], ['alumni', 'Alumni']], editOnly: true })],
-    filters: [f('section_id', 'Section', 'ref', { ref: refs.section }), f('status', 'Status', 'select', { options: [['active', 'Active'], ['transferred', 'Transferred'], ['withdrawn', 'Withdrawn'], ['alumni', 'Alumni']] })],
+    filters: [f('in_year', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }), f('in_section', 'Section', 'ref', { ref: refs.section }),
+      f('status', 'Status', 'select', { options: [['active', 'Active'], ['transferred', 'Transferred'], ['withdrawn', 'Withdrawn'], ['alumni', 'Alumni']] })],
   },
   guardians: {
     title: 'Parents & guardians', endpoint: '/api/students/guardians', module: 'guardians', sort: 'full_name',
@@ -187,12 +188,15 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   expenses: {
     title: 'Expenses', endpoint: '/api/finance/expenses', module: 'finance', sort: '-date',
+    subtitle: 'Opens on the current academic year. Pick another year to see its expenses.',
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' })],
     columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'category', label: 'Category' }, { key: 'description', label: 'Description' }, { key: 'vendor', label: 'Vendor' }, { key: 'amount', label: 'Amount', type: 'money' }, { key: 'payment_mode', label: 'Mode' }],
     fields: [f('date', 'Date', 'date', { required: true }), f('category', 'Category', 'text', { required: true, hint: 'Electricity, Fuel, Maintenance, Stationery…' }), f('amount', 'Amount (₹)', 'number', { required: true }),
       f('payment_mode', 'Mode', 'select', { options: [['cash', 'Cash'], ['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['cheque', 'Cheque']], default: 'cash' }), f('vendor', 'Vendor'), f('bill_no', 'Bill no'), f('description', 'Description', 'textarea')],
   },
   income: {
     title: 'Other income', endpoint: '/api/finance/income', module: 'finance', sort: '-date',
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' })],
     columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'category', label: 'Category' }, { key: 'description', label: 'Description' }, { key: 'amount', label: 'Amount', type: 'money' }],
     fields: [f('date', 'Date', 'date', { required: true }), f('category', 'Category', 'text', { required: true }), f('amount', 'Amount (₹)', 'number', { required: true }), f('description', 'Description', 'textarea')],
   },

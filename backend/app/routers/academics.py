@@ -26,7 +26,9 @@ def _year_save(db, p, obj, data, is_new):
 
 def _section_ser(db, s: Section):
     t = db.get(Staff, s.class_teacher_id) if s.class_teacher_id else None
-    return {"label": s.label, "grade_name": s.grade.name if s.grade else "", "class_teacher_name": t.full_name if t else ""}
+    y = db.get(AcademicYear, s.academic_year_id) if s.academic_year_id else None
+    return {"label": s.label, "grade_name": s.grade.name if s.grade else "", "class_teacher_name": t.full_name if t else "",
+            "year_name": y.name if y else ""}
 
 
 def _assign_ser(db, a: TeacherAssignment):
@@ -83,10 +85,24 @@ years = crud_router(AcademicYear, "/api/academics/years", "academics", search=["
 grades = crud_router(Grade, "/api/academics/grades", "academics", search=["name"], default_sort="order")
 sections = crud_router(Section, "/api/academics/sections", "academics", search=["name", "room"], serializer=_section_ser, default_sort="grade_id")
 subjects = crud_router(Subject, "/api/academics/subjects", "academics", search=["name", "code"], default_sort="name")
-assignments = crud_router(TeacherAssignment, "/api/academics/teacher-assignments", "academics", serializer=_assign_ser, before_save=_assign_save)
+def year_of_section(model):
+    """Filter rows by the academic year of their section ('current' = the current year)."""
+    def f(stmt, val):
+        if val == "current":
+            yid = select(AcademicYear.id).where(AcademicYear.is_current.is_(True)).limit(1).scalar_subquery()
+        elif str(val).isdigit():
+            yid = int(val)
+        else:
+            raise HTTPException(422, "Invalid academic year")
+        return stmt.where(model.section_id.in_(select(Section.id).where(Section.academic_year_id == yid)))
+    return f
+
+
+assignments = crud_router(TeacherAssignment, "/api/academics/teacher-assignments", "academics", serializer=_assign_ser, before_save=_assign_save,
+                          extra_filters={"academic_year_id": year_of_section(TeacherAssignment)})
 periods = crud_router(Period, "/api/academics/periods", "timetable", default_sort="number")
 timetable = crud_router(TimetableEntry, "/api/academics/timetable", "timetable", serializer=_tt_ser, before_save=_tt_save,
-                        default_sort="day_of_week")
+                        default_sort="day_of_week", extra_filters={"academic_year_id": year_of_section(TimetableEntry)})
 events = crud_router(CalendarEvent, "/api/academics/events", "events", search=["title"], default_sort="start_date")
 
 

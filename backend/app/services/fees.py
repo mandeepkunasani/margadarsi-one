@@ -44,6 +44,8 @@ def invoice_items_for(db: Session, student: Student, year_id: int, category_ids:
         cat = db.get(FeeCategory, fs.category_id)
         if cat.code.upper() == "TRANSPORT" and not has_transport:
             continue
+        if cat.code.upper() in ("IIT", "IIT_BOOKS") and not (sec.name or "").upper().startswith("IIT"):
+            continue  # the IIT fee and IIT books are only for students in IIT sections
         if cat.code.upper() == "ADMISSION" and student.admission_date and student.admission_date.year < date.today().year - 1:
             continue
         amt = money(Decimal(fs.amount) * fraction)

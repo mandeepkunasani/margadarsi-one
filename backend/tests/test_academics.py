@@ -346,3 +346,27 @@ def test_bulk_parent_login_sees_their_child(client, school, db, monkeypatch):
     kids = client.get("/api/dashboard/parent", headers=h).json()["children"]
     assert [k["id"] for k in kids] == [kid.id]
     assert client.get(f"/api/fees/student/{kid.id}", headers=h).status_code == 200
+
+
+def test_year_scoped_lists(client, school, db):
+    from datetime import date
+    from app.models import AcademicYear, Section, Grade, TeacherAssignment
+    from tests.conftest import login
+    cur = db.query(AcademicYear).filter_by(is_current=True).first()
+    old = AcademicYear(name="2019-2020", start_date=date(2019, 6, 1), end_date=date(2020, 4, 30), is_current=False)
+    db.add(old)
+    db.flush()
+    g = db.query(Grade).first()
+    db.add(Section(grade_id=g.id, academic_year_id=old.id, name="Z", capacity=40, room=""))
+    db.commit()
+    h = login(client, "admin")
+    cur_secs = client.get("/api/academics/sections?academic_year_id=current&page_size=500", headers=h).json()["items"]
+    assert cur_secs and all(s["academic_year_id"] == cur.id for s in cur_secs)
+    old_secs = client.get(f"/api/academics/sections?academic_year_id={old.id}", headers=h).json()["items"]
+    assert [s["name"] for s in old_secs] == ["Z"] and old_secs[0]["year_name"] == "2019-2020"
+    a = client.get("/api/academics/teacher-assignments?academic_year_id=current&page_size=500", headers=h)
+    assert a.status_code == 200
+    assert client.get(f"/api/academics/teacher-assignments?academic_year_id={old.id}", headers=h).json()["total"] == 0
+    s = client.get("/api/students/records?in_year=current&page_size=500", headers=h)
+    assert s.status_code == 200 and s.json()["total"] >= 1
+    assert client.get(f"/api/students/records?in_year={old.id}", headers=h).json()["total"] == 0

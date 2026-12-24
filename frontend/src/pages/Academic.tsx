@@ -541,7 +541,7 @@ export function StudentsPage() {
     <StudentProfile id={view} onClose={() => setView(null)} />
     <Modal open={!!life} title={`Lifecycle — ${life?.full_name}`} onClose={() => setLife(null)}>
       <RecordForm fields={[{ name: 'action', label: 'Action', type: 'select', required: true, options: [['promote', 'Promote to next class'], ['section_change', 'Change section'], ['transfer', 'Transfer out (TC issued)'], ['withdraw', 'Withdraw'], ['alumni', 'Mark as alumni (passed out)']] },
-        { name: 'to_section_id', label: 'To section (promote / change)', type: 'ref', ref: { url: '/api/academics/sections?page_size=500', label: (x: any) => x.label } }, { name: 'notes', label: 'Notes', type: 'textarea' }]}
+        { name: 'to_section_id', label: 'To section (promote / change)', type: 'ref', ref: { url: '/api/academics/sections?page_size=500&sort=-academic_year_id', label: (x: any) => `${x.label} · ${x.year_name}` } }, { name: 'notes', label: 'Notes', type: 'textarea' }]}
         initial={{}} onSubmit={async d => { await api.post('/api/students/lifecycle', { ...d, student_ids: [life.id] }); toast('success', d.action === 'transfer' ? 'Transferred. If this was a mistake, use Undo transfer on the student row.' : 'Updated and recorded in history'); setLife(null) }} />
     </Modal>
   </>

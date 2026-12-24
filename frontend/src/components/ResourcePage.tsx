@@ -151,6 +151,12 @@ export default function ResourcePage({ def }: { def: ResourceDef }) {
   const [q, setQ] = useState('')
   const [debounced, setDebounced] = useState('')
   const [filters, setFilters] = useState<Record<string, any>>({})
+  // A filter with default 'current_year' opens on the current academic year; the user can switch to any other year.
+  const yearFilter = def.filters?.find(f => f.default === 'current_year')
+  const cur = useQuery({ queryKey: ['academics-current'], queryFn: () => api.get<any>('/api/academics/current'), enabled: !!yearFilter })
+  useEffect(() => {
+    if (yearFilter && cur.data?.year?.id && filters[yearFilter.name] === undefined) setFilters(x => ({ ...x, [yearFilter.name]: cur.data.year.id }))
+  }, [cur.data])  // eslint-disable-line react-hooks/exhaustive-deps
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<any | null>(null)
   const [history, setHistory] = useState<any[] | null>(null)
@@ -158,7 +164,8 @@ export default function ResourcePage({ def }: { def: ResourceDef }) {
   useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1) }, 300); return () => clearTimeout(t) }, [q])
   const params = { q: debounced, page, page_size: pageSize, include_archived: archived || undefined, sort: def.sort, ...filters }
   const key = [def.endpoint, params]
-  const list = useQuery({ queryKey: key, queryFn: () => api.get(def.endpoint + qs(params)) })
+  const waiting = !!yearFilter && filters[yearFilter.name] === undefined && cur.isLoading
+  const list = useQuery({ queryKey: key, queryFn: () => api.get(def.endpoint + qs(params)), enabled: !waiting })
   const refresh = () => qc.invalidateQueries({ queryKey: [def.endpoint] })
   const writable = can(`${def.module}:write`)
 
@@ -190,9 +197,16 @@ export default function ResourcePage({ def }: { def: ResourceDef }) {
       <div className="card">
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 p-3">
           <input className="input max-w-xs" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} aria-label="Search" />
-          {def.filters?.map(f => (
-            <div key={f.name} className="w-44"><FieldInput f={f} value={filters[f.name]} onChange={v => { setFilters(x => ({ ...x, [f.name]: v ?? undefined })); setPage(1) }} /></div>
-          ))}
+          {def.filters?.map(f0 => {
+            // Section lists follow the academic year picked here; changing the year clears the section picked.
+            const yv = yearFilter ? filters[yearFilter.name] : undefined
+            const f = f0 !== yearFilter && f0.ref?.url.includes('academic_year_id=current') && yv
+              ? { ...f0, ref: { ...f0.ref, url: f0.ref.url.replace('academic_year_id=current', `academic_year_id=${yv}`) } } : f0
+            const dependents = f0 === yearFilter ? (def.filters || []).filter(x => x !== f0 && x.ref?.url.includes('academic_year_id=current')).map(x => x.name) : []
+            return <div key={f.name} className="w-44"><FieldInput f={f} value={filters[f.name]} onChange={v => {
+              setFilters(x => ({ ...x, [f.name]: v ?? undefined, ...Object.fromEntries(dependents.map(d => [d, undefined])) })); setPage(1)
+            }} /></div>
+          })}
           <label className="ml-auto flex items-center gap-2 text-sm text-slate-500">
             <input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)} /> Show archived
           </label>

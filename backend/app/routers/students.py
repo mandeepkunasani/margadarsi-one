@@ -72,9 +72,31 @@ def _guardian_ser(db, g: Guardian):
             "has_account": bool(g.user_id)}
 
 
+def _in_year(stmt, val):
+    """Students who were in a class in that academic year: their class now, or one they were promoted from or moved out of."""
+    if val == "current":
+        yid = select(AcademicYear.id).where(AcademicYear.is_current.is_(True)).limit(1).scalar_subquery()
+    elif str(val).isdigit():
+        yid = int(val)
+    else:
+        raise HTTPException(422, "Invalid academic year")
+    secs = select(Section.id).where(Section.academic_year_id == yid)
+    was = select(StudentHistory.student_id).where(StudentHistory.from_section_id.in_(secs))
+    return stmt.where(Student.section_id.in_(secs) | Student.id.in_(was))
+
+
+def _in_section(stmt, val):
+    """Students in a section now, or who sat in it before (a past year's section)."""
+    if not str(val).isdigit():
+        raise HTTPException(422, "Invalid section")
+    sid = int(val)
+    was = select(StudentHistory.student_id).where(StudentHistory.from_section_id == sid)
+    return stmt.where((Student.section_id == sid) | Student.id.in_(was))
+
+
 students = crud_router(Student, "/api/students/records", "students", search=["first_name", "last_name", "admission_number", "student_code", "village"],
                        exclude_write={"user_id", "medical_notes"}, hidden_fields={"medical_notes"}, serializer=_student_ser,
-                       before_save=_student_save, default_sort="first_name")
+                       before_save=_student_save, default_sort="first_name", extra_filters={"in_year": _in_year, "in_section": _in_section})
 guardians = crud_router(Guardian, "/api/students/guardians", "guardians", search=["full_name", "phone", "guardian_code"],
                         exclude_write={"user_id"}, serializer=_guardian_ser, before_save=_guardian_save, default_sort="full_name")
 links = crud_router(StudentGuardian, "/api/students/links", "guardians")

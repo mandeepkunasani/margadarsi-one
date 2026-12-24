@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -175,13 +175,13 @@ def setup(request: Request, db: Session = Depends(get_db), p: Principal = Depend
     have = {(s.grade_id, s.name) for s in db.scalars(select(Section).where(Section.academic_year_id == y.id))}
     if cur and cur.id != y.id:
         for s in db.scalars(select(Section).where(Section.academic_year_id == cur.id, Section.is_archived.is_(False))):
-            if s.name == "IIT" or (s.grade_id, s.name) in have:
+            if s.name.upper().startswith("IIT") or (s.grade_id, s.name) in have:
                 continue
             db.add(Section(grade_id=s.grade_id, academic_year_id=y.id, name=s.name, capacity=s.capacity, room=s.room))
             have.add((s.grade_id, s.name))
             sections += 1
     for gid in iit_grades:
-        if (gid, "IIT") not in have:
+        if not any(g == gid and n.upper().startswith("IIT") for g, n in have):
             db.add(Section(grade_id=gid, academic_year_id=y.id, name="IIT", capacity=40))
             sections += 1
     audit(db, p, "setup", "iit_foundation", y.id, after={"fee_rows": fees, "sections_added": sections}, request=request)
@@ -260,3 +260,55 @@ def remove_result(rid: int, request: Request, db: Session = Depends(get_db), p: 
     audit(db, p, "archive", "iit_selection_results", r.id, request=request)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/collections", summary="IIT fee and IIT books: charged and collected, class by class and section by section, with class teachers")
+def collections(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("fees:read", "reports:read"))):
+    """Money is split by fee head inside each invoice: an invoice paid in part counts each line in proportion."""
+    from ..models import FeeInvoice, Staff
+    y = db.get(AcademicYear, year_id) if year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    if not y:
+        raise HTTPException(404, "Academic year not found")
+    fee_cat, book_cat = _category(db, *IIT_FEE), _category(db, *IIT_BOOKS)
+    grades = {g.id: g for g in db.scalars(select(Grade))}
+    secs = [s for s in db.scalars(select(Section).where(Section.academic_year_id == y.id, Section.is_archived.is_(False)))
+            if s.name.upper().startswith("IIT")]
+    rows = []
+    for s in sorted(secs, key=lambda s: (grades[s.grade_id].order if s.grade_id in grades else 99, s.name)):
+        studs = db.scalars(select(Student.id).where(Student.section_id == s.id, Student.status == "active", Student.is_archived.is_(False))).all()
+        r = {"section_id": s.id, "class": grades[s.grade_id].name if s.grade_id in grades else "", "section": s.name, "students": len(studs),
+             "class_teacher": "", "scholarships": 0, "fee_gross": 0.0, "fee_discount": 0.0, "fee_charged": 0.0, "fee_collected": 0.0,
+             "books_charged": 0.0, "books_collected": 0.0}
+        if s.class_teacher_id and (t := db.get(Staff, s.class_teacher_id)):
+            r["class_teacher"] = t.full_name
+        if studs:
+            r["scholarships"] = db.scalar(select(func.count(Concession.id)).where(Concession.student_id.in_(studs), Concession.academic_year_id == y.id,
+                                                                                  Concession.category_id == fee_cat.id, Concession.is_archived.is_(False))) or 0
+            for inv in db.scalars(select(FeeInvoice).where(FeeInvoice.student_id.in_(studs), FeeInvoice.academic_year_id == y.id,
+                                                          FeeInvoice.status != "cancelled", FeeInvoice.is_archived.is_(False))):
+                net_total = float(inv.net_amount or 0)
+                share = float(inv.paid_amount or 0) / net_total if net_total else 0.0
+                for it in inv.items or []:
+                    amt, disc = float(it.get("amount") or 0), float(it.get("discount") or 0)
+                    if it.get("category_id") == fee_cat.id:
+                        r["fee_gross"] += amt
+                        r["fee_discount"] += disc
+                        r["fee_charged"] += amt - disc
+                        r["fee_collected"] += (amt - disc) * share
+                    elif it.get("category_id") == book_cat.id:
+                        r["books_charged"] += amt - disc
+                        r["books_collected"] += (amt - disc) * share
+        for k in ("fee_gross", "fee_discount", "fee_charged", "fee_collected", "books_charged", "books_collected"):
+            r[k] = round(r[k], 2)
+        r["fee_due"] = round(r["fee_charged"] - r["fee_collected"], 2)
+        r["books_due"] = round(r["books_charged"] - r["books_collected"], 2)
+        rows.append(r)
+    keys = ("students", "scholarships", "fee_gross", "fee_discount", "fee_charged", "fee_collected", "fee_due", "books_charged", "books_collected", "books_due")
+    classes: dict[str, dict] = {}
+    for r in rows:
+        c = classes.setdefault(r["class"], {"class": r["class"], "sections": 0, **{k: 0 for k in keys}})
+        c["sections"] += 1
+        for k in keys:
+            c[k] = round(c[k] + r[k], 2)
+    totals = {k: round(sum(r[k] for r in rows), 2) for k in keys}
+    return {"year": {"id": y.id, "name": y.name}, "sections": rows, "classes": list(classes.values()), "totals": totals}

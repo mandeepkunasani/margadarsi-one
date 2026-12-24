@@ -33,3 +33,48 @@ def test_iit_setup_results_and_website(client, school, db):
     assert site["iit"]["classes"][1]["fee"] == 15000 and "faculty" in site["iit"]
     # a parent can't read the programme settings
     assert client.get("/api/iit", headers=login(client, "9000000201")).status_code == 403
+
+
+def test_iit_fee_only_for_iit_sections_and_collections(client, school, db):
+    from app.models import AcademicYear, Grade, Section, Student
+    from app.services.fees import invoice_items_for
+    db.add(AcademicYear(name="2027-2028", start_date=date(2027, 6, 15), end_date=date(2028, 4, 22), is_current=False))
+    if not db.query(Grade).filter(Grade.name == "Class 7").first():
+        db.add(Grade(name="Class 7", order=9))
+    db.commit()
+    h = login(client, "admin")
+    client.post("/api/iit/setup", headers=h)
+    y2 = db.query(AcademicYear).filter_by(name="2027-2028").one()
+    g7 = db.query(Grade).filter(Grade.name == "Class 7").one()
+    iit = db.query(Section).filter_by(academic_year_id=y2.id, grade_id=g7.id, name="IIT").one()
+    iit.name = "IIT-A"  # renamed sections still count as IIT, and setup doesn't add a second one
+    reg = Section(grade_id=g7.id, academic_year_id=y2.id, name="A", capacity=40, room="")
+    db.add(reg)
+    db.commit()
+    assert db.query(Section).filter(Section.academic_year_id == y2.id, Section.grade_id == g7.id, Section.name.like("IIT%")).count() == 1
+    client.post("/api/iit/setup", headers=h)
+    assert db.query(Section).filter(Section.academic_year_id == y2.id, Section.grade_id == g7.id, Section.name.like("IIT%")).count() == 1
+    st = db.get(Student, school["st1"].id)
+    from decimal import Decimal
+    st.section_id = reg.id
+    db.commit()
+    assert not any("IIT" in i["name"] for i in invoice_items_for(db, st, y2.id, None, Decimal(1)))
+    st.section_id = iit.id
+    db.commit()
+    names = [i["name"] for i in invoice_items_for(db, st, y2.id, None, Decimal(1))]
+    assert "IIT Foundation Fee" in names and "IIT Books Fee" in names
+    r = client.get(f"/api/iit/collections?year_id={y2.id}", headers=h)
+    assert r.status_code == 200 and r.json()["sections"][0]["section"] == "IIT-A" and r.json()["totals"]["students"] >= 1
+
+
+def test_expenses_filter_by_academic_year(client, school, db):
+    from app.models import AcademicYear, Expense
+    y = db.query(AcademicYear).filter_by(is_current=True).first()
+    db.add(Expense(date=y.start_date, category="Fuel", description="in year", amount=100, payment_mode="cash"))
+    db.add(Expense(date=date(1999, 1, 1), category="Fuel", description="old", amount=50, payment_mode="cash"))
+    db.commit()
+    h = login(client, "admin")
+    got = client.get("/api/finance/expenses?academic_year_id=current&page_size=200", headers=h).json()["items"]
+    assert "in year" in {e["description"] for e in got} and "old" not in {e["description"] for e in got}
+    got = client.get(f"/api/finance/expenses?academic_year_id={y.id}&page_size=200", headers=h).json()["items"]
+    assert "old" not in {e["description"] for e in got}

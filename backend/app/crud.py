@@ -100,7 +100,10 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
             like = f"%{q.strip()}%"
             stmt = stmt.where(or_(*[func.lower(getattr(model, f)).like(like.lower()) for f in search]))
         for key, val in request.query_params.items():
-            if key in cols and val != "":
+            if key == "academic_year_id" and val == "current" and key in cols:
+                from .models import AcademicYear
+                stmt = stmt.where(getattr(model, key) == select(AcademicYear.id).where(AcademicYear.is_current.is_(True)).limit(1).scalar_subquery())
+            elif key in cols and val != "":
                 col = cols[key]
                 pt = _py_type(col)
                 try:
