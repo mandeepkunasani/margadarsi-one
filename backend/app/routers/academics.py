@@ -123,7 +123,10 @@ def current_structure(db: Session = Depends(get_db), p: Principal = Depends(curr
     gs = db.scalars(select(Grade).where(Grade.is_archived.is_(False)).order_by(Grade.order)).all()
     secs = db.scalars(select(Section).where(Section.academic_year_id == (y.id if y else -1), Section.is_archived.is_(False))).all()
     subs = db.scalars(select(Subject).where(Subject.is_archived.is_(False)).order_by(Subject.name)).all()
+    years = db.scalars(select(AcademicYear).where(AcademicYear.is_archived.is_(False)).order_by(AcademicYear.start_date.desc())).all()
     return {"year": to_dict(y) if y else None,
+            "years": [{"id": x.id, "name": x.name, "start_date": x.start_date.isoformat() if x.start_date else None,
+                       "end_date": x.end_date.isoformat() if x.end_date else None, "is_current": x.is_current, "status": x.status} for x in years],
             "grades": [to_dict(g) for g in gs],
             "sections": [to_dict(s, extra={"label": s.label}) for s in sorted(secs, key=lambda s: (s.grade.order, s.name))],
             "subjects": [to_dict(s) for s in subs]}

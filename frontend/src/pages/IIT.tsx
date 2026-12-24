@@ -183,7 +183,7 @@ function Results() {
 
 // IIT fee and IIT books: charged (after scholarships) and collected, by class and by section, with each class teacher.
 function Collections() {
-  const years = useQuery({ queryKey: ['years-list'], queryFn: () => api.get<any>('/api/academics/years?page_size=50') })
+  const years = useQuery({ queryKey: ['academics-current'], queryFn: () => api.get<any>('/api/academics/current') })
   const [year, setYear] = useState<string>('')
   const q = useQuery({ queryKey: ['iit-collections', year], queryFn: () => api.get<any>(`/api/iit/collections${year ? `?year_id=${year}` : ''}`) })
   const d = q.data
@@ -202,7 +202,7 @@ function Collections() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Academic year"><select className="input w-48" value={year || d?.year?.id || ''} onChange={e => setYear(e.target.value)}>
-          {(years.data?.items || []).map((y: any) => <option key={y.id} value={y.id}>{y.name}{y.is_current ? ' (current)' : ''}</option>)}
+          {(years.data?.years || []).map((y: any) => <option key={y.id} value={y.id}>{y.name}{y.is_current ? ' (current)' : ''}</option>)}
         </select></Field>
       </div>
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} retry={q.refetch} /> : !d?.sections?.length ? <Empty title="No IIT sections in this year" /> : <>

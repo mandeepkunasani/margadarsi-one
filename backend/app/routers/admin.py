@@ -380,6 +380,16 @@ def _free_username(db: Session, base: str) -> str:
 @router.post("/logins/create-missing", summary="Create logins for staff, parents and students who have none (a batch at a time)")
 def create_missing_logins(request: Request, limit: int = Query(60, le=200), db: Session = Depends(get_db),
                           p: Principal = Depends(require_role("super_admin"))):
+    made, remaining = make_missing_logins(db, limit)
+    if made:
+        audit(db, p, "create_logins", "users", None, after={"created": made}, request=request)
+    db.commit()
+    return {"created": made, "remaining": remaining}
+
+
+def make_missing_logins(db: Session, limit: int) -> tuple[int, int]:
+    """Create up to `limit` logins for staff, parents and students who have none. Returns (created, still without a login).
+    Used by the admin's Create logins button and by the background job (system setting 'create_missing_logins')."""
     role_ids = {r.code: r.id for r in db.scalars(select(Role))}
     made = 0
     for st in db.scalars(select(Staff).where(Staff.user_id.is_(None), Staff.is_archived.is_(False)).order_by(Staff.id)):
@@ -406,14 +416,12 @@ def create_missing_logins(request: Request, limit: int = Query(60, le=200), db: 
         u, _ = _new_login(db, _free_username(db, s.admission_number.lower().replace("/", "-")), s.full_name, "student", role_ids)
         s.user_id = u.id
         made += 1
+    db.flush()
     remaining = (db.scalar(select(func.count(Staff.id)).where(Staff.user_id.is_(None), Staff.is_archived.is_(False),
                                                               func.lower(Staff.designation).notin_(["director", "chairman", "founder"]))) or 0) \
         + (db.scalar(select(func.count(Guardian.id)).where(Guardian.user_id.is_(None), Guardian.is_archived.is_(False))) or 0) \
         + (db.scalar(select(func.count(Student.id)).where(Student.user_id.is_(None), Student.is_archived.is_(False))) or 0)
-    if made:
-        audit(db, p, "create_logins", "users", None, after={"created": made}, request=request)
-    db.commit()
-    return {"created": made, "remaining": remaining}
+    return made, remaining
 
 
 def _login_rows(db: Session, group: str | None = None, q: str | None = None) -> list[dict]:

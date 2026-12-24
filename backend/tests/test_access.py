@@ -98,3 +98,16 @@ def test_medical_notes_hidden_and_access_logged(client, school):
     ha = login(client, "admin")
     logs = client.get("/api/admin/audit-logs?action=view_sensitive", headers=ha).json()["items"]
     assert logs and logs[0]["entity"] == "students.medical"
+
+
+def test_background_login_batches(client, school, db):
+    from app.models import Guardian, SystemSetting
+    from app.routers.admin import make_missing_logins
+    db.add(Guardian(full_name="Batch Parent", phone="7612345678", alt_phone="", email="", occupation="", address="", guardian_code="G-BATCH1"))
+    db.add(SystemSetting(key="create_missing_logins", value={"requested_by": "admin"}, description=""))
+    db.commit()
+    made, left = make_missing_logins(db, 500)
+    db.commit()
+    assert made >= 1 and left == 0
+    g = db.query(Guardian).filter_by(guardian_code="G-BATCH1").one()
+    assert g.user_id

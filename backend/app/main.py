@@ -51,6 +51,17 @@ async def background_jobs():
                     library_done = True
                     r = await asyncio.to_thread(seed_library, db)
                     log.info(json.dumps({"event": "starter_library", **r}))
+                if ticks % 2 == 0:  # logins the admin asked to be made in the background, a batch a minute
+                    from .models import SystemSetting
+                    from sqlalchemy import select as _sel
+                    flag = db.scalar(_sel(SystemSetting).where(SystemSetting.key == "create_missing_logins"))
+                    if flag:
+                        from .routers.admin import make_missing_logins
+                        made, left = await asyncio.to_thread(make_missing_logins, db, 40)
+                        if not left:
+                            db.delete(flag)
+                        db.commit()
+                        log.info(json.dumps({"event": "background_logins", "created": made, "remaining": left}))
                 if time.time() - last_purge > 86400:
                     n = await asyncio.to_thread(purge_old_locations, db)
                     last_purge = time.time()

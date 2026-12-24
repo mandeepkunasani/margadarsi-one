@@ -65,8 +65,14 @@ def finance_snapshot(db: Session, on: date) -> dict:
 
 
 def _year_totals(db: Session, on: date) -> dict:
-    """School year (June to May) collected, spent and surplus up to today, matching the finance summary."""
-    y0 = date(on.year if on.month >= 6 else on.year - 1, 6, 1)
+    """Current academic year's collected, spent and surplus, matching the finance summary. Uses the year's own dates
+    (Academic years page); without one, June to May around today."""
+    from ..models import AcademicYear
+    cur = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    if cur and cur.start_date and cur.end_date:
+        y0, on = cur.start_date, cur.end_date
+    else:
+        y0 = date(on.year if on.month >= 6 else on.year - 1, 6, 1)
     collected = _sum(db, select(func.sum(Payment.amount)).where(Payment.status.in_(["success", "refunded"]), Payment.paid_on.between(y0, on)))
     other = _sum(db, select(func.sum(OtherIncome.amount)).where(OtherIncome.date.between(y0, on), OtherIncome.is_archived.is_(False)))
     salaries = _sum(db, select(func.sum(PayrollItem.net)).where(PayrollItem.payment_status == "paid", PayrollItem.paid_on.between(y0, on)))

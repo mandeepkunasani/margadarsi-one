@@ -213,10 +213,16 @@ function editLink(head: string, kind: 'income' | 'expense') {
 function schoolYearStart(d = new Date()) { return d.getMonth() >= 5 ? d.getFullYear() : d.getFullYear() - 1 }
 
 export function FinanceSummary() {
-  const [y, setY] = useState(schoolYearStart())
+  // Years come from the Academic years page, each with its own start and end dates; it opens on the current year.
+  const years = useQuery({ queryKey: ['academics-current'], queryFn: () => api.get<any>('/api/academics/current') })
+  const list: any[] = years.data?.years || []
+  const [yid, setYid] = useState<string>('')
+  const fallback = schoolYearStart()
+  const sel = list.find(x => String(x.id) === yid) || list.find(x => x.is_current) || list[0]
+  const start = sel ? sel.start_date : `${fallback}-06-01`, end = sel ? sel.end_date : `${fallback + 1}-05-31`
   const [month, setMonth] = useState('')
-  const q = useQuery({ queryKey: ['finance-summary', y], queryFn: () => api.get(`/api/fees/finance-summary?start=${y}-06-01&end=${y + 1}-05-31`) })
-  if (q.isLoading) return <Spinner />
+  const q = useQuery({ queryKey: ['finance-summary', start, end], queryFn: () => api.get(`/api/fees/finance-summary?start=${start}&end=${end}`), enabled: !years.isLoading })
+  if (years.isLoading || q.isLoading) return <Spinner />
   if (q.isError) return <ErrorBox error={q.error} />
   const d: any = q.data
   const amt = (l: any) => month ? l.months[month] || 0 : l.total
@@ -233,7 +239,8 @@ export function FinanceSummary() {
   return (
     <div className="space-y-4">
       <PageHeader title="Finance summary" actions={<div className="flex gap-2">
-        <select className="input" value={y} onChange={e => { setY(+e.target.value); setMonth('') }}>{[0, 1, 2].map(k => schoolYearStart() - k).map(v => <option key={v} value={v}>{v}-{String(v + 1).slice(2)} (June to May)</option>)}</select>
+        {list.length ? <select className="input" value={sel ? String(sel.id) : ''} onChange={e => { setYid(e.target.value); setMonth('') }}>{list.map(x => <option key={x.id} value={x.id}>{x.name}{x.is_current ? ' (current)' : ''}</option>)}</select>
+          : <span className="input">{fallback}-{String(fallback + 1).slice(2)}</span>}
         <select className="input" value={month} onChange={e => setMonth(e.target.value)}><option value="">Whole year</option>{d.months.map((m: string) => <option key={m} value={m}>{mLabel(m)}</option>)}</select>
       </div>} />
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">

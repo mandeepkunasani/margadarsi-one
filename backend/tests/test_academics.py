@@ -370,3 +370,14 @@ def test_year_scoped_lists(client, school, db):
     s = client.get("/api/students/records?in_year=current&page_size=500", headers=h)
     assert s.status_code == 200 and s.json()["total"] >= 1
     assert client.get(f"/api/students/records?in_year={old.id}", headers=h).json()["total"] == 0
+
+
+def test_current_lists_years_and_dashboard_uses_year_dates(client, school, db):
+    from tests.conftest import login
+    from app.models import AcademicYear
+    h = login(client, "admin")
+    cur = client.get("/api/academics/current", headers=h).json()
+    assert cur["years"] and any(y["is_current"] for y in cur["years"])
+    y = db.query(AcademicYear).filter_by(is_current=True).first()
+    r = client.get(f"/api/fees/finance-summary?start={y.start_date}&end={y.end_date}", headers=h)
+    assert r.status_code == 200 and r.json()["start"] == y.start_date.isoformat()
