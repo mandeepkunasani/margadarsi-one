@@ -17,7 +17,7 @@ def _gen(client, h, school, **kw):
 
 def test_invoice_generation_concessions_transport(client, school):
     h = login(client, "accounts")
-    client.post("/api/fees/concessions", headers=h, json={"student_id": school["st1"].id, "academic_year_id": school["year"].id,
+    client.post("/api/fees/concessions", headers=login(client, "admin"), json={"student_id": school["st1"].id, "academic_year_id": school["year"].id,
                                                           "percent": 10, "reason": "sibling"})
     r = _gen(client, h, school, grade_id=school["g10"].id)
     assert r["created"] == 2
@@ -160,13 +160,13 @@ def test_concession_added_later_updates_open_dues(client, school):
     _gen(client, h, school, grade_id=school["g10"].id)
     before = client.get(f"/api/fees/student/{sid}", headers=h).json()
     assert before["outstanding"] == 8000
-    c = client.post("/api/fees/concessions", headers=h, json={"student_id": sid, "academic_year_id": school["year"].id,
+    c = client.post("/api/fees/concessions", headers=login(client, "admin"), json={"student_id": sid, "academic_year_id": school["year"].id,
                                                               "percent": 25, "reason": "staff child"}).json()
     after = client.get(f"/api/fees/student/{sid}", headers=h).json()
     assert after["outstanding"] == 6000 and after["invoices"][0]["discount_amount"] == 2000
-    client.patch(f"/api/fees/concessions/{c['id']}", headers=h, json={"percent": 0, "fixed_amount": 500})
+    client.patch(f"/api/fees/concessions/{c['id']}", headers=login(client, "admin"), json={"percent": 0, "fixed_amount": 500})
     assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 7500
-    client.delete(f"/api/fees/concessions/{c['id']}", headers=h)
+    client.delete(f"/api/fees/concessions/{c['id']}", headers=login(client, "admin"))
     assert client.get(f"/api/fees/student/{sid}", headers=h).json()["outstanding"] == 8000
 
 
@@ -232,3 +232,15 @@ def test_class_report_cards_print(client, school):
     r = client.get(f"/api/exams/assessments/{aid}/report-cards.pdf?section_id={st.section_id}", headers=h)
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
     assert client.get(f"/api/exams/assessments/{aid}/report-cards.pdf?section_id={st.section_id}", headers=login(client, "9000000201")).status_code == 403
+
+
+def test_discounts_only_by_admin_chairman_director(client, school, db):
+    from tests.conftest import login
+    from app.models import AcademicYear, FeeCategory
+    y = db.query(AcademicYear).filter_by(is_current=True).first()
+    cat = db.query(FeeCategory).first()
+    body = {"student_id": school["st1"].id, "academic_year_id": y.id, "category_id": cat.id, "kind": "concession", "percent": 10, "fixed_amount": 0, "reason": "Sibling"}
+    assert client.post("/api/fees/concessions", headers=login(client, "accounts"), json=body).status_code == 403
+    r = client.post("/api/fees/concessions", headers=login(client, "director"), json=body)
+    assert r.status_code in (200, 201) and r.json()["category_name"] == cat.name
+    assert client.post("/api/fees/concessions", headers=login(client, "admin"), json={**body, "percent": 5}).status_code in (200, 201)

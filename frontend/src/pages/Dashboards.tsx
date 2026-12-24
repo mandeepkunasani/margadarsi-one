@@ -264,13 +264,13 @@ export function FinanceSummary() {
           </tbody></table></div>
         <p className="mt-3 text-xs text-slate-500">Totals come straight from fee payments, other income, expenses, paid salaries and refunds, so any edit made through the links above shows here on the next refresh.</p>
       </Card>
-      <ClassFeeBreakdown />
+      <ClassFeeBreakdown yearId={sel?.id} />
     </div>
   )
 }
 
-function ClassFeeBreakdown() {
-  const q = useQuery({ queryKey: ['class-breakdown'], queryFn: () => api.get('/api/fees/class-breakdown') })
+function ClassFeeBreakdown({ yearId }: { yearId?: number }) {
+  const q = useQuery({ queryKey: ['class-breakdown', yearId], queryFn: () => api.get(`/api/fees/class-breakdown${yearId ? `?year_id=${yearId}` : ''}`) })
   if (q.isLoading) return <Spinner />
   if (q.isError) return <ErrorBox error={q.error} />
   const d: any = q.data

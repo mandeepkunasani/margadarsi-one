@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, download, fmtDate, inr, qs, today } from '../api'
+import { useAuth } from '../auth'
 import { RecordForm } from '../components/ResourcePage'
 import { Badge, Card, Empty, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, useConfirm, useToast } from '../components/ui'
 import { refs } from '../resources'
@@ -42,6 +43,8 @@ export function CollectPayment() {
   const [sel, setSel] = useState<number[]>([])
   const [d, setD] = useState<any>({ method: 'cash', paid_on: today() })
   const [manual, setManual] = useState(false)
+  const [disc, setDisc] = useState(false)
+  const { can } = useAuth()
   const [last, setLast] = useState<any>(null)
   const toast = useToast()
   const open = (acc.data?.invoices || []).filter((i: any) => ['unpaid', 'partial'].includes(i.status))
@@ -69,7 +72,7 @@ export function CollectPayment() {
           {section && <div className="mt-2 text-xs text-slate-500">{search.data?.total ?? '…'} students{q ? ' match' : ' in this section'}</div>}
           <ul className="mt-2 max-h-[28rem] divide-y overflow-y-auto">{search.data?.items?.map((s: any) => <li key={s.id}><button className={`w-full py-2 text-left text-sm ${student?.id === s.id ? 'font-semibold text-brand-700' : ''}`} onClick={() => setStudent(s)}>{s.roll_number && section ? <span className="mr-1 text-slate-400">{s.roll_number}.</span> : null}{s.full_name} <span className="text-slate-500">· {s.admission_number} · {s.section_label}</span></button></li>)}</ul>
         </Card>
-        <Card title={student ? `2. Dues — ${student.full_name}` : '2. Dues'} className="lg:col-span-2" actions={student && <button className="btn-ghost btn-sm" onClick={() => setManual(true)}>+ One-off invoice</button>}>
+        <Card title={student ? `2. Dues — ${student.full_name}` : '2. Dues'} className="lg:col-span-2" actions={student && <div className="flex gap-1">{can('discounts:write') && <button className="btn-ghost btn-sm" onClick={() => setDisc(true)}>Give discount</button>}<button className="btn-ghost btn-sm" onClick={() => setManual(true)}>+ One-off invoice</button></div>}>
           {!student ? <Empty title="Select a student" /> : acc.isLoading ? <Spinner /> : <>
             <div className="mb-3 text-sm">Outstanding: <b className="text-lg text-red-600">{inr(acc.data.outstanding)}</b></div>
             <SimpleTable rows={acc.data.invoices} empty="No invoices" columns={[
@@ -91,6 +94,16 @@ export function CollectPayment() {
           </>}
         </Card>
       </div>
+      <Modal open={disc} title={student ? `Discount for ${student.full_name}` : 'Discount'} onClose={() => setDisc(false)}>
+        <p className="mb-3 text-sm text-slate-600">Pick one fee (books, uniform, term fee, IIT fee…) or leave it empty for all fees. Give a percent or a fixed amount. The unpaid bills change at once; paid ones are never touched.</p>
+        <RecordForm submitText="Give discount" initial={{ academic_year_id: st.data?.year?.id, kind: 'concession', percent: 0, fixed_amount: 0 }} fields={[
+          { name: 'academic_year_id', label: 'Academic year', type: 'ref', ref: refs.year, required: true },
+          { name: 'category_id', label: 'On fee (empty = all fees)', type: 'ref', ref: refs.category },
+          { name: 'kind', label: 'Type', type: 'select', options: [['concession', 'Concession'], ['scholarship', 'Scholarship'], ['sibling', 'Sibling'], ['staff_child', 'Staff child'], ['merit', 'Merit']] },
+          { name: 'percent', label: 'Percent off', type: 'number' }, { name: 'fixed_amount', label: 'Or fixed amount off (₹)', type: 'number' },
+          { name: 'reason', label: 'Reason', required: true }]}
+          onSubmit={async d => { await api.post('/api/fees/concessions', { ...d, student_id: student.id }); toast('success', 'Discount given; dues updated'); setDisc(false); acc.refetch() }} />
+      </Modal>
       <Modal open={manual} title="One-off invoice" onClose={() => setManual(false)}>
         <RecordForm fields={[{ name: 'academic_year_id', label: 'Year', type: 'ref', ref: refs.year, required: true }, { name: 'title', label: 'Title', required: true }, { name: 'due_date', label: 'Due', type: 'date', required: true },
           { name: 'items', label: 'Items', type: 'json', required: true, default: [{ name: 'Uniform', amount: 1200, discount: 0 }] }]} initial={{ items: [{ name: 'Uniform', amount: 1200, discount: 0 }] }}

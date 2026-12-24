@@ -135,6 +135,17 @@ function Results() {
   const q = useQuery({ queryKey: ['iit-results'], queryFn: () => api.get<any[]>('/api/iit/results') })
   const [search, setSearch] = useState('')
   const [pick, setPick] = useState<any>(null)
+  const { hasRole, can } = useAuth()
+  const canFinal = hasRole('super_admin') || can('discounts:write')
+  const [editing, setEditing] = useState<any>(null)
+  const [filter, setFilter] = useState('')
+  const saveFinal = async () => {
+    try {
+      const r = await api.patch(`/api/iit/results/${editing.id}/scholarship`, { scholarship_percent: Number(editing.pct), reason: editing.reason })
+      toast('success', `Saved: ${r.scholarship_percent}% off the IIT fee. ${r.invoices_updated} bill(s) updated.`); setEditing(null); q.refetch()
+    } catch (e: any) { toast('error', e.message) }
+  }
+  const shown = (q.data || []).filter((r: any) => !filter || `${r.candidate_name} ${r.admission_no || ''} ${r.section_label || ''} ${r.for_class}`.toLowerCase().includes(filter.toLowerCase()))
   const [f, setF] = useState({ candidate_name: '', for_class: 'Class 7', maths: '', physics: '', chemistry: '' })
   const found = useQuery({ queryKey: ['iit-stu', search], queryFn: () => api.get<any>(`/api/students/records?q=${encodeURIComponent(search)}&page_size=8`), enabled: search.length >= 2 && !pick })
   const total = Number(f.maths || 0) + Number(f.physics || 0) + Number(f.chemistry || 0)
@@ -168,12 +179,25 @@ function Results() {
         <p className="text-sm text-slate-600">Total {total} of {cfg.data?.exam.total || 300} ({pct.toFixed(1)}%): {off ? <b>{off}% off the IIT fee</b> : 'no scholarship'}</p>
         <button className="btn-primary" disabled={!pick && !f.candidate_name.trim()} onClick={add}>Save result</button>
       </div>}
+      {editing && <div className="card space-y-3 border-2 border-amber-300 p-4">
+        <h3 className="font-semibold text-slate-800">Final scholarship for {editing.candidate_name}</h3>
+        <p className="text-sm text-slate-600">Exam: {editing.total}/300 ({editing.percent}%). Band gives {editing.band}%. This is applied to the IIT fee only (never books) and becomes the final figure on this student's unpaid bills.</p>
+        <div className="grid gap-3 md:grid-cols-3">
+          <Field label="% off the IIT fee"><input className="input" inputMode="decimal" value={editing.pct} onChange={e => setEditing({ ...editing, pct: e.target.value })} /></Field>
+          <Field label="Reason (kept in the record)"><input className="input" value={editing.reason} onChange={e => setEditing({ ...editing, reason: e.target.value })} placeholder="e.g. State rank in Olympiad" /></Field>
+        </div>
+        <div className="flex gap-2"><button className="btn-primary" disabled={editing.reason.trim().length < 3 || editing.pct === '' || Number(editing.pct) < 0 || Number(editing.pct) > 100} onClick={saveFinal}>Save final scholarship</button>
+          <button className="btn-ghost" onClick={() => setEditing(null)}>Cancel</button></div>
+      </div>}
+      {!!(q.data || []).length && <input className="input max-w-sm" placeholder="Search name, admission no or section" value={filter} onChange={e => setFilter(e.target.value)} />}
       {q.isLoading ? <Spinner /> : !(q.data || []).length ? <Empty title="No selection exam results yet" /> :
-        <SimpleTable rows={q.data || []} columns={[
+        <SimpleTable rows={shown} columns={[
           { key: 'candidate_name', label: 'Student', render: r => <span>{r.candidate_name} {r.candidate_type === 'new' && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">New</span>}</span> },
           { key: 'for_class', label: 'IIT in' },
           { key: 'total', label: 'Marks', render: r => `${r.total} (${r.percent}%)` },
-          { key: 'scholarship_percent', label: 'Scholarship', render: r => r.scholarship_percent ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">{r.scholarship_percent}% off</span> : '–' },
+          { key: 'section_label', label: 'Section', render: r => r.section_label || '–' },
+          { key: 'scholarship_percent', label: 'Scholarship', render: r => <span title={r.scholarship_note || ''}>{r.scholarship_percent ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">{r.scholarship_percent}% off</span> : '–'}{r.final && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Final</span>}</span> },
+          { key: 'edit', label: '', render: r => canFinal && r.student_id && <button className="btn-ghost btn-sm" onClick={() => setEditing({ ...r, pct: String(r.scholarship_percent ?? 0), reason: '', band: cfg.data ? ([...cfg.data.bands].sort((a, b) => b.min_percent - a.min_percent).find(b => r.percent >= b.min_percent)?.off_percent || 0) : 0 })}>Edit scholarship</button> },
           { key: 'id', label: '', render: r => edit && <button className="btn-ghost text-red-600" onClick={async () => { if (await confirm({ title: 'Remove this result?', message: 'Its scholarship is removed too.', confirmText: 'Remove', danger: true })) { await api.del(`/api/iit/results/${r.id}`); q.refetch() } }}>Remove</button> },
         ]} />}
       {cfg.data && <p className="text-xs text-slate-500">IIT fee per class: {cfg.data.classes.filter(c => c.fee).map(c => `${c.class} ${inr(c.fee)}`).join(', ')}.</p>}

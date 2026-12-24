@@ -63,8 +63,13 @@ def _inv_save(db, p, inv: FeeInvoice, data, is_new):
 
 
 def _conc_ser(db, c):
+    from ..models import User
     s = db.get(Student, c.student_id)
-    return {"student_name": s.full_name if s else ""}
+    cat = db.get(FeeCategory, c.category_id) if c.category_id else None
+    y = db.get(AcademicYear, c.academic_year_id) if c.academic_year_id else None
+    u = db.get(User, c.approved_by) if c.approved_by else None
+    return {"student_name": s.full_name if s else "", "admission_number": s.admission_number if s else "",
+            "category_name": cat.name if cat else "All fees", "year_name": y.name if y else "", "approved_by_name": u.full_name if u else ""}
 
 
 def _pay_ser(db, x: Payment):
@@ -80,8 +85,13 @@ def _conc_changed(db, c: Concession):
     reapply_concessions(db, c.student_id, c.academic_year_id)
 
 
+def _conc_save(db, p, c: Concession, data, is_new):
+    c.approved_by = p.id  # who gave or changed the discount
+
+
+# Discounts on any fee head: given, changed or removed only by roles with discounts:write (administrator, chairman, director).
 concessions = crud_router(Concession, "/api/fees/concessions", "fees", serializer=_conc_ser, exclude_write={"approved_by"},
-                          after_change=_conc_changed)
+                          before_save=_conc_save, after_change=_conc_changed, write_perm="discounts:write")
 invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser,
                        before_save=_inv_save, exclude_write={"paid_amount", "invoice_no", "gross_amount", "discount_amount", "net_amount"},
                        default_sort="-issue_date", extra_filters={"grade_id": _inv_by_grade})
@@ -521,8 +531,9 @@ def _fee_head(name: str) -> str:
     return "School fees (term, tuition and other)"
 
 
-_BREAKDOWN_HEADS = [("School fee (Term 1 + Term 2)", ("term 1", "term 2")), ("Books", ("book",)), ("Uniform", ("uniform",)),
-                    ("Board exam", ("board",)), ("Exam", ("exam",)), ("Application", ("application",))]
+_BREAKDOWN_HEADS = [("School fee (Term 1 + Term 2)", ("term 1", "term 2", "complete year", "tuition", "term fee")),
+                    ("IIT fee", ("iit foundation",)), ("IIT books", ("iit book",)), ("Books", ("book",)), ("Uniform", ("uniform",)),
+                    ("Board exam", ("board",)), ("Exam", ("exam",)), ("Lab", ("lab",)), ("Application", ("application",))]
 
 
 def standard_fees_by_class(db: Session, year_id: int | None) -> tuple[list[str], list[dict]]:
@@ -530,20 +541,29 @@ def standard_fees_by_class(db: Session, year_id: int | None) -> tuple[list[str],
     doesn't skew it), plus students, money charged and collected. Transport is left out."""
     from collections import Counter
     from ..models import Grade
-    rows = db.execute(select(Grade.name, Grade.order, FeeInvoice.student_id, FeeInvoice.title, FeeInvoice.net_amount, FeeInvoice.paid_amount)
+    rows = db.execute(select(Grade.name, Grade.order, FeeInvoice.student_id, FeeInvoice.title, FeeInvoice.net_amount, FeeInvoice.paid_amount,
+                             FeeInvoice.items)
                       .join(Student, Student.id == FeeInvoice.student_id).join(Section, Section.id == Student.section_id)
                       .join(Grade, Grade.id == Section.grade_id)
                       .where(FeeInvoice.is_archived.is_(False), FeeInvoice.status != "cancelled",
                              *([FeeInvoice.academic_year_id == year_id] if year_id else []))).all()
     grades: dict[str, dict] = {}
-    for gname, gorder, sid, title, net, paid in rows:
+    def head_of(text: str) -> str:
+        t = (text or "").lower()
+        return next((h for h, keys in _BREAKDOWN_HEADS if any(k in t for k in keys)), "Other")
+
+    for gname, gorder, sid, title, net, paid, items in rows:
         t = (title or "").lower()
         if "transport" in t or "bus" in t:
             continue
-        head = next((h for h, keys in _BREAKDOWN_HEADS if any(k in t for k in keys)), "Other")
         g = grades.setdefault(gname, {"order": gorder, "per": {}, "charged": 0.0, "collected": 0.0})
-        g["per"].setdefault(head, {})
-        g["per"][head][sid] = g["per"][head].get(sid, 0.0) + float(net or 0)
+        # each fee line goes under its own head (a bill can carry books, uniform, exam fee and so on together)
+        lines = [(head_of(it.get("name", "")), float(it.get("amount") or 0) - float(it.get("discount") or 0)) for it in (items or [])]
+        if not lines or abs(sum(v for _, v in lines) - float(net or 0)) > 1:
+            lines = [(head_of(title), float(net or 0))]
+        for head, v in lines:
+            g["per"].setdefault(head, {})
+            g["per"][head][sid] = g["per"][head].get(sid, 0.0) + v
         g["charged"] += float(net or 0)
         g["collected"] += float(paid or 0)
     heads = [h for h, _ in _BREAKDOWN_HEADS if any(h in g["per"] for g in grades.values())]
@@ -559,11 +579,11 @@ def standard_fees_by_class(db: Session, year_id: int | None) -> tuple[list[str],
 
 
 @router.get("/class-breakdown", summary="Fees per student by class, and transport by route", tags=["finance"])
-def class_breakdown(db: Session = Depends(get_db), p: Principal = Depends(require("finance:read", "reports:read"))):
+def class_breakdown(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("finance:read", "reports:read"))):
     """For each class: what one student is charged under each fee head (transport left out), the total per student and the
     money collected from the class. Transport is shown separately for each route, since it depends on the stop."""
     from ..models import StudentTransportAssignment, TransportRoute
-    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    y = db.get(AcademicYear, year_id) if year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
     heads, classes = standard_fees_by_class(db, y.id if y else None)
     # transport, route by route
     tr = db.execute(select(TransportRoute.route_number, TransportRoute.name, func.count(func.distinct(FeeInvoice.student_id)),

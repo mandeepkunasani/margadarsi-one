@@ -381,3 +381,11 @@ def test_current_lists_years_and_dashboard_uses_year_dates(client, school, db):
     y = db.query(AcademicYear).filter_by(is_current=True).first()
     r = client.get(f"/api/fees/finance-summary?start={y.start_date}&end={y.end_date}", headers=h)
     assert r.status_code == 200 and r.json()["start"] == y.start_date.isoformat()
+
+
+def test_search_full_name(client, school, db):
+    from tests.conftest import login
+    st = school["st1"]
+    full = f"{st.first_name} {st.last_name}".strip()
+    r = client.get("/api/students/records", params={"q": full}, headers=login(client, "admin")).json()
+    assert any(x["id"] == st.id for x in r["items"])

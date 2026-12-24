@@ -97,8 +97,10 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
 
     def apply_filters(stmt, request: Request, q: str | None):
         if q and search:
-            like = f"%{q.strip()}%"
-            stmt = stmt.where(or_(*[func.lower(getattr(model, f)).like(like.lower()) for f in search]))
+            # every word typed must match some field, so "Gopi Tummala" finds first name Gopi + last name Tummala
+            for word in q.split()[:6]:
+                like = f"%{word.lower()}%"
+                stmt = stmt.where(or_(*[func.lower(getattr(model, f)).like(like) for f in search]))
         for key, val in request.query_params.items():
             if key == "academic_year_id" and val == "current" and key in cols:
                 from .models import AcademicYear

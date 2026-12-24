@@ -78,3 +78,34 @@ def test_expenses_filter_by_academic_year(client, school, db):
     assert "in year" in {e["description"] for e in got} and "old" not in {e["description"] for e in got}
     got = client.get(f"/api/finance/expenses?academic_year_id={y.id}&page_size=200", headers=h).json()["items"]
     assert "old" not in {e["description"] for e in got}
+
+
+def test_final_scholarship_edit_only_iit_fee(client, school, db):
+    from app.models import AcademicYear, Concession, FeeInvoice, Grade, Section, Student
+    db.add(AcademicYear(name="2027-2028", start_date=date(2027, 6, 15), end_date=date(2028, 4, 22), is_current=False))
+    if not db.query(Grade).filter(Grade.name == "Class 7").first():
+        db.add(Grade(name="Class 7", order=9))
+    db.commit()
+    h = login(client, "admin")
+    client.post("/api/iit/setup", headers=h)
+    y2 = db.query(AcademicYear).filter_by(name="2027-2028").one()
+    g7 = db.query(Grade).filter(Grade.name == "Class 7").one()
+    iit = db.query(Section).filter_by(academic_year_id=y2.id, grade_id=g7.id, name="IIT").one()
+    st = db.get(Student, school["st1"].id)
+    st.section_id = iit.id
+    db.commit()
+    res = client.post("/api/iit/results", headers=h, json={"student_id": st.id, "maths": 95, "physics": 95, "chemistry": 95}).json()
+    assert res["scholarship_percent"] > 0 and res["concession_id"]
+    r = client.post("/api/fees/invoices/generate", headers=h, json={"academic_year_id": y2.id, "title": "Term 1 2027-28", "due_date": "2027-06-30",
+                                                                      "student_ids": [st.id], "percent_of_annual": 50}).json()
+    inv_id = r["invoice_ids"][0]
+    # a teacher or parent can't change it
+    assert client.patch(f"/api/iit/results/{res['id']}/scholarship", headers=login(client, "9000000201"), json={"scholarship_percent": 90, "reason": "test"}).status_code == 403
+    out = client.patch(f"/api/iit/results/{res['id']}/scholarship", headers=h, json={"scholarship_percent": 90, "reason": "Olympiad state rank"})
+    assert out.status_code == 200 and out.json()["scholarship_percent"] == 90 and out.json()["final"]
+    db.expire_all()
+    c = db.get(Concession, res["concession_id"])
+    assert c.percent == 90 and c.reason.startswith("Final")
+    items = {i["name"]: i for i in db.get(FeeInvoice, inv_id).items}
+    assert items["IIT Foundation Fee"]["discount"] == items["IIT Foundation Fee"]["amount"] * 0.9
+    assert items["IIT Books Fee"]["discount"] == 0

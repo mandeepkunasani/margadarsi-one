@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import Principal, audit, require, to_dict
+from ..deps import Principal, audit, current, require, to_dict
 from ..models import (AcademicYear, Concession, FeeCategory, FeeStructure, Grade, IITSelectionResult, Section, Student,
                       SystemSetting)
 
@@ -204,6 +204,11 @@ def _ser(db: Session, r: IITSelectionResult) -> dict:
         st = db.get(Student, r.student_id)
         d["student_name"] = st.full_name if st else ""
         d["admission_no"] = st.admission_number if st else ""
+        sec = db.get(Section, st.section_id) if st and st.section_id else None
+        d["section_label"] = sec.label if sec else ""
+    c = db.get(Concession, r.concession_id) if r.concession_id else None
+    d["final"] = bool(c and not c.is_archived and (c.reason or "").startswith("Final"))
+    d["scholarship_note"] = c.reason if c and not c.is_archived else ""
     return d
 
 
@@ -312,3 +317,49 @@ def collections(year_id: int | None = None, db: Session = Depends(get_db), p: Pr
             c[k] = round(c[k] + r[k], 2)
     totals = {k: round(sum(r[k] for r in rows), 2) for k in keys}
     return {"year": {"id": y.id, "name": y.name}, "sections": rows, "classes": list(classes.values()), "totals": totals}
+
+
+FINAL_EDITORS = ("super_admin", "chairman", "director")
+
+
+class ScholarshipIn(BaseModel):
+    scholarship_percent: float = Field(ge=0, le=100)
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.patch("/results/{rid}/scholarship", summary="Set a student's final IIT fee scholarship (administrator, chairman or director)")
+def set_scholarship(rid: int, body: ScholarshipIn, request: Request, db: Session = Depends(get_db),
+                    p: Principal = Depends(current)):
+    """Overrides the band from the selection exam, e.g. a bigger discount for very high marks. Only on the IIT fee, never on
+    books. This is the final figure for the student: the open IIT fee lines on their bills are worked out again at once."""
+    from ..services.fees import reapply_concessions
+    if not p.can("discounts:write"):
+        raise HTTPException(403, "Only the administrator, chairman or a director can change a scholarship")
+    r = db.get(IITSelectionResult, rid)
+    if not r or r.is_archived:
+        raise HTTPException(404, "Result not found")
+    if not r.student_id:
+        raise HTTPException(409, "Admit this candidate as a student first; the scholarship is set on the student")
+    before = {"scholarship_percent": r.scholarship_percent}
+    cat = _category(db, *IIT_FEE)
+    c = db.get(Concession, r.concession_id) if r.concession_id else None
+    if c is None or c.is_archived:
+        c = Concession(student_id=r.student_id, academic_year_id=r.academic_year_id, category_id=cat.id, kind="scholarship",
+                       percent=0, fixed_amount=0, reason="", approved_by=p.id)
+        db.add(c)
+        db.flush()
+        r.concession_id = c.id
+    c.category_id = cat.id  # always the IIT fee only
+    c.percent = body.scholarship_percent
+    c.fixed_amount = 0
+    c.approved_by = p.id
+    c.reason = f"Final, set by {p.user.full_name or 'administrator'}: {body.reason.strip()} (exam {r.total:g}/300, {r.percent:g}%)"[:200]
+    r.scholarship_percent = body.scholarship_percent
+    db.flush()
+    changed = reapply_concessions(db, r.student_id, r.academic_year_id)
+    audit(db, p, "set_scholarship", "iit_selection_results", r.id, before=before,
+          after={"scholarship_percent": body.scholarship_percent, "invoices_updated": changed}, reason=body.reason, request=request)
+    db.commit()
+    out = _ser(db, r)
+    out["invoices_updated"] = changed
+    return out
