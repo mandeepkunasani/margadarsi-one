@@ -88,7 +88,12 @@ def _conc_ser(db, c):
 def _pay_ser(db, x: Payment):
     s = db.get(Student, x.student_id)
     r = db.scalar(select(Receipt).where(Receipt.payment_id == x.id))
-    return {"student_name": s.full_name if s else "", "receipt_id": r.id if r else None, "receipt_no": r.receipt_no if r else ""}
+    from ..models import User
+    u = db.get(User, x.collected_by) if x.collected_by else None
+    titles = [t for t in db.scalars(select(FeeInvoice.title).where(FeeInvoice.id.in_([int(i) for i in (x.invoice_ids or [])])))] if x.invoice_ids else []
+    return {"student_name": s.full_name if s else "", "receipt_id": r.id if r else None, "receipt_no": r.receipt_no if r else "",
+            "collected_by_name": u.full_name if u else ("Online" if x.method in ("online", "card") and not x.collected_by else ""),
+            "paid_for": ", ".join(titles)}
 
 
 categories = crud_router(FeeCategory, "/api/fees/categories", "fees", search=["name", "code"], default_sort="name")
@@ -326,7 +331,9 @@ def receipt(rid: int, db: Session = Depends(get_db), p: Principal = Depends(curr
     pay, s = db.get(Payment, r.payment_id), db.get(Student, r.student_id)
     allocs = [(db.get(FeeInvoice, a.invoice_id).invoice_no + " — " + db.get(FeeInvoice, a.invoice_id).title, float(a.amount))
               for a in db.scalars(select(FeeAllocation).where(FeeAllocation.payment_id == pay.id))]
-    buf = receipt_pdf(db.scalar(select(SchoolProfile)), r, s, pay, allocs)
+    from ..models import User
+    cu = db.get(User, pay.collected_by) if pay.collected_by else None
+    buf = receipt_pdf(db.scalar(select(SchoolProfile)), r, s, pay, allocs, cu.full_name if cu else "")
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{r.receipt_no}.pdf"'})
 
 

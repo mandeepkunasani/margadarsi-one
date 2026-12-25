@@ -81,12 +81,13 @@ def table_pdf(title: str, headers: list[str], rows: list[list], school=None) -> 
     return _build(_header(title, school) + [_grid(cells)], landscape_mode=wide)
 
 
-def receipt_pdf(school, receipt, student, payment, allocations: list[tuple[str, float]]) -> io.BytesIO:
+def receipt_pdf(school, receipt, student, payment, allocations: list[tuple[str, float]], collected_by: str = "") -> io.BytesIO:
     story = _header("FEE RECEIPT", school)
     info = [["Receipt No", receipt.receipt_no, "Date", fmt_date(receipt.issued_on)],
             ["Student", student.full_name, "Admission No", student.admission_number],
             ["Class", student.section.label if student.section else "-", "Payment Mode", payment.method.upper()],
-            ["Reference", payment.reference or "-", "Status", payment.status.upper()]]
+            ["Reference", payment.reference or "-", "Status", payment.status.upper()],
+            ["Collected by", collected_by or "-", "", ""]]
     story += [_grid(info, header=False), Spacer(1, 4 * mm)]
     rows = [["Invoice", "Amount Applied"]] + [[n, inr(a)] for n, a in allocations] + [["TOTAL", inr(receipt.amount)]]
     story += [_grid(rows), Spacer(1, 10 * mm), Paragraph("Authorised Signatory", styles["Normal"])]

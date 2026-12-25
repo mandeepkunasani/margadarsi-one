@@ -188,7 +188,7 @@ function FeesView({ id }: { id: number }) {
       <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6 || amt <= 0 || amt > Number(upiInv.balance)} onClick={sendUtr}>{t('Send')}</button></div>
     </Modal>}
     <DiscountAsk id={id} invoices={q.data.invoices} />
-    <Card className="mt-4" title={t("Receipts")}><SimpleTable rows={q.data.payments} empty={t("No payments yet")} columns={[{ key: 'paid_on', label: t('Date'), render: r => fmtDate(r.paid_on) }, { key: 'amount', label: t('Amount'), render: r => inr(r.amount) }, { key: 'method', label: t('Method') },
+    <Card className="mt-4" title={t("Receipts")}><SimpleTable rows={q.data.payments} empty={t("No payments yet")} columns={[{ key: 'paid_on', label: t('Date'), render: r => fmtDate(r.paid_on) }, { key: 'paid_for', label: t('For') }, { key: 'amount', label: t('Amount'), render: r => inr(r.amount) }, { key: 'method', label: t('Method'), render: r => r.method === 'upi' ? 'UPI' : r.method === 'cash' ? 'Cash' : r.method }, { key: 'collected_by_name', label: t('Collected by'), render: r => r.collected_by_name || '—' },
       { key: 'status', label: t('Status'), render: r => <Badge value={r.status} /> }, { key: 'receipt_no', label: t('Receipt'), render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no} ⬇</button> : '—' }]} /></Card>
   </>
 }

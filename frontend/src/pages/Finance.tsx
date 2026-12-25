@@ -99,7 +99,7 @@ export function CollectPayment() {
             </div>}
             {last && <div className="mt-4 flex items-center justify-between rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Receipt <b>{last.receipt_no}</b> issued. Balance now {inr(last.outstanding)}.
               <button className="btn-primary btn-sm" onClick={() => download(`/api/fees/receipts/${last.receipt_id}/pdf`, undefined, true)}>Print receipt</button></div>}
-            {acc.data.payments.length > 0 && <div className="mt-5"><div className="label">Payment history</div><SimpleTable rows={acc.data.payments} columns={[{ key: 'paid_on', label: 'Date', render: r => fmtDate(r.paid_on) }, { key: 'amount', label: 'Amount', render: r => inr(r.amount) }, { key: 'method', label: 'Method' }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> },
+            {acc.data.payments.length > 0 && <div className="mt-5"><div className="label">Payment history</div><SimpleTable rows={acc.data.payments} columns={[{ key: 'paid_on', label: 'Date', render: r => fmtDate(r.paid_on) }, { key: 'paid_for', label: 'For' }, { key: 'amount', label: 'Amount', render: r => inr(r.amount) }, { key: 'method', label: 'Method' }, { key: 'collected_by_name', label: 'Collected by' }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> },
               { key: 'receipt_no', label: 'Receipt', render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no}</button> : '—' }]} /></div>}
           </>}
         </Card>

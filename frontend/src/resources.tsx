@@ -185,7 +185,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
   payments: {
     title: 'Payments', endpoint: '/api/fees/payments', module: 'fees', canCreate: false, canEdit: false, canArchive: false,
     columns: [{ key: 'paid_on', label: 'Date', type: 'date' }, { key: 'student_name', label: 'Student' }, { key: 'amount', label: 'Amount', type: 'money' }, { key: 'method', label: 'Method' },
-      { key: 'reference', label: 'Reference' }, { key: 'status', label: 'Status', type: 'badge' }, { key: 'receipt_no', label: 'Receipt' }, { key: 'reconciled', label: 'Reconciled', type: 'bool' }],
+      { key: 'reference', label: 'Reference' }, { key: 'paid_for', label: 'For' }, { key: 'collected_by_name', label: 'Collected by' }, { key: 'status', label: 'Status', type: 'badge' }, { key: 'receipt_no', label: 'Receipt' }, { key: 'reconciled', label: 'Reconciled', type: 'bool' }],
     fields: [],
     filters: [f('status', 'Status', 'select', { options: [['success', 'Success'], ['pending', 'Pending (gateway)'], ['failed', 'Failed'], ['refunded', 'Refunded']] }),
       f('method', 'Method', 'select', { options: [['cash', 'Cash'], ['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['card', 'Card'], ['cheque', 'Cheque'], ['online', 'Online']] }),
