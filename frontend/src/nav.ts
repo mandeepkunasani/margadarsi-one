@@ -292,11 +292,11 @@ NAV.chairman = NAV.director
 
 // The Super Admin has every module: admin tools first, then each role's pages grouped under that role's name.
 const ADMIN_GROUPS: [string, string][] = [['director', 'Executive'], ['principal', 'Headmaster'], ['accountant', 'Accounts'], ['admissions', 'Admissions'],
-  ['transport_manager', 'Transport'], ['hr', 'HR'], ['librarian', 'Library'], ['nurse', 'Health']]
+  ['transport_manager', 'Transport'], ['hr', 'HR'], ['librarian', 'Library'], ['nurse', 'Health'], ['iit_admin', 'IIT Foundation'], ['receptionist', 'Front office']]
 NAV.super_admin = [
   ...NAV.super_admin,
   ...ADMIN_GROUPS.flatMap(([role, title]) => NAV[role]
-    .filter(i => !['/notices', '/messages', '/calendar', '/director/finance', '/director/live', '/staff-attendance', '/id-card'].includes(i.to))
+    .filter(i => !['/notices', '/messages', '/calendar', '/director/finance', '/director/live', '/staff-attendance', '/id-card', '/payslips'].includes(i.to))
     .map(i => ({ ...i, label: i.label === 'Dashboard' ? `${title} dashboard` : i.label, section: title }))),
   { to: '/inventory', label: 'Inventory & assets', icon: '📦', section: 'Inventory' },
   ...COMMON_END,
