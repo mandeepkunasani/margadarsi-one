@@ -196,8 +196,9 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   expenses: {
     title: 'Expenses', endpoint: '/api/finance/expenses', module: 'finance', sort: '-date',
-    subtitle: 'Opens on the current academic year. Pick another year to see its expenses.',
-    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' })],
+    subtitle: 'Opens on the current academic year. Pick another year to see its expenses. Search a route ("Route 24") or a bus number to find its diesel and service entries; every entry can be edited.',
+    filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }),
+      f('category', 'Category', 'select', { options: [['Fuel', 'Fuel'], ['Vehicle maintenance', 'Vehicle maintenance'], ['Electricity', 'Electricity'], ['Staff refreshments', 'Staff refreshments'], ['Application maintenance', 'Application maintenance'], ['Books purchase', 'Books purchase'], ['Uniforms', 'Uniforms'], ['Exam expenses', 'Exam expenses'], ['Library books', 'Library books'], ['AP Board exam fees', 'AP Board exam fees'], ['Miscellaneous', 'Miscellaneous']] })],
     columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'category', label: 'Category' }, { key: 'description', label: 'Description' }, { key: 'vendor', label: 'Vendor' }, { key: 'amount', label: 'Amount', type: 'money' }, { key: 'payment_mode', label: 'Mode' }],
     fields: [f('date', 'Date', 'date', { required: true }), f('category', 'Category', 'text', { required: true, hint: 'Electricity, Fuel, Maintenance, Stationery…' }), f('amount', 'Amount (₹)', 'number', { required: true }),
       f('payment_mode', 'Mode', 'select', { options: [['cash', 'Cash'], ['upi', 'UPI'], ['bank_transfer', 'Bank transfer'], ['cheque', 'Cheque']], default: 'cash' }), f('vendor', 'Vendor'), f('bill_no', 'Bill no'), f('description', 'Description', 'textarea')],
