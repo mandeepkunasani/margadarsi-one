@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..services.years import tt_in_year
 from ..config import settings
 from ..crud import crud_router
 from ..db import get_db
@@ -72,7 +73,7 @@ def _day_entries(db: Session, d: date) -> list[TimetableEntry]:
     if d.weekday() > 5:
         return []
     return list(db.scalars(select(TimetableEntry).where(TimetableEntry.day_of_week == d.weekday(),
-                                                       TimetableEntry.is_archived.is_(False))))
+                                                       TimetableEntry.is_archived.is_(False), tt_in_year())))
 
 
 @router.get("/substitutes", summary="Absent teachers' periods for a day, with free teachers who could cover each one")
@@ -85,7 +86,7 @@ def substitutes(on_date: date | None = None, db: Session = Depends(get_db), p: P
     load: dict[int, int] = {}
     teaches: dict[int, set[tuple[int, int]]] = {}  # staff -> {(grade_id, subject_id)}
     sections = {s.id: s for s in db.scalars(select(Section))}
-    for e in db.scalars(select(TimetableEntry).where(TimetableEntry.is_archived.is_(False))):
+    for e in db.scalars(select(TimetableEntry).where(TimetableEntry.is_archived.is_(False), tt_in_year())):
         sec = sections.get(e.section_id)
         if sec:
             teaches.setdefault(e.staff_id, set()).add((sec.grade_id, e.subject_id))

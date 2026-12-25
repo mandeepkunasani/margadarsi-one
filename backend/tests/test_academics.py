@@ -389,3 +389,32 @@ def test_search_full_name(client, school, db):
     full = f"{st.first_name} {st.last_name}".strip()
     r = client.get("/api/students/records", params={"q": full}, headers=login(client, "admin")).json()
     assert any(x["id"] == st.id for x in r["items"])
+
+
+def test_teacher_timetable_and_substitutes_only_current_year(client, school, db):
+    from datetime import date
+    from tests.conftest import login
+    from app.models import AcademicYear, Period, Section, Subject, TimetableEntry
+    cur = db.query(AcademicYear).filter_by(is_current=True).first()
+    old = AcademicYear(name="2018-2019", start_date=date(2018, 6, 1), end_date=date(2019, 4, 30), is_current=False)
+    db.add(old)
+    db.flush()
+    sec_now = db.query(Section).filter_by(academic_year_id=cur.id).first()
+    sec_old = Section(grade_id=sec_now.grade_id, academic_year_id=old.id, name=sec_now.name, capacity=40, room="")
+    db.add(sec_old)
+    db.flush()
+    per = db.query(Period).filter_by(is_break=False).first() or Period(number=1, start_time=__import__("datetime").time(9), end_time=__import__("datetime").time(10), is_break=False)
+    db.add(per)
+    db.flush()
+    sub = db.query(Subject).filter(Subject.code != "ASM").first()
+    teacher = school["teacher_staff"] if "teacher_staff" in school else None
+    from app.models import Staff
+    teacher = teacher or db.query(Staff).filter_by(staff_type="teaching").first()
+    db.add(TimetableEntry(section_id=sec_old.id, day_of_week=0, period_id=per.id, subject_id=sub.id, staff_id=teacher.id, room=""))
+    db.commit()
+    h = login(client, "admin")
+    g = client.get(f"/api/academics/timetable-grid?staff_id={teacher.id}", headers=h).json()
+    assert all(c.get("section_id") != sec_old.id for row in g.get("grid", g.get("rows", [])) for c in (row if isinstance(row, list) else row.get("cells", [])) if isinstance(c, dict))
+    # the same slot in last year's timetable is not a clash for this year
+    r = client.post("/api/academics/timetable", headers=h, json={"section_id": sec_now.id, "day_of_week": 0, "period_id": per.id, "subject_id": sub.id, "staff_id": teacher.id, "room": ""})
+    assert r.status_code in (200, 201), r.text

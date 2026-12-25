@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..services.years import tt_in_year
 from ..crud import export_rows
 from ..db import get_db
 from ..deps import (Principal, assert_student_access, current, parent_student_ids, require, staff_for, student_for,
@@ -150,7 +151,7 @@ def director_dash(db: Session = Depends(get_db), p: Principal = Depends(require(
     since = today - timedelta(days=30)
     for st in db.scalars(select(Staff).where(Staff.staff_type == "teaching", Staff.employment_status == "active")):
         hw = db.scalar(select(func.count()).select_from(Homework).where(Homework.staff_id == st.id, Homework.assigned_date >= since))
-        periods = db.scalar(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False)))
+        periods = db.scalar(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False), tt_in_year()))
         absent = db.scalar(select(func.count()).select_from(StaffAttendance).where(StaffAttendance.staff_id == st.id, StaffAttendance.date >= since,
                                                                                     StaffAttendance.status == "absent"))
         teachers.append({"name": st.full_name, "homework_30d": hw, "periods_per_week": periods, "absent_days_30d": absent})
@@ -247,13 +248,13 @@ def teacher_dash(db: Session = Depends(get_db), p: Principal = Depends(current))
                         "attendance_marked_today": marked > 0})
     from ..routers.academics import _tt_ser
     todays = [to_dict(e, extra=_tt_ser(db, e)) for e in db.scalars(select(TimetableEntry).where(
-        TimetableEntry.staff_id == st.id, TimetableEntry.day_of_week == today.weekday(), TimetableEntry.is_archived.is_(False)))]
+        TimetableEntry.staff_id == st.id, TimetableEntry.day_of_week == today.weekday(), TimetableEntry.is_archived.is_(False), tt_in_year()))]
     todays.sort(key=lambda e: e["period_number"] or 0)
     hw = db.scalars(select(Homework).where(Homework.staff_id == st.id).order_by(Homework.id.desc()).limit(10)).all()
     to_review = db.scalar(select(func.count()).select_from(HomeworkSubmission).join(Homework, Homework.id == HomeworkSubmission.homework_id)
                           .where(Homework.staff_id == st.id, HomeworkSubmission.status == "submitted"))
     return {"staff": to_dict(st, exclude={"bank_account_masked"}, extra={"full_name": st.full_name}), "classes": classes, "today": todays,
-            "periods_per_week": db.scalar(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False))),
+            "periods_per_week": db.scalar(select(func.count()).select_from(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False), tt_in_year())),
             "recent_homework": [to_dict(h) for h in hw], "submissions_to_review": to_review,
             "exams_open": [to_dict(a) for a in db.scalars(select(Assessment).where(Assessment.status.in_(["scheduled", "marks_entry", "draft"])))],
             "my_leave": [to_dict(l) for l in db.scalars(select(LeaveRequest).where(LeaveRequest.staff_id == st.id).order_by(LeaveRequest.id.desc()).limit(5))]}

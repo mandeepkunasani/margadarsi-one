@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.years import tt_in_year
 from ..config import settings
 from ..db import get_db
 from ..deps import Principal, audit, current, require, staff_for
@@ -139,7 +140,7 @@ def _year_sections(db: Session) -> list[Section]:
 def day_periods(db: Session, staff_id: int, d: date) -> list[tuple[TimetableEntry, Period]]:
     rows = db.execute(select(TimetableEntry, Period).join(Period, Period.id == TimetableEntry.period_id)
                       .where(TimetableEntry.staff_id == staff_id, TimetableEntry.day_of_week == d.weekday(),
-                             TimetableEntry.is_archived.is_(False))).all()
+                             TimetableEntry.is_archived.is_(False), tt_in_year())).all()
     return sorted(rows, key=lambda r: r[1].start_time)
 
 
@@ -521,7 +522,7 @@ def month(year: int, month: int, db: Session = Depends(get_db), p: Principal = D
     checks = db.scalars(select(StaffCheckin).where(StaffCheckin.on_date >= start, StaffCheckin.on_date <= end,
                                                    StaffCheckin.is_archived.is_(False))).all()
     att = db.scalars(select(StaffAttendance).where(StaffAttendance.date >= start, StaffAttendance.date <= end)).all()
-    tt = db.scalars(select(TimetableEntry).where(TimetableEntry.is_archived.is_(False))).all()
+    tt = db.scalars(select(TimetableEntry).where(TimetableEntry.is_archived.is_(False), tt_in_year())).all()
     pers = {x.id: x for x in db.scalars(select(Period))}
     per_dow: dict[tuple[int, int], int] = {}
     for e in tt:

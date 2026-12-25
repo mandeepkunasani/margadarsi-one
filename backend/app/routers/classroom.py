@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.years import tt_in_year
 from ..db import get_db
 from ..deps import Principal, audit, class_teacher_section_ids, current, parent_student_ids, staff_for, student_for, to_dict
 from ..models import (Assessment, ClassSession, DisciplineRecord, ExamSchedule, FeeInvoice, Guardian, MeetingRequest, Period,
@@ -637,7 +638,7 @@ def _busy(db: Session, st: Staff, start: datetime, minutes: int) -> str:
     a, b = loc.time(), (loc + timedelta(minutes=minutes)).time()
     periods = {x.id: x for x in db.scalars(select(Period))}
     for e in db.scalars(select(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.day_of_week == d.weekday(),
-                                                     TimetableEntry.is_archived.is_(False))):
+                                                     TimetableEntry.is_archived.is_(False), tt_in_year())):
         per = periods.get(e.period_id)
         if per and a < per.end_time and per.start_time < b:
             return f"You have {_label(db, e.section_id)} in period {per.number} then. Pick a free period or a holiday."

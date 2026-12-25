@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from ..services.years import tt_in_year, tt_same_year_as
 from ..crud import crud_router
 from ..db import get_db
 from ..deps import Principal, audit, current, require, staff_for, to_dict
@@ -46,7 +47,7 @@ def _assign_save(db, p, obj: TeacherAssignment, data, is_new):
 def conflicts_for(db: Session, e: TimetableEntry) -> list[str]:
     out = []
     same_slot = and_(TimetableEntry.day_of_week == e.day_of_week, TimetableEntry.period_id == e.period_id,
-                     TimetableEntry.is_archived.is_(False), TimetableEntry.id != (e.id or 0))
+                     TimetableEntry.is_archived.is_(False), TimetableEntry.id != (e.id or 0), tt_same_year_as(e.section_id))
     t = db.scalar(select(TimetableEntry).where(same_slot, TimetableEntry.staff_id == e.staff_id))
     # Assembly is one common period for the whole school, so the same teacher
     # (the headmaster) may hold it for every section at once.
@@ -133,7 +134,7 @@ def current_structure(db: Session = Depends(get_db), p: Principal = Depends(curr
 
 
 @router.get("/timetable-grid", summary="Weekly timetable for a section or a teacher")
-def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool = False,
+def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool = False, year_id: int | None = None,
          db: Session = Depends(get_db), p: Principal = Depends(current)):
     if mine:
         st = staff_for(db, p)
@@ -146,7 +147,7 @@ def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool 
     if section_id:
         stmt = stmt.where(TimetableEntry.section_id == section_id)
     elif staff_id:
-        stmt = stmt.where(TimetableEntry.staff_id == staff_id)
+        stmt = stmt.where(TimetableEntry.staff_id == staff_id, tt_in_year(year_id))  # a teacher's week in one academic year
     else:
         raise HTTPException(422, "section_id, staff_id or mine is required")
     periods_ = db.scalars(select(Period).where(Period.is_archived.is_(False)).order_by(Period.number)).all()
@@ -173,7 +174,7 @@ def check(body: CheckIn, db: Session = Depends(get_db), p: Principal = Depends(r
 def workload(db: Session = Depends(get_db), p: Principal = Depends(require("academics:read", "staff:read"))):
     out = []
     for st in db.scalars(select(Staff).where(Staff.staff_type == "teaching", Staff.is_archived.is_(False))):
-        periods_ = db.scalars(select(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False))).all()
+        periods_ = db.scalars(select(TimetableEntry).where(TimetableEntry.staff_id == st.id, TimetableEntry.is_archived.is_(False), tt_in_year())).all()
         assigns = db.scalars(select(TeacherAssignment).where(TeacherAssignment.staff_id == st.id, TeacherAssignment.is_archived.is_(False))).all()
         out.append({"staff_id": st.id, "name": st.full_name, "periods_per_week": len(periods_),
                     "sections": len({a.section_id for a in assigns}), "subjects": len({a.subject_id for a in assigns if a.subject_id})})
