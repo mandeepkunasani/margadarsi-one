@@ -69,6 +69,13 @@ def init():
     except Exception as e:
         db.rollback()
         print("IIT tests / expenses / library fee setup skipped:", repr(e))
+    try:
+        from .services.setup_20261225c import run as setup_c
+        if (done := setup_c(db)):
+            print("One-time setup:", done)
+    except Exception as e:
+        db.rollback()
+        print("Class-wise online tests setup skipped:", repr(e))
     db.close()
     print("Database ready.")
 

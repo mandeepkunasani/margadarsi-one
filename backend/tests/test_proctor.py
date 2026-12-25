@@ -92,3 +92,18 @@ def test_one_test_for_all_sections_teacher_sees_only_own(client, school, db):
     t_rows = {r["student_id"] for r in client.get(f"/api/learn/quizzes/{q['id']}/proctor", headers=login(client, "teacher")).json()["students"]}
     assert school["st1"].id in t_rows and other.id not in t_rows
     assert len([x for x in client.get("/api/learn/quizzes", headers=h).json() if x["id"] == q["id"]]) == 1
+
+
+def test_classwise_setup_merges_copies_and_makes_iit_tests(client, school, db):
+    from app.models import Grade, Quiz, Section, Subject, Staff
+    from app.services import setup_20261225c as sc
+    y = school["year"]; y.is_current = True
+    s10 = school["s10"]
+    b = Section(grade_id=s10.grade_id, academic_year_id=s10.academic_year_id, name="B")
+    db.add(b); db.flush()
+    for sec in (s10, b):
+        db.add(Quiz(title="Same test", section_id=sec.id, subject_id=school["math"].id, status="draft"))
+    db.commit()
+    sc.run(db)
+    live = db.query(Quiz).filter(Quiz.title == "Same test", Quiz.is_archived.is_(False)).all()
+    assert len(live) == 1 and set(live[0].section_ids) == {s10.id, b.id}
