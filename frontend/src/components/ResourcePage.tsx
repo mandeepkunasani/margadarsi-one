@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { StudentPicker } from './StudentPicker'
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { api, download, fmtDate, inr, qs } from '../api'
 import { useAuth } from '../auth'
@@ -6,6 +7,7 @@ import { Badge, Empty, ErrorBox, Field, Modal, PageHeader, Pagination, Spinner, 
 
 export type FieldDef = {
   name: string; label: string
+  compact?: boolean  // a student field shown as a plain dropdown (filters)
   type?: 'text' | 'number' | 'date' | 'time' | 'textarea' | 'select' | 'bool' | 'ref' | 'refs' | 'json' | 'email' | 'tel' | 'checks' | 'password'
   options?: [string, string][]
   ref?: { url: string; label: (r: any) => string }
@@ -60,6 +62,8 @@ export function FieldInput({ f, value, onChange }: { f: FieldDef; value: any; on
         </select>
       )
     case 'ref':
+      // students: class and section, then search (2,000 names are too many for one dropdown)
+      if (f.ref?.url.startsWith('/api/students/records') && !f.compact) return <StudentPicker id={f.name} value={value} onChange={onChange} />
       return (
         <select {...common} className="input" value={value ?? ''} onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}>
           <option value="">— Select —</option>
