@@ -15,8 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import Principal, audit, current, guardian_for, parent_student_ids, require, student_for, to_dict
-from ..models import GatePass, GateToken, Guardian, MediaFile, Student, StudentGuardian, Visitor
+from ..deps import Principal, audit, class_teacher_section_ids, current, guardian_for, parent_student_ids, staff_for, student_for, to_dict
+from ..models import GatePass, GateToken, Guardian, MediaFile, Period, Student, StudentGuardian, TimetableEntry, Visitor
+from ..services.years import tt_in_year
 from ..services.notify import notify
 from .attendance import guardian_user_ids
 from .checkins import now_local
@@ -155,6 +156,38 @@ def cancel_pass(tid: int, db: Session = Depends(get_db), p: Principal = Depends(
     return {"ok": True}
 
 
+def _teacher_sections_now(db: Session, p: Principal) -> set[int]:
+    """Sections a teacher may let a child go from: the class they are class teacher of, and the class they are
+    teaching right now by the timetable (10 minutes either side of the period)."""
+    st = staff_for(db, p)
+    if not st:
+        return set()
+    secs = set(class_teacher_section_ids(db, p, st))
+    now = now_local()
+    if now.weekday() <= 5:
+        t = now.time()
+        lo = (datetime.combine(now.date(), t) + timedelta(minutes=10)).time()
+        hi = (datetime.combine(now.date(), t) - timedelta(minutes=10)).time()
+        rows = db.execute(select(TimetableEntry.section_id).join(Period, Period.id == TimetableEntry.period_id).where(
+            TimetableEntry.staff_id == st.id, TimetableEntry.day_of_week == now.weekday(), TimetableEntry.is_archived.is_(False),
+            tt_in_year(), Period.start_time <= lo, Period.end_time >= hi)).scalars()
+        secs |= set(rows)
+    return secs
+
+
+def _may_handle(db: Session, p: Principal, t: GateToken, write: bool) -> bool:
+    if p.can("gate:write" if write else "gate:read"):
+        return True
+    if t.kind != "pickup":
+        return False  # visitors come in at the gate
+    s = db.get(Student, t.student_id)
+    return bool(s and s.section_id in _teacher_sections_now(db, p))
+
+
+NOT_YOURS = ("Only the watchman, the office, this child's class teacher or the teacher taking this class right now "
+             "can let the child go.")
+
+
 def _find(db: Session, code: str) -> GateToken:
     code = (code or "").strip()
     if code.upper().startswith(PREFIX):
@@ -177,8 +210,12 @@ def _problems(t: GateToken, today: date) -> list[str]:
 
 
 @router.get("/scan", summary="Watchman: check a scanned pass")
-def scan(code: str, db: Session = Depends(get_db), p: Principal = Depends(require("gate:read"))):
+def scan(code: str, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not (p.can("gate:read") or staff_for(db, p)):
+        raise HTTPException(403, NOT_YOURS)
     t = _find(db, code)
+    if not _may_handle(db, p, t, write=False):
+        raise HTTPException(403, NOT_YOURS)
     s = db.get(Student, t.student_id)
     probs = _problems(t, now_local().date())
     if s is None or s.status != "active":
@@ -195,8 +232,12 @@ class AdmitIn(BaseModel):
 
 
 @router.post("/scan/admit", summary="Watchman: let the child go (or the visitor in) on a valid pass")
-def admit(body: AdmitIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("gate:write"))):
+def admit(body: AdmitIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not (p.can("gate:write") or staff_for(db, p)):
+        raise HTTPException(403, NOT_YOURS)
     t = _find(db, body.code)
+    if not _may_handle(db, p, t, write=True):
+        raise HTTPException(403, NOT_YOURS)
     now = now_local()
     probs = _problems(t, now.date())
     if probs:
@@ -239,7 +280,13 @@ def admit(body: AdmitIn, request: Request, db: Session = Depends(get_db), p: Pri
 
 
 @router.get("/today", summary="Passes scanned or waiting today")
-def today_list(on_date: date | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("gate:read"))):
+def today_list(on_date: date | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
     d = on_date or now_local().date()
-    return [_view(db, t) for t in db.scalars(select(GateToken).where(GateToken.valid_on == d, GateToken.is_archived.is_(False))
-                                              .order_by(GateToken.status, GateToken.id.desc()))]
+    stmt = select(GateToken).where(GateToken.valid_on == d, GateToken.is_archived.is_(False)).order_by(GateToken.status, GateToken.id.desc())
+    if not p.can("gate:read"):
+        st = staff_for(db, p)
+        if not st:
+            raise HTTPException(403, NOT_YOURS)
+        secs = set(class_teacher_section_ids(db, p, st)) | _teacher_sections_now(db, p)
+        stmt = stmt.where(GateToken.kind == "pickup", GateToken.student_id.in_(select(Student.id).where(Student.section_id.in_(secs or {0}))))
+    return [_view(db, t) for t in db.scalars(stmt)]

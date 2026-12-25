@@ -77,6 +77,8 @@ export function MyGatePasses() {
 
 export function GateScanner() {
   const toast = useToast()
+  const { can } = useAuth()
+  const gate = can('gate:write')
   const [res, setRes] = useState<any>(null)
   const [err, setErr] = useState('')
   const [photo, setPhoto] = useState<{ url: string; view_url: string } | null>(null)
@@ -104,7 +106,9 @@ export function GateScanner() {
   }
   return (
     <div className="space-y-4">
-      <PageHeader title="Gate scanner" subtitle="Scan the QR pass on the parent's or student's phone. Let the child go only when it says OK. Not a registered parent? Take their photo first." />
+      <PageHeader title="Gate scanner" subtitle={gate
+        ? "Scan the QR pass on the parent's or student's phone. Let the child go only when it says OK. Not a registered parent? Take their photo first."
+        : 'Parent at your classroom door with a QR pass? Scan it here. You can let a child go from your own class, or the class you are teaching right now. Not a registered parent? Take their photo first.'} />
       {scanning && <Card title="Scan a pass"><QrScanner onCode={check} /><p className="mt-2 text-xs text-slate-500">Hold the phone's QR code inside the box.</p></Card>}
       {err && <div className="card border-2 border-red-400 p-4"><div className="text-lg font-bold text-red-700">✗ {err}</div>
         <button className="btn-ghost mt-3" onClick={reset}>Scan again</button></div>}
@@ -139,7 +143,7 @@ export function GateScanner() {
           </div>
         </div>
       )}
-      <Card title="Today's passes">
+      <Card title={gate ? "Today's passes" : "Today's passes for your classes"}>
         {today_.isLoading ? <Spinner /> : !(today_.data || []).length ? <Empty title="No passes for today" /> :
           <ul className="divide-y text-sm">{today_.data!.map((t: any) => (
             <li key={t.id} className="flex items-center gap-3 py-2">

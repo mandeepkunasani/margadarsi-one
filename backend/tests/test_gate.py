@@ -69,3 +69,32 @@ def test_visitor_pass_writes_visitor_log(client, school, db):
     assert any(v["name"] == "Venkata" and v["to_meet"] == "Class teacher" for v in vis)
     mine = client.get("/api/gate/passes/mine", headers=par).json()
     assert mine["passes"] and mine["students"]
+
+
+def test_class_teacher_and_current_period_teacher_can_scan(client, school, db):
+    from datetime import datetime, timedelta
+    from app.models import Period, TimetableEntry
+    from app.routers.checkins import now_local
+    par = login(client, "9000000201")
+    t = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id}).json()
+    other = login(client, "teacher2")   # teaches another class, not now
+    assert client.get("/api/gate/scan", headers=other, params={"code": t["qr_text"]}).status_code == 403
+    assert client.post("/api/gate/scan/admit", headers=other, json={"code": t["qr_text"]}).status_code == 403
+    now = now_local()
+    if now.weekday() <= 5:  # teacher2 takes st1's class this period: now allowed
+        st, en = (datetime.combine(now.date(), now.time()) - timedelta(minutes=20)).time(), (datetime.combine(now.date(), now.time()) + timedelta(minutes=20)).time()
+        if st < en:
+            per = Period(number=91, start_time=st, end_time=en, is_break=False)
+            db.add(per)
+            db.flush()
+            db.add(TimetableEntry(section_id=school["st1"].section_id, day_of_week=now.weekday(), period_id=per.id,
+                                  subject_id=school["sci"].id, staff_id=school["teacher2"].id, room=""))
+            db.commit()
+            assert client.get("/api/gate/scan", headers=other, params={"code": t["qr_text"]}).status_code == 200
+    ct = login(client, "teacher")       # class teacher of st1's class
+    assert client.get("/api/gate/scan", headers=ct, params={"code": t["qr_text"]}).json()["ok"]
+    assert client.post("/api/gate/scan/admit", headers=ct, json={"code": t["qr_text"]}).status_code == 200
+    assert client.get("/api/gate/today", headers=ct).status_code == 200
+    # visitor passes stay with the gate
+    v = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "kind": "visit"}).json()
+    assert client.get("/api/gate/scan", headers=ct, params={"code": v["qr_text"]}).status_code == 403

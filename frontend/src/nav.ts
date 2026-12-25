@@ -142,6 +142,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/teacher/timetable', label: 'Timetable', icon: '🗓️' },
     { to: '/my-substitutions', label: 'My substitute classes', icon: '🔁' },
     { to: '/my-class', label: 'My class', icon: '🏫' },
+    { to: '/gate/scan', label: 'Gate pass scanner', icon: '📷' },
     { to: '/discipline', label: 'Discipline notes', icon: '📋' },
     { to: '/meeting-requests', label: 'Meeting requests', icon: '📨' },
     { to: '/sessions', label: 'Video sessions', icon: '🎥' },
