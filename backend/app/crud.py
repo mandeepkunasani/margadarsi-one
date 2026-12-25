@@ -95,12 +95,37 @@ def crud_router(model, prefix: str, module: str, *, search: list[str] = (), tag:
             stmt = scope(db, p, stmt)
         return stmt
 
+    def related_conds(like: str) -> list:
+        """Search also by the people a row belongs to: a student's name or admission number, a staff member's name or
+        employee ID, a parent's name or phone, a bus code — so a name typed in any search box finds their records."""
+        from .models import Guardian, Staff, Student, Subject, Vehicle
+        out = []
+        for col in ("student_id",):
+            if col in cols:
+                out.append(getattr(model, col).in_(select(Student.id).where(or_(
+                    func.lower(Student.first_name).like(like), func.lower(Student.last_name).like(like),
+                    func.lower(Student.admission_number).like(like), func.lower(Student.student_code).like(like)))))
+        for col in ("staff_id", "absent_staff_id", "substitute_staff_id", "driver_id", "attendant_id"):
+            if col in cols:
+                out.append(getattr(model, col).in_(select(Staff.id).where(or_(
+                    func.lower(Staff.first_name).like(like), func.lower(Staff.last_name).like(like), func.lower(Staff.employee_id).like(like)))))
+        if "guardian_id" in cols:
+            out.append(model.guardian_id.in_(select(Guardian.id).where(or_(func.lower(Guardian.full_name).like(like), Guardian.phone.like(like)))))
+        if "vehicle_id" in cols:
+            out.append(model.vehicle_id.in_(select(Vehicle.id).where(or_(func.lower(Vehicle.bus_code).like(like),
+                                                                           func.lower(Vehicle.registration_number).like(like)))))
+        if "subject_id" in cols:
+            out.append(model.subject_id.in_(select(Subject.id).where(func.lower(Subject.name).like(like))))
+        return out
+
     def apply_filters(stmt, request: Request, q: str | None):
-        if q and search:
+        if q and q.strip():
             # every word typed must match some field, so "Gopi Tummala" finds first name Gopi + last name Tummala
             for word in q.split()[:6]:
                 like = f"%{word.lower()}%"
-                stmt = stmt.where(or_(*[func.lower(getattr(model, f)).like(like) for f in search]))
+                conds = [func.lower(getattr(model, f)).like(like) for f in search] + related_conds(like)
+                if conds:
+                    stmt = stmt.where(or_(*conds))
         for key, val in request.query_params.items():
             if key == "academic_year_id" and val == "current" and key in cols:
                 from .models import AcademicYear

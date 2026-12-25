@@ -32,10 +32,17 @@ def user_row(db: Session, u: User) -> dict:
 def list_users(q: str | None = None, role: str | None = None, status: str | None = None, page: int = 1,
                page_size: int = Query(25, le=200), db: Session = Depends(get_db), p: Principal = Depends(require("users:read"))):
     stmt = select(User)
-    if q:
-        like = f"%{q.lower()}%"
-        stmt = stmt.where(or_(func.lower(User.full_name).like(like), func.lower(User.username).like(like),
-                              User.phone.like(like), func.lower(User.email).like(like)))
+    if q and q.strip():
+        from ..models import Guardian, Staff, Student
+        for word in q.split()[:6]:  # every word must match: "Gopi Tummala" finds Gopi + Tummala
+            like = f"%{word.lower()}%"
+            stmt = stmt.where(or_(func.lower(User.full_name).like(like), func.lower(User.username).like(like),
+                                  User.phone.like(like), func.lower(User.email).like(like),
+                                  User.id.in_(select(Staff.user_id).where(or_(func.lower(Staff.first_name).like(like), func.lower(Staff.last_name).like(like),
+                                                                              func.lower(Staff.employee_id).like(like), Staff.phone.like(like)))),
+                                  User.id.in_(select(Student.user_id).where(or_(func.lower(Student.first_name).like(like), func.lower(Student.last_name).like(like),
+                                                                                func.lower(Student.admission_number).like(like)))),
+                                  User.id.in_(select(Guardian.user_id).where(or_(func.lower(Guardian.full_name).like(like), Guardian.phone.like(like))))))
     if status:
         stmt = stmt.where(User.status == status)
     if role:
@@ -479,8 +486,8 @@ def _login_rows(db: Session, group: str | None = None, q: str | None = None) -> 
             if (u := users.get(s.user_id)):
                 out.append(row("Student", u, cls(s.section_id)))
     if q:
-        ql = q.lower()
-        out = [r for r in out if ql in r["name"].lower() or ql in r["username"].lower() or ql in (r["detail"] or "").lower()]
+        words = q.lower().split()
+        out = [r for r in out if all(w in f"{r['name']} {r['username']} {r.get('detail') or ''}".lower() for w in words)]
     return out
 
 

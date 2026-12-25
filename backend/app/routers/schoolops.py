@@ -450,8 +450,10 @@ def list_certs(q: str | None = None, kind: str | None = None, db: Session = Depe
     if kind:
         stmt = stmt.where(Certificate.kind == kind)
     if q:
-        ids = select(Student.id).where(func.concat(Student.first_name, " ", Student.last_name, " ", Student.admission_number).ilike(f"%{q}%"))
-        stmt = stmt.where((Certificate.student_id.in_(ids)) | (Certificate.serial_no.ilike(f"%{q}%")))
+        for w in q.split()[:6]:  # every word must match the name, admission number or certificate number
+            like = f"%{w}%"
+            ids = select(Student.id).where(Student.first_name.ilike(like) | Student.last_name.ilike(like) | Student.admission_number.ilike(like))
+            stmt = stmt.where((Certificate.student_id.in_(ids)) | (Certificate.serial_no.ilike(like)))
     return [_cert_out(db, c) for c in db.scalars(stmt)]
 
 
