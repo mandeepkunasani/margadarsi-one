@@ -128,3 +128,23 @@ def test_pro_collects_admission_fee_and_student_list_works(client, school, db):
     assert client.get(f"/api/fees/receipts/{r.json()['receipt_id']}/pdf", headers=h).status_code == 200
     mine = client.get("/api/admissions/my-students", headers=h).json()
     assert mine[0]["admission_fee"]["balance"] == 0
+
+
+def test_salary_hike_by_role_and_permissions(client, school, db):
+    from datetime import date as _d
+    from app.models import SalaryStructure
+    from app.services.fees import compute_payslip
+    t = school["teacher"]
+    db.add(SalaryStructure(staff_id=t.id, effective_from=_d(2020, 1, 1), basic=20000, allowances=[], deductions=[], is_active=True))
+    db.commit()
+    h = login(client, "admin")
+    lst = client.get("/api/hr/salary-by-role", headers=h).json()
+    me = next(r for r in lst["staff"] if r["staff_id"] == t.id)
+    assert lst["can_hike"] and me["role"] == "Teacher" and me["basic"] == 20000
+    assert client.post("/api/hr/salary-hike", headers=login(client, "accounts"), json={"staff_ids": [t.id], "percent": 10}).status_code == 403
+    r = client.post("/api/hr/salary-hike", headers=h, json={"staff_ids": [t.id], "percent": 10, "effective_from": "2031-01-01"}).json()
+    assert r["updated"] == 1 and r["rows"][0]["new"] == 22000
+    assert float(compute_payslip(db, db.get(type(t), t.id), 2030, 12, 26)["basic"]) == 20000
+    assert float(compute_payslip(db, db.get(type(t), t.id), 2031, 1, 26)["basic"]) == 22000
+    rows = client.get("/api/hr/salary-structures", headers=h).json()["items"]
+    assert any(x["role"] == "Teacher" for x in rows)

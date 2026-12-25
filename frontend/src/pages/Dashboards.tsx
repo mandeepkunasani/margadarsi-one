@@ -200,6 +200,7 @@ export function FinanceTrend() {
 
 const EDIT_LINKS: [RegExp, string, string][] = [
   [/^Salaries/, '/accounts/payroll', 'Payroll'],
+  [/^PRO admission incentives/, '/admissions/pro', 'PRO admissions'],
   [/^Fee refunds/, '/accounts/refunds', 'Refunds'],
   [/^Other income/, '/accounts/income', 'Other income'],
   [/fees/i, '/accounts/invoices', 'Invoices'],
@@ -250,6 +251,14 @@ export function FinanceSummary() {
         <Card title={`Money collected${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={inc} kind="income" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total collected</span><span className="tabular-nums">{inr(ti)}</span></div></Card>
         <Card title={`Money spent${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={exp} kind="expense" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total spent</span><span className="tabular-nums">{inr(te)}</span></div></Card>
       </div>
+      {d.admission_fee?.admissions > 0 && <Card title="Admission fee via PROs" actions={<Link className="text-xs text-brand-700 underline" to="/admissions/pro">By PRO</Link>}>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          <Stat label="New admissions" value={String(d.admission_fee.admissions)} icon="🎒" />
+          <Stat label="Admission fee collected" value={inr(d.admission_fee.collected)} icon="📥" />
+          <Stat label="To the school (management)" value={inr(d.admission_fee.to_school)} icon="🏫" tone="green" />
+          <Stat label="PROs' share (₹1,000 each)" value={inr(d.admission_fee.pro_share)} icon="🎁" />
+          <Stat label="Paid to PROs with salary" value={inr(d.admission_fee.paid_to_pros)} icon="📤" hint={d.admission_fee.still_to_pay_pros > 0 ? `${inr(d.admission_fee.still_to_pay_pros)} still to pay` : 'All paid'} />
+        </div></Card>}
       {d.discounts && <Card title="Discounts & concessions given" actions={<Link className="text-xs text-brand-700 underline" to="/accounts/concessions">See every discount</Link>}>
         <p className="mb-3 text-sm text-slate-500">Fees the school did not charge (staff children, scholarships, concessions, approved discount requests). Not counted in collected or spent.</p>
         <div className="mb-3 grid grid-cols-2 gap-3"><Stat label="Total discount given" value={inr(d.discounts.total)} icon="🎓" /><Stat label="Students with a discount" value={String(d.discounts.students)} icon="🎒" /></div>

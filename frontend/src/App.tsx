@@ -12,6 +12,7 @@ import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, LibraryFinesPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { ProctorWatchPage } from './pages/Proctor'
+import { SalaryHikePage } from './pages/SalaryHike'
 import { DeskDuesPage, FeeDesksPage, MyAdmittedStudentsPage, ProAdmissionsPage } from './pages/ProAdmissions'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments, DiscountRequests } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
@@ -175,6 +176,7 @@ export default function App() {
         <Route path="/accounts/income" element={<Allow perm="finance:read">{R('income')}</Allow>} />
         <Route path="/accounts/cashbook" element={<Allow perm="finance:read"><Cashbook /></Allow>} />
         <Route path="/accounts/payroll" element={<Allow perm="payroll:read"><Payroll /></Allow>} />
+        <Route path="/hr/salary-hike" element={<Allow roles={['super_admin', 'chairman', 'director', 'principal', 'hr', 'accountant']}><SalaryHikePage /></Allow>} />
         <Route path="/accounts/salary" element={<Allow perm="payroll:read">{R('salary')}</Allow>} />
 
         {/* Admissions */}

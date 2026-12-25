@@ -141,7 +141,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
   salary: {
     title: 'Salary structures', endpoint: '/api/hr/salary-structures', module: 'payroll',
     subtitle: 'Allowances/deductions are configurable: use {"name","amount"} or {"name","percent_of_basic"}. No statutory rate is hard-coded.',
-    columns: [{ key: 'staff_name', label: 'Staff' }, { key: 'effective_from', label: 'From', type: 'date' }, { key: 'basic', label: 'Basic', type: 'money' }, { key: 'is_active', label: 'Active', type: 'bool' }],
+    columns: [{ key: 'staff_name', label: 'Staff' }, { key: 'employee_id', label: 'Emp. ID' }, { key: 'role', label: 'Role' }, { key: 'designation', label: 'Designation' }, { key: 'effective_from', label: 'From', type: 'date' }, { key: 'basic', label: 'Basic', type: 'money' }, { key: 'is_active', label: 'Active', type: 'bool' }],
     fields: [f('staff_id', 'Staff', 'ref', { ref: refs.staff, required: true }), f('effective_from', 'Effective from', 'date', { required: true }), f('basic', 'Basic (₹/month)', 'number', { required: true }),
       f('allowances', 'Allowances', 'json', { default: [{ name: 'HRA', percent_of_basic: 10 }] }), f('deductions', 'Deductions', 'json', { default: [] }), f('is_active', 'Active', 'bool', { default: true })],
   },

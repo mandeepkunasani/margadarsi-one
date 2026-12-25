@@ -622,6 +622,12 @@ def _fee_head(name: str) -> str:
         return "Exam fees"
     if "application" in n:
         return "Application fees"
+    if "admission" in n:
+        return "Admission fees (via PROs)"
+    if "library" in n:
+        return "Library fees"
+    if "iit" in n:
+        return "IIT Foundation fees"
     return "School fees (term, tuition and other)"
 
 
@@ -749,8 +755,12 @@ def finance_summary(start: date | None = None, end: date | None = None, db: Sess
     for cat, d, amount in db.execute(select(OtherIncome.category, OtherIncome.date, OtherIncome.amount).where(OtherIncome.date.between(start, end), OtherIncome.is_archived.is_(False))).all():
         add(inc, f"Other income: {cat or 'General'}", d.strftime("%Y-%m"), amount)
     from ..services.fees import paid_salaries_by_month
+    incentives = _pro_incentives_by_month(db, start, end)
     for d, amount in paid_salaries_by_month(db, start, end):  # under the salary month, not the day it was paid
-        add(exp, "Salaries", d.strftime("%Y-%m"), amount)
+        k = d.strftime("%Y-%m")
+        add(exp, "Salaries", k, float(amount) - incentives.get(k, 0))
+    for k, v in incentives.items():
+        add(exp, "PRO admission incentives (paid with salary)", k, v)
     for cat, d, amount in db.execute(select(Expense.category, Expense.date, Expense.amount).where(Expense.date.between(start, end), Expense.is_archived.is_(False))).all():
         add(exp, cat or "Other", d.strftime("%Y-%m"), amount)
     for d, amount in db.execute(select(Refund.processed_on, Refund.amount).where(Refund.status == "paid", Refund.processed_on.between(start, end))).all():
@@ -769,7 +779,33 @@ def finance_summary(start: date | None = None, end: date | None = None, db: Sess
     ti, te = round(sum(x["total"] for x in income), 2), round(sum(x["total"] for x in spending), 2)
     return {"start": start.isoformat(), "end": end.isoformat(), "months": months, "income": income, "expenses": spending,
             "by_month": month_rows, "total_collected": ti, "total_spent": te, "surplus": round(ti - te, 2),
-            "discounts": _discounts_given(db, start, end)}
+            "discounts": _discounts_given(db, start, end), "admission_fee": _admission_fee_split(db, start, end, incentives)}
+
+
+def _pro_incentives_by_month(db: Session, start: date, end: date) -> dict[str, float]:
+    out: dict[str, float] = {}
+    k0, k1 = start.year * 100 + start.month, end.year * 100 + end.month
+    for y, m, allow in db.execute(select(PayrollRun.year, PayrollRun.month, PayrollItem.allowances).join(PayrollRun, PayrollRun.id == PayrollItem.run_id)
+                                  .where(PayrollItem.payment_status == "paid", PayrollItem.is_archived.is_(False),
+                                         (PayrollRun.year * 100 + PayrollRun.month).between(k0, k1))):
+        v = sum(float(a.get("amount") or 0) for a in (allow or []) if str(a.get("name", "")).startswith("Admission incentive"))
+        if v:
+            key = f"{y}-{m:02d}"
+            out[key] = round(out.get(key, 0) + v, 2)
+    return out
+
+
+def _admission_fee_split(db: Session, start: date, end: date, incentives: dict[str, float]) -> dict:
+    """Admission fee brought by the PROs: collected, the PROs' share (paid with salary) and what stays with the school."""
+    from ..services.admission_pro import FEE_TITLE, rates
+    fee, share = rates(db)
+    n, collected = db.execute(select(func.count(FeeInvoice.id), func.coalesce(func.sum(FeeInvoice.paid_amount), 0)).where(
+        FeeInvoice.title.like(f"{FEE_TITLE}%"), FeeInvoice.is_archived.is_(False), FeeInvoice.status != "cancelled",
+        FeeInvoice.issue_date.between(start, end))).one()
+    paid_out = round(sum(incentives.values()), 2)
+    due_to_pros = float(share) * int(n or 0)
+    return {"admissions": int(n or 0), "collected": float(collected), "pro_share": due_to_pros, "paid_to_pros": paid_out,
+            "to_school": round(float(collected) - due_to_pros, 2), "still_to_pay_pros": round(max(due_to_pros - paid_out, 0), 2)}
 
 
 KIND_LABEL = {"staff_child": "Staff children (free study)", "scholarship": "Scholarships", "concession": "Concessions",
@@ -834,9 +870,28 @@ staff_router = crud_router(Staff, "/api/hr/staff", "staff", search=["first_name"
                            exclude_write={"user_id"}, serializer=_staff_ser, before_save=_staff_save, default_sort="first_name", tag="hr")
 
 
+ROLE_NAMES = {"teacher": "Teacher", "principal": "Headmaster", "accountant": "Accounts Head", "accountant_assistant": "Accounts Assistant",
+              "admissions_pro": "Admissions PRO", "admissions": "Admissions", "hr": "HR", "librarian": "Library", "nurse": "Nurse",
+              "receptionist": "Receptionist", "watchman": "Watchman", "driver": "Driver", "attendant": "Bus attendant",
+              "transport_manager": "Transport Manager", "iit_admin": "IIT Admin", "support_staff": "Support staff"}
+
+
+def _staff_role(db, st: Staff | None) -> str:
+    if not st:
+        return ""
+    from ..models import Role, UserRoleAssignment
+    codes = list(db.scalars(select(Role.code).join(UserRoleAssignment, UserRoleAssignment.role_id == Role.id)
+                            .where(UserRoleAssignment.user_id == st.user_id))) if st.user_id else []
+    names = [ROLE_NAMES.get(c, c.replace("_", " ").title()) for c in codes if c not in ("parent", "student")]
+    if not names:
+        names = [{"teaching": "Teacher", "driver": "Driver", "attendant": "Bus attendant"}.get(st.staff_type, "Support staff")]
+    return ", ".join(dict.fromkeys(names))
+
+
 def _ss_ser(db, s):
     st = db.get(Staff, s.staff_id)
-    return {"staff_name": st.full_name if st else ""}
+    return {"staff_name": st.full_name if st else "", "employee_id": st.employee_id if st else "",
+            "designation": st.designation if st else "", "role": _staff_role(db, st)}
 
 
 salary_router = crud_router(SalaryStructure, "/api/hr/salary-structures", "payroll", serializer=_ss_ser, tag="hr")
@@ -1578,3 +1633,59 @@ def my_desk(db: Session = Depends(get_db), p: Principal = Depends(current)):
     from ..services.fee_desks import my_grades
     g = my_grades(db, p)
     return {"grade_ids": sorted(g) if g is not None else None}
+
+
+
+HIKE_ROLES = ("super_admin", "chairman", "director", "principal", "hr")
+
+
+@hr.get("/salary-by-role", summary="Every staff member's current basic salary, with their role and designation")
+def salary_by_role(on: date | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("payroll:read", "staff:read"))):
+    on = on or date.today()
+    out = []
+    for st in db.scalars(select(Staff).where(Staff.is_archived.is_(False), Staff.employment_status.in_(["active", "on_leave"])).order_by(Staff.employee_id)):
+        cur = db.scalar(select(SalaryStructure).where(SalaryStructure.staff_id == st.id, SalaryStructure.is_active.is_(True))
+                        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.id.desc()))
+        if not cur:
+            continue
+        nxt = cur if cur.effective_from > on else None
+        now_ss = db.scalar(select(SalaryStructure).where(SalaryStructure.staff_id == st.id, SalaryStructure.is_active.is_(True),
+                                                         SalaryStructure.effective_from <= on)
+                           .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.id.desc())) or cur
+        out.append({"staff_id": st.id, "employee_id": st.employee_id, "name": st.full_name, "designation": st.designation,
+                    "department": st.department, "role": _staff_role(db, st), "basic": float(now_ss.basic), "since": now_ss.effective_from.isoformat(),
+                    "next_basic": float(nxt.basic) if nxt else None, "next_from": nxt.effective_from.isoformat() if nxt else None})
+    return {"can_hike": p.has_role(*HIKE_ROLES), "staff": out}
+
+
+class HikeIn(BaseModel):
+    staff_ids: list[int] = Field(min_length=1, max_length=1000)
+    percent: float = Field(gt=0, le=100)
+    effective_from: date | None = None  # default: the 1st of next month (the next payroll)
+    note: str = Field(default="", max_length=200)
+
+
+@hr.post("/salary-hike", summary="Give a hike / increment in percent; it applies from the next payroll (HR, headmaster and administrators only)")
+def salary_hike(body: HikeIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if not p.has_role(*HIKE_ROLES):
+        raise HTTPException(403, "Only HR, the headmaster, the administrator, the chairman and directors can give a hike")
+    t = date.today()
+    eff = body.effective_from or date(t.year + (t.month == 12), t.month % 12 + 1, 1)
+    done = []
+    for sid in dict.fromkeys(body.staff_ids):
+        cur = db.scalar(select(SalaryStructure).where(SalaryStructure.staff_id == sid, SalaryStructure.is_active.is_(True),
+                                                      SalaryStructure.effective_from <= eff)
+                        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.id.desc()))
+        if not cur:
+            continue
+        for later in db.scalars(select(SalaryStructure).where(SalaryStructure.staff_id == sid, SalaryStructure.is_active.is_(True),
+                                                              SalaryStructure.effective_from >= eff)):
+            later.is_active = False  # an earlier planned change for the same date is replaced by this one
+        new_basic = (money(cur.basic) * (Decimal("1") + Decimal(str(body.percent)) / 100)).quantize(Decimal("1"))
+        db.add(SalaryStructure(staff_id=sid, effective_from=eff, basic=new_basic, allowances=cur.allowances or [],
+                               deductions=cur.deductions or [], is_active=True))
+        done.append({"staff_id": sid, "old": float(cur.basic), "new": float(new_basic)})
+    audit(db, p, "salary_hike", "salary_structures", None, after={"percent": body.percent, "from": eff.isoformat(), "staff": len(done), "note": body.note},
+          request=request)
+    db.commit()
+    return {"effective_from": eff.isoformat(), "updated": len(done), "rows": done}
