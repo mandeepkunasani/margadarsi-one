@@ -36,7 +36,7 @@ export function SalaryHikePage() {
   const can = q.data.can_hike
   return <div className="space-y-4">
     <PageHeader title="Salaries by role & hikes" subtitle={can ? 'Pick a role or people, enter the hike in percent and the month it starts. The new basic is used from that payroll on; earlier months keep the old pay.' : 'Only HR, the headmaster, the administrator, the chairman and directors can give a hike.'} />
-    <div className="grid gap-3 md:grid-cols-4">{roles.slice(0, 8).map(([r, v]) => (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">{roles.map(([r, v]) => (
       <button key={r} onClick={() => setRole(role === r ? '' : r)} className={`card p-3 text-left ${role === r ? 'ring-2 ring-brand-500' : ''}`}>
         <div className="text-xs text-slate-500">{r}</div><div className="font-semibold">{v.n} staff</div><div className="text-sm text-slate-600">{inr(v.total)} a month</div></button>))}</div>
     <div className="card grid gap-2 p-3 md:grid-cols-3">

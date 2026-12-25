@@ -983,7 +983,7 @@ def apply(body: EnquiryIn, request: Request, db: Session = Depends(get_db)):
     # Lands in Admissions > Applications; the office and headmaster get a portal notification.
     from ..services.gps import staff_with_roles
     from ..services.notify import notify as _notify
-    _notify(db, staff_with_roles(db, ["super_admin", "admissions", "receptionist", "principal"]),
+    _notify(db, staff_with_roles(db, ["super_admin", "receptionist", "principal"]),
             f"New admission {body.kind}: {body.student_name[:60]}", f"Parent {body.guardian_name[:60]}, {body.guardian_phone}. {a.application_no}",
             "admissions", link="/admissions/applications", channels=())
     db.commit()

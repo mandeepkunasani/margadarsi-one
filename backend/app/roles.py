@@ -26,9 +26,6 @@ ROLES: dict[str, dict] = {
         "reports:read", "reports:export", "staff_attendance:read"]},
     "accountant_assistant": {"name": "Accountant Assistant", "permissions": [
         "fees:read", "fees:write", "students:read", "academics:read", "reports:read"]},
-    "admissions": {"name": "Admissions Administrator", "permissions": [
-        "admissions:*", "students:read", "students:write", "guardians:*", "academics:read", "fees:read",
-        "fees:write", "reports:read", "certificates:*"]},
     "admissions_pro": {"name": "Admissions PRO", "permissions": ["notices:read", "events:read", "messages:write"]},
     "teacher": {"name": "Teacher", "permissions": ["notices:read", "events:read", "messages:write"]},
     "student": {"name": "Student", "permissions": []},

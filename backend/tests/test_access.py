@@ -78,7 +78,7 @@ def test_role_endpoints_closed_to_wrong_roles(client, school):
         "transport": {"/api/transport/live": 200, "/api/fees/dues": 403, "/api/exams/assessments": 403},
         "director": {"/api/transport/live": 200, "/api/fees/dues": 200, "/api/dashboard/director": 200, "/api/admin/users": 200},
         "librarian": {"/api/library/books": 200, "/api/fees/dues": 403},
-        "admissions": {"/api/admissions/applications": 200, "/api/hr/staff": 403},
+        "admissions": {"/api/admissions/applications": 200, "/api/fees/dues": 403},
     }
     for user, urls in matrix.items():
         h = login(client, user)

@@ -15,7 +15,7 @@ const ROLE_LABELS: Record<string, string> = {
   admissions: 'Admissions', teacher: 'Teacher', student: 'Student', parent: 'Parent', transport_manager: 'Transport Manager', driver: 'Driver', attendant: 'Bus attendant',
   librarian: 'Librarian', hr: 'HR', receptionist: 'Receptionist', nurse: 'School nurse', iit_admin: 'IIT Foundation Admin', admissions_pro: 'Admissions PRO', watchman: 'Watchman / Security', support_staff: 'Support staff' }
 const ROLE_CHOICES = Object.entries(ROLE_LABELS) as [string, string][]
-const ROLE_OPTS = ['super_admin', 'chairman', 'director', 'principal', 'accountant', 'accountant_assistant', 'admissions', 'teacher', 'student', 'parent', 'transport_manager', 'driver', 'attendant', 'librarian', 'hr', 'receptionist', 'nurse', 'iit_admin', 'admissions_pro', 'watchman', 'support_staff']
+const ROLE_OPTS = ['super_admin', 'chairman', 'director', 'principal', 'accountant', 'accountant_assistant', 'teacher', 'student', 'parent', 'transport_manager', 'driver', 'attendant', 'librarian', 'hr', 'receptionist', 'nurse', 'iit_admin', 'admissions_pro', 'watchman', 'support_staff']
 
 export function Users() {
   const [f, setF] = useState<any>({ page: 1 })

@@ -357,7 +357,7 @@ def staff_role_code(st: Staff) -> str:
     if d.startswith("pro") or " pro" in d or d.endswith("pro"):
         return "admissions_pro"
     if "admission" in d:
-        return "admissions"
+        return "receptionist"  # enquiries and applications are handled at the front office; PROs have their own role
     if "nurse" in d:
         return "nurse"
     if "reception" in d or "front office" in d:

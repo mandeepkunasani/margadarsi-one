@@ -755,12 +755,9 @@ def finance_summary(start: date | None = None, end: date | None = None, db: Sess
     for cat, d, amount in db.execute(select(OtherIncome.category, OtherIncome.date, OtherIncome.amount).where(OtherIncome.date.between(start, end), OtherIncome.is_archived.is_(False))).all():
         add(inc, f"Other income: {cat or 'General'}", d.strftime("%Y-%m"), amount)
     from ..services.fees import paid_salaries_by_month
-    incentives = _pro_incentives_by_month(db, start, end)
+    incentives = _pro_incentives_by_month(db, start, end)  # the PROs' Rs. 1,000 per admission is part of their salary
     for d, amount in paid_salaries_by_month(db, start, end):  # under the salary month, not the day it was paid
-        k = d.strftime("%Y-%m")
-        add(exp, "Salaries", k, float(amount) - incentives.get(k, 0))
-    for k, v in incentives.items():
-        add(exp, "PRO admission incentives (paid with salary)", k, v)
+        add(exp, "Salaries", d.strftime("%Y-%m"), amount)
     for cat, d, amount in db.execute(select(Expense.category, Expense.date, Expense.amount).where(Expense.date.between(start, end), Expense.is_archived.is_(False))).all():
         add(exp, cat or "Other", d.strftime("%Y-%m"), amount)
     for d, amount in db.execute(select(Refund.processed_on, Refund.amount).where(Refund.status == "paid", Refund.processed_on.between(start, end))).all():

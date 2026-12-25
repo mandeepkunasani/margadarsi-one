@@ -140,7 +140,7 @@ def school(db):
         db.add(FeeStructure(academic_year_id=y.id, grade_id=g.id, category_id=cats["TRANSPORT"].id, amount=Decimal("6000")))
     db.commit()
     for name, role in [("admin", "super_admin"), ("director", "director"), ("principal", "principal"), ("accounts", "accountant"),
-                       ("admissions", "admissions"), ("transport", "transport_manager"), ("librarian", "librarian"), ("hr", "hr"),
+                       ("admissions", "receptionist"), ("transport", "transport_manager"), ("librarian", "librarian"), ("hr", "hr"),
                        ("itadmin", "iit_admin")]:
         make_user(db, name, role)
     make_user(db, "student1", "student")

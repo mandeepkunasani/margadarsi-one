@@ -257,7 +257,7 @@ export function FinanceSummary() {
           <Stat label="Admission fee collected" value={inr(d.admission_fee.collected)} icon="📥" />
           <Stat label="To the school (management)" value={inr(d.admission_fee.to_school)} icon="🏫" tone="green" />
           <Stat label="PROs' share (₹1,000 each)" value={inr(d.admission_fee.pro_share)} icon="🎁" />
-          <Stat label="Paid to PROs with salary" value={inr(d.admission_fee.paid_to_pros)} icon="📤" hint={d.admission_fee.still_to_pay_pros > 0 ? `${inr(d.admission_fee.still_to_pay_pros)} still to pay` : 'All paid'} />
+          <Stat label="Paid to PROs (inside Salaries)" value={inr(d.admission_fee.paid_to_pros)} icon="📤" hint={d.admission_fee.still_to_pay_pros > 0 ? `${inr(d.admission_fee.still_to_pay_pros)} still to pay` : 'All paid'} />
         </div></Card>}
       {d.discounts && <Card title="Discounts & concessions given" actions={<Link className="text-xs text-brand-700 underline" to="/accounts/concessions">See every discount</Link>}>
         <p className="mb-3 text-sm text-slate-500">Fees the school did not charge (staff children, scholarships, concessions, approved discount requests). Not counted in collected or spent.</p>
