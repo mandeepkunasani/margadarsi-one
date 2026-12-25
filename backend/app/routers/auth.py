@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 HOME = {  # landing dashboard per role (first matching role wins)
     "super_admin": "/admin", "chairman": "/director", "director": "/director", "principal": "/principal", "accountant": "/accounts",
     "accountant_assistant": "/accounts/desks", "admissions": "/admissions", "transport_manager": "/transport",
-    "hr": "/hr", "librarian": "/library", "it_admin": "/admin", "receptionist": "/admissions", "nurse": "/nurse", "watchman": "/gate/scan", "iit_admin": "/iit-foundation", "admissions_pro": "/admissions/pro",
+    "hr": "/hr", "librarian": "/library", "receptionist": "/admissions", "nurse": "/nurse", "watchman": "/gate/scan", "iit_admin": "/iit-foundation", "admissions_pro": "/admissions/pro",
     "teacher": "/teacher", "driver": "/driver", "attendant": "/attendant", "parent": "/parent", "student": "/student",
     "support_staff": "/notices",
 }

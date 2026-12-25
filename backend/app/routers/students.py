@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..crud import crud_router
 from ..db import get_db
 from ..deps import Principal, assert_student_access, audit, current, require, staff_for, to_dict
-from ..models import (AcademicYear, AdmissionApplication, Grade, Guardian, SchoolProfile, Section, Student,
+from ..models import (AcademicYear, AdmissionApplication, Grade, Guardian, SchoolProfile, Section, Staff, Student,
                       StudentDocument, StudentGuardian, StudentHistory)
 from ..services.infra import next_number, save_upload, sign_key
 from ..services.pdf import admission_form_pdf, id_card_pdf
@@ -503,7 +503,7 @@ def pro_summary(year_id: int | None = None, db: Session = Depends(get_db), p: Pr
 
 @admissions_router.get("/my-students", summary="Admissions PRO: the students I admitted, their parents and their current class teacher")
 def my_students(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
-    from ..services.admission_pro import is_pro
+    from ..services.admission_pro import fee_status, is_pro
     me = staff_for(db, p)
     if not me or not is_pro(me):
         raise HTTPException(403, "Only admissions PROs have this list")
@@ -521,5 +521,43 @@ def my_students(year_id: int | None = None, db: Session = Depends(get_db), p: Pr
         out.append({"id": s.id, "name": s.full_name, "admission_number": s.admission_number, "admission_date": s.admission_date.isoformat() if s.admission_date else "",
                     "class": sec.label if sec else "", "status": s.status, "village": s.village,
                     "class_teacher": ct.full_name if ct else "", "class_teacher_phone": ct.phone if ct else "",
-                    "parents": [{"name": g.full_name, "relation": rel, "phone": g.phone} for g, rel in gs]})
+                    "parents": [{"name": g.full_name, "relation": rel, "phone": g.phone} for g, rel in gs],
+                    "admission_fee": fee_status(db, s)})
     return out
+
+
+class AdmFeeIn(BaseModel):
+    method: str = Field(default="cash", pattern="^(cash|upi|bank_transfer|cheque|card)$")
+    reference: str = Field(default="", max_length=60)
+
+
+@admissions_router.post("/admission-fee/{student_id}/collect", summary="Admissions PRO collects the Rs. 2,000 admission fee of a student they admitted")
+def collect_admission_fee(student_id: int, body: AdmFeeIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from decimal import Decimal
+    from ..models import Payment
+    from ..services.admission_pro import add_admission_fee, fee_status, is_pro
+    from ..services.fees import complete_payment
+    s = db.get(Student, student_id) or _404()
+    me = staff_for(db, p)
+    if not ((me and is_pro(me) and s.admitted_by_staff_id == me.id) or p.can("fees:write")):
+        raise HTTPException(403, "Only the PRO who admitted this student, or the accounts office, collects this fee")
+    if body.method != "cash" and len(body.reference.strip()) < 4:
+        raise HTTPException(422, "Enter the UPI / bank reference")
+    st = fee_status(db, s)
+    if not st:
+        inv = add_admission_fee(db, s, s.academic_year_id)
+        if not inv:
+            raise HTTPException(409, "The admission fee applies only to students who joined this academic year")
+        st = fee_status(db, s)
+    if st["balance"] <= 0:
+        raise HTTPException(409, "The admission fee is already paid")
+    pro = db.get(Staff, s.admitted_by_staff_id) if s.admitted_by_staff_id else None
+    pay = Payment(student_id=s.id, amount=Decimal(str(st["balance"])), method=body.method, reference=body.reference.strip(), status="pending",
+                  paid_on=date.today(), collected_by=(pro.user_id if pro and pro.user_id else p.id), invoice_ids=[st["invoice_id"]],
+                  reconciled=body.method == "cash", notes=f"{st['title']} collected at the office")
+    db.add(pay)
+    db.flush()
+    r = complete_payment(db, pay, [st["invoice_id"]])
+    audit(db, p, "collect", "admission_fee", s.id, after={"receipt": r.receipt_no, "amount": st["balance"]}, request=request)
+    db.commit()
+    return {"receipt_id": r.id, "receipt_no": r.receipt_no, "amount": st["balance"]}

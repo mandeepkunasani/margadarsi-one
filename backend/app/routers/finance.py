@@ -231,10 +231,17 @@ class OfflinePaymentIn(BaseModel):
     notes: str = ""
 
 
-def _counted_under(db, p, student_id: int) -> int:
+def _counted_under(db, p, student_id: int, invoice_ids: list[int] | None = None) -> int:
     from ..services.fee_desks import collector_for
     _desk_check(db, p, student_id)
-    return collector_for(db, p, db.get(Student, student_id))
+    s = db.get(Student, student_id)
+    if invoice_ids and s and s.admitted_by_staff_id:  # the admission fee is always the admitting PRO's collection
+        from ..services.admission_pro import FEE_TITLE
+        titles = list(db.scalars(select(FeeInvoice.title).where(FeeInvoice.id.in_(invoice_ids))))
+        pro = db.get(Staff, s.admitted_by_staff_id)
+        if titles and all(t.startswith(FEE_TITLE) for t in titles) and pro and pro.user_id:
+            return pro.user_id
+    return collector_for(db, p, s)
 
 
 @router.post("/payments/record", summary="Record a counter payment (cash/UPI/bank/card/cheque) → allocation + receipt")
@@ -245,7 +252,7 @@ def record_payment(body: OfflinePaymentIn, request: Request, db: Session = Depen
     if body.paid_on and body.paid_on > date.today():
         raise HTTPException(422, "Payment date cannot be in the future")
     pay = Payment(student_id=s.id, amount=money(body.amount), method=body.method, reference=body.reference.strip(),
-                  paid_on=body.paid_on or date.today(), collected_by=_counted_under(db, p, body.student_id), notes=body.notes,
+                  paid_on=body.paid_on or date.today(), collected_by=_counted_under(db, p, body.student_id, body.invoice_ids), notes=body.notes,
                   reconciled=body.method == "cash")
     db.add(pay)
     db.flush()
@@ -344,7 +351,11 @@ def reconcile(pid: int, request: Request, db: Session = Depends(get_db), p: Prin
 def receipt(rid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
     r = db.get(Receipt, rid) or _404()
     if not p.can("fees:read"):
-        assert_student_access(db, p, r.student_id)
+        from ..services.admission_pro import is_pro
+        me = staff_for(db, p)
+        st_ = db.get(Student, r.student_id)
+        if not (me and is_pro(me) and st_ and st_.admitted_by_staff_id == me.id):  # a PRO may print receipts of their own admissions
+            assert_student_access(db, p, r.student_id)
     pay, s = db.get(Payment, r.payment_id), db.get(Student, r.student_id)
     allocs = [(db.get(FeeInvoice, a.invoice_id).invoice_no + " — " + db.get(FeeInvoice, a.invoice_id).title, float(a.amount))
               for a in db.scalars(select(FeeAllocation).where(FeeAllocation.payment_id == pay.id))]

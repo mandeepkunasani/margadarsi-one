@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useDeskStructure } from '../components/useDesk'
-import { api, inr, qs } from '../api'
+import { api, download, inr, qs } from '../api'
 import { useAuth } from '../auth'
 import { YearPicker, useYear } from '../components/YearPicker'
-import { Card, Empty, ErrorBox, PageHeader, SimpleTable, Spinner, Stat, useToast } from '../components/ui'
+import { Card, Empty, ErrorBox, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, useToast } from '../components/ui'
 
 /** Admissions brought by each PRO: count, the Rs. 2,000 admission fee collected, the PRO's Rs. 1,000 share and the management's. */
 export function ProAdmissionsPage() {
@@ -121,6 +121,13 @@ export function MyAdmittedStudentsPage() {
   const [q, setQ] = useState('')
   const r = useQuery({ queryKey: ['my-admitted', y.year], queryFn: () => api.get<any[]>('/api/admissions/my-students' + qs({ year_id: y.year || undefined })) })
   const rows = (r.data || []).filter((s: any) => !q || `${s.name} ${s.admission_number} ${s.class} ${s.village}`.toLowerCase().includes(q.toLowerCase()))
+  const toast = useToast()
+  const [col, setCol] = useState<any>(null)
+  const [m, setM] = useState({ method: 'cash', reference: '' })
+  const collect = async () => {
+    try { const out = await api.post<any>(`/api/admissions/admission-fee/${col.id}/collect`, m); toast('success', `Admission fee collected. Receipt ${out.receipt_no}.`); setCol(null); setM({ method: 'cash', reference: '' }); r.refetch() }
+    catch (e: any) { toast('error', e.message) }
+  }
   return <div>
     <PageHeader title="My students" actions={<YearPicker y={y} />} subtitle="Students you admitted, their parents and their class teacher. When a student is promoted, the new class and class teacher show here." />
     <div className="card mb-3 p-3"><input className="input" placeholder="Search name, admission no, class or village…" value={q} onChange={e => setQ(e.target.value)} /></div>
@@ -128,8 +135,19 @@ export function MyAdmittedStudentsPage() {
       {r.isLoading ? <Spinner /> : r.error ? <ErrorBox error={r.error} /> : <SimpleTable rows={rows} empty="No admissions yet" columns={[
         { key: 'name', label: 'Student', render: s => <span><b>{s.name}</b><div className="text-xs text-slate-500">{s.admission_number} · joined {s.admission_date}</div></span> },
         { key: 'class', label: 'Class now' }, { key: 'village', label: 'Village' },
+        { key: 'fee', label: 'Admission fee', render: s => !s.admission_fee ? <span className="text-xs text-slate-400">Not applicable</span>
+          : s.admission_fee.balance <= 0 ? <span className="text-xs"><b className="text-emerald-700">Paid {inr(s.admission_fee.amount)}</b>{s.admission_fee.receipt_id && <div><button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${s.admission_fee.receipt_id}/pdf`, undefined, true)}>{s.admission_fee.receipt_no} ⬇</button></div>}</span>
+          : <button className="btn-primary btn-sm" onClick={() => setCol(s)}>Collect {inr(s.admission_fee.balance)}</button> },
         { key: 'parents', label: 'Parents', render: s => <span className="text-xs">{s.parents.map((g: any) => <div key={g.phone + g.name}>{g.name} ({g.relation}) · <a className="text-brand-600" href={`tel:${g.phone}`}>{g.phone}</a></div>)}</span> },
         { key: 'class_teacher', label: 'Class teacher', render: s => <span className="text-xs">{s.class_teacher || '–'}{s.class_teacher_phone ? <div><a className="text-brand-600" href={`tel:${s.class_teacher_phone}`}>{s.class_teacher_phone}</a></div> : null}</span> }]} />}
     </Card>
+    <Modal open={!!col} title={col ? `Admission fee — ${col.name}` : ''} onClose={() => setCol(null)}>
+      {col && <div className="space-y-3">
+        <p className="text-sm text-slate-600">Collect <b>{inr(col.admission_fee.balance)}</b>: ₹1,000 is your incentive (paid with your salary) and ₹1,000 goes to the management. The receipt goes to the parent's portal.</p>
+        <Field label="Paid by"><select className="input" value={m.method} onChange={e => setM({ ...m, method: e.target.value })}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option></select></Field>
+        {m.method !== 'cash' && <Field label="UPI / bank reference"><input className="input" value={m.reference} onChange={e => setM({ ...m, reference: e.target.value })} /></Field>}
+        <div className="flex justify-end"><button className="btn-primary" onClick={collect}>Collect & issue receipt</button></div>
+      </div>}
+    </Modal>
   </div>
 }

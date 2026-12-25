@@ -1,6 +1,6 @@
 """Admissions PROs: who brought each new admission, the Rs. 2,000 admission fee (Rs. 1,000 to the PRO, Rs. 1,000 to the
 management), and the PRO's admission incentive on the payslip."""
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -40,6 +40,9 @@ def add_admission_fee(db: Session, s: Student, year_id: int | None = None) -> Fe
     y = db.get(AcademicYear, year_id) if year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
     if not y:
         return None
+    joined = s.admission_date or date.today()
+    if not (y.start_date - timedelta(days=60) <= joined <= y.end_date):
+        return None  # only students who join in that year pay the admission fee
     title = f"{FEE_TITLE} {y.name.replace('-20', '-')}" if len(y.name) == 9 else f"{FEE_TITLE} {y.name}"
     if db.scalar(select(FeeInvoice.id).where(FeeInvoice.student_id == s.id, FeeInvoice.title == title, FeeInvoice.status != "cancelled")):
         return None
@@ -91,3 +94,15 @@ def _by_class(studs) -> list[dict]:
     from collections import Counter
     c = Counter((s.section.grade.name if s.section and getattr(s.section, "grade", None) else (s.section.label if s.section else "-")) for s in studs)
     return [{"class": k, "count": v} for k, v in c.items()]
+
+
+def fee_status(db: Session, s: Student) -> dict | None:
+    from ..models import FeeAllocation, Receipt
+    inv = db.scalar(select(FeeInvoice).where(FeeInvoice.student_id == s.id, FeeInvoice.title.like(f"{FEE_TITLE}%"),
+                                             FeeInvoice.status != "cancelled").order_by(FeeInvoice.id.desc()))
+    if not inv:
+        return None
+    rc = db.scalar(select(Receipt).join(FeeAllocation, FeeAllocation.payment_id == Receipt.payment_id).where(FeeAllocation.invoice_id == inv.id)
+                   .order_by(Receipt.id.desc()))
+    return {"invoice_id": inv.id, "title": inv.title, "amount": float(inv.net_amount), "balance": float(inv.balance), "status": inv.status,
+            "receipt_id": rc.id if rc else None, "receipt_no": rc.receipt_no if rc else ""}

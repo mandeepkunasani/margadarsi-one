@@ -39,7 +39,8 @@ ROLES: dict[str, dict] = {
     "attendant": {"name": "Transport Attendant", "permissions": []},
     "librarian": {"name": "Librarian", "permissions": ["library:*", "students:read", "staff:read"]},
     "hr": {"name": "HR Administrator", "permissions": [
-        "staff:*", "staff_attendance:*", "leave:*", "payroll:*", "academics:read", "reports:read"]},
+        "staff:*", "staff_attendance:*", "staff_checkin:approve", "attendance:read", "timetable:read", "leave:*", "payroll:*",
+        "academics:read", "reports:read"]},
     "receptionist": {"name": "Receptionist", "permissions": [
         "admissions:read", "admissions:write", "students:read", "guardians:read", "staff:read", "academics:read", "notices:read",
         "events:read", "gate:*", "certificates:read", "certificates:write", "messages:write"]},
@@ -49,9 +50,8 @@ ROLES: dict[str, dict] = {
     "iit_admin": {"name": "IIT Foundation Administrator", "permissions": [
         "academics:read", "students:read", "guardians:read", "staff:read", "attendance:read", "timetable:read", "exams:read",
         "exams:write", "homework:read", "fees:read", "reports:read", "notices:read", "notices:write", "events:read", "messages:write"]},
-    "it_admin": {"name": "IT Administrator", "permissions": ["users:*", "roles:read", "settings:*", "audit:read"]},
 }
 
 # Which roles may be obtained via self-registration (always requiring verification/approval)
 SELF_REGISTER_ROLES = {"parent", "student", "teacher", "staff", "driver", "attendant"}
-PRIVILEGED_ROLES = {"super_admin", "chairman", "director", "principal", "accountant", "it_admin", "hr"}
+PRIVILEGED_ROLES = {"super_admin", "chairman", "director", "principal", "accountant", "iit_admin", "hr"}

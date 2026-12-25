@@ -263,6 +263,7 @@ export const NAV: Record<string, NavItem[]> = {
   ],
   hr: [
     { to: '/hr/staff', label: 'Staff directory', icon: '🧑‍🏫' }, { to: '/hr/import', label: 'Import staff', icon: '⬆️' }, { to: '/hr/attendance', label: 'Staff day register', icon: '✔️' },
+    { to: '/staff-attendance', label: 'Staff attendance (live)', icon: '🕘' }, { to: '/attendance/overview', label: 'Period attendance', icon: '📋' },
     { to: '/hr/attendance-records', label: 'Attendance records', icon: '🗂️' }, { to: '/leave', label: 'Leave', icon: '🏖️' },
     { to: '/accounts/salary', label: 'Salary structures', icon: '📑' }, { to: '/accounts/payroll', label: 'Payroll', icon: '🧮' }, ...COMMON_END,
   ],
@@ -278,10 +279,6 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/office/exam-papers', label: 'Hall tickets & seating', icon: '🎫' }, { to: '/tests', label: 'Online tests', icon: '🧪' },
     { to: '/insights', label: 'Results insights', icon: '📈' }, { to: '/notices/manage', label: 'Notices', icon: '📢' },
     { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/messages', label: 'Messages', icon: '💬' }],
-  it_admin: [
-    { to: '/admin/users', label: 'Users', icon: '👥' }, { to: '/admin/pending', label: 'Approvals', icon: '✅' }, { to: '/admin/settings', label: 'Settings', icon: '⚙️' },
-    { to: '/admin/integrations', label: 'Integrations', icon: '🔌' }, { to: '/admin/audit', label: 'Audit & logins', icon: '🧾' },
-  ],
   watchman: [{ to: '/gate/scan', label: 'Gate scanner', icon: '📷' }, { to: '/office/gate', label: 'Early pickups & visitors', icon: '🚪' }, { to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],
   support_staff: [{ to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],
   accountant_assistant: [

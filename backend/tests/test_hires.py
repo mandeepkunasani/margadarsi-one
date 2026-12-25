@@ -100,3 +100,31 @@ def test_desk_dues_and_reminders(client, school, db):
     before = db.query(Notification).count()
     r = client.post("/api/fees/desk-remind", headers=h, json={"student_ids": [st1.id], "to": "both"}).json()
     assert r["parents_reminded"] == 1 and db.query(Notification).count() > before
+
+
+def test_pro_collects_admission_fee_and_student_list_works(client, school, db):
+    from app.models import Payment, Staff, Student, User
+    from app.services import hires_2027
+    from app.security import hash_password
+    from tests.conftest import PW
+    y = school["year"]; y.is_current = True
+    st1 = db.get(Student, school["st1"].id); st1.admission_date = y.start_date
+    db.commit()
+    hires_2027.run(db)
+    db.refresh(st1)
+    # admin student list with PRO-admitted students loads (and shows who admitted)
+    lst = client.get("/api/students/records?page_size=50", headers=login(client, "admin"))
+    assert lst.status_code == 200 and any(r["admitted_by_name"] for r in lst.json()["items"])
+    # undo the seeded payment so the PRO can collect it
+    from app.models import FeeInvoice
+    inv = db.query(FeeInvoice).filter(FeeInvoice.student_id == st1.id, FeeInvoice.title.like("Admission fee%")).one()
+    inv.paid_amount = 0; inv.status = "unpaid"
+    pro = db.get(Staff, st1.admitted_by_staff_id); u = db.get(User, pro.user_id); u.password_hash = hash_password(PW); u.notification_prefs = {}
+    db.commit()
+    h = login(client, u.username)
+    r = client.post(f"/api/admissions/admission-fee/{st1.id}/collect", headers=h, json={"method": "cash"})
+    assert r.status_code == 200, r.text
+    assert db.query(Payment).filter(Payment.student_id == st1.id).order_by(Payment.id.desc()).first().collected_by == u.id
+    assert client.get(f"/api/fees/receipts/{r.json()['receipt_id']}/pdf", headers=h).status_code == 200
+    mine = client.get("/api/admissions/my-students", headers=h).json()
+    assert mine[0]["admission_fee"]["balance"] == 0

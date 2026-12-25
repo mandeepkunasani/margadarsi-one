@@ -141,7 +141,7 @@ def school(db):
     db.commit()
     for name, role in [("admin", "super_admin"), ("director", "director"), ("principal", "principal"), ("accounts", "accountant"),
                        ("admissions", "admissions"), ("transport", "transport_manager"), ("librarian", "librarian"), ("hr", "hr"),
-                       ("itadmin", "it_admin")]:
+                       ("itadmin", "iit_admin")]:
         make_user(db, name, role)
     make_user(db, "student1", "student")
     st1.user_id = db.scalar(select(User.id).where(User.username == "student1"))
