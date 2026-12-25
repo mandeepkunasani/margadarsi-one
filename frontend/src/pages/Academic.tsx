@@ -3,7 +3,7 @@ import { YearPicker, useYear } from '../components/YearPicker'
 import { AchievementsWall } from './Extras'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, download, fmtDate, fmtDateTime, qs, today } from '../api'
+import { api, download, fmtDate, fmtDateTime, inr, qs, today } from '../api'
 import { useAuth } from '../auth'
 import ResourcePage, { RecordForm } from '../components/ResourcePage'
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, Tabs, useConfirm, useToast } from '../components/ui'
@@ -408,9 +408,33 @@ export function Materials({ readOnly }: { readOnly?: boolean }) {
   )
 }
 
+function MyLeavePay() {
+  const [month, setMonth] = useState(today().slice(0, 7))
+  const q = useQuery({ queryKey: ['leave-pay', month], queryFn: () => api.get<any>(`/api/leave/my-pay?month=${month}`), retry: false })
+  if (q.error) return null
+  const d = q.data
+  return <Card className="mb-4" title="My leave & pay" actions={<input type="month" className="input w-40" value={month} onChange={e => setMonth(e.target.value)} />}>
+    {!d ? <Spinner /> : <>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        <Stat label="Earned (paid) leave this month" value={d.earned_leave_used ? 'Used' : '1 available'} icon="🌴" tone={d.earned_leave_used ? 'slate' : 'green'} hint="One a month; unused, it lapses" />
+        <Stat label={`Cut for other leave (${d.unpaid_days} days)`} value={inr(d.cut)} icon="➖" tone={d.cut ? 'red' : 'slate'} hint="Only periods a substitute took; it goes to them" />
+        <Stat label={`Substitution pay (${d.substitution_periods} periods)`} value={inr(d.substitution_pay)} icon="➕" tone={d.substitution_pay ? 'green' : 'slate'} hint="Added to your next payslip" />
+      </div>
+      {(d.cut_days.length > 0 || d.substitution.length > 0) && <div className="mt-3 grid gap-3 md:grid-cols-2 text-sm">
+        {d.cut_days.length > 0 && <SimpleTable rows={d.cut_days} columns={[{ key: 'date', label: 'Leave day', render: (r: any) => fmtDate(r.date) }, { key: 'covered', label: 'Covered', render: (r: any) => `${r.covered} of ${r.periods} periods` }, { key: 'cut', label: 'Cut', render: (r: any) => inr(r.cut) }, { key: 'to', label: 'To', render: (r: any) => r.to.join(', ') }]} />}
+        {d.substitution.length > 0 && <SimpleTable rows={d.substitution} columns={[{ key: 'date', label: 'Day', render: (r: any) => fmtDate(r.date) }, { key: 'for', label: 'Covered for' }, { key: 'amount', label: 'You get', render: (r: any) => inr(r.amount) }]} />}
+      </div>}
+    </>}
+  </Card>
+}
+
 export function LeavePage() {
   const { hasRole, can } = useAuth()
   const q = useQuery({ queryKey: ['leave'], queryFn: () => api.get('/api/leave') })
+  const isStaff = !hasRole('parent') && !hasRole('student')
+  const [lt, setLt] = useState({ type: 'casual', from: '' })
+  const ep = useQuery({ queryKey: ['leave-pay', (lt.from || today()).slice(0, 7)], queryFn: () => api.get<any>(`/api/leave/my-pay?month=${(lt.from || today()).slice(0, 7)}`), enabled: isStaff, retry: false })
+  const earnedFree = isStaff && ep.data && !ep.data.earned_leave_used
   const parent = useQuery({ queryKey: ['dash', 'parent'], queryFn: () => api.get('/api/dashboard/parent'), enabled: hasRole('parent') })
   const [open, setOpen] = useState(false)
   const toast = useToast()
@@ -418,6 +442,7 @@ export function LeavePage() {
   return (
     <div>
       <PageHeader title="Leave" actions={<button className="btn-primary" onClick={() => setOpen(true)}>+ Apply for leave</button>} />
+      {isStaff && <MyLeavePay />}
       <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="No leave requests" columns={[
         { key: 'for_name', label: 'For' }, { key: 'kind', label: 'Type', render: r => `${r.kind} · ${r.leave_type}` }, { key: 'from_date', label: 'From', render: r => fmtDate(r.from_date) }, { key: 'to_date', label: 'To', render: r => fmtDate(r.to_date) },
         { key: 'reason', label: 'Reason', render: r => <span className="whitespace-normal">{r.reason}</span> }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> },
@@ -426,9 +451,12 @@ export function LeavePage() {
       <Modal open={open} title="Leave request" onClose={() => setOpen(false)}>
         <RecordForm fields={[
           ...(hasRole('parent') ? [{ name: 'student_id', label: 'Child', type: 'select' as const, required: true, options: (parent.data?.children || []).map((c: any) => [String(c.id), c.name] as [string, string]) }] : []),
-          { name: 'leave_type', label: 'Type', type: 'select', options: [['casual', 'Casual'], ['sick', 'Sick'], ['earned', 'Earned'], ['other', 'Other']], required: true },
-          { name: 'from_date', label: 'From', type: 'date', required: true }, { name: 'to_date', label: 'To', type: 'date', required: true }, { name: 'reason', label: 'Reason', type: 'textarea', required: true }]}
-          initial={{ leave_type: 'casual' }} onSubmit={async d => { await api.post('/api/leave', { ...d, student_id: d.student_id ? Number(d.student_id) : null }); toast('success', 'Submitted'); setOpen(false); q.refetch() }} />
+          { name: 'from_date', label: 'From', type: 'date', required: true }, { name: 'to_date', label: 'To', type: 'date', required: true },
+          { name: 'leave_type', label: 'Type', type: 'select', options: [...(earnedFree ? [['earned', 'Earned leave (paid, 1 a month, one day)'] as [string, string]] : []), ['casual', isStaff ? 'Casual (unpaid for periods a substitute takes)' : 'Casual'], ['sick', 'Sick'], ['other', 'Other']], required: true },
+          { name: 'reason', label: 'Reason', type: 'textarea', required: true }]}
+          initial={{ leave_type: 'casual' }} onChange={(d: any) => { if (d.from_date !== lt.from) setLt({ type: d.leave_type, from: d.from_date || '' }) }}
+          onSubmit={async d => { try { await api.post('/api/leave', { ...d, student_id: d.student_id ? Number(d.student_id) : null }); toast('success', 'Submitted'); setOpen(false); q.refetch(); ep.refetch() } catch (e: any) { toast('error', e.message) } }} />
+        {isStaff && <p className="mt-2 text-xs text-slate-500">{earnedFree ? 'You have 1 earned (paid) leave this month.' : 'Your earned leave for this month is used. Other leave days: the pay for each period a substitute takes goes to that substitute.'}</p>}
       </Modal>
     </div>
   )

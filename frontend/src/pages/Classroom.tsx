@@ -33,6 +33,7 @@ export function MySubstitutionsPage() {
     { key: 'period', label: 'Period', render: (r: any) => `${r.period ?? ''} · ${r.start}–${r.end}` },
     { key: 'section', label: 'Class' }, { key: 'subject', label: 'Subject' },
     { key: covering ? 'absent_teacher' : 'substitute', label: covering ? 'For' : 'Covered by' },
+    { key: 'pay', label: covering ? 'You get' : 'Cut from your pay', render: (r: any) => r.pay ? <b className={covering ? 'text-emerald-700' : 'text-red-600'}>{inr(r.pay)}</b> : <span className="text-xs text-slate-400">–</span> },
     { key: 'note', label: 'Note' },
     ...(covering ? [{ key: 'cancel_status', label: '', render: (r: any) => r.cancel_status === 'requested' ? <Badge value="cancel asked" /> :
       r.cancel_status === 'rejected' ? <span className="text-xs text-slate-500">Cancel not accepted{r.cancel_note ? `: ${r.cancel_note}` : ''}</span> :

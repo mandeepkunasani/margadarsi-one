@@ -232,8 +232,14 @@ def compute_payslip(db: Session, staff: Staff, year: int, month: int, working_da
     from .admission_pro import admissions_by, is_pro, rates
     if is_pro(staff) and (n := admissions_by(db, staff.id, start, end)):
         allowances.append({"name": f"Admission incentive ({n} admissions)", "amount": float(money(rates(db)[1] * n))})
+    from .leave_pay import month_effect
+    eff = month_effect(db, staff.id, year, month, working_days)
+    if eff["substitution_pay"]:
+        allowances.append({"name": f"Substitution pay ({eff['substitution_periods']} periods)", "amount": eff["substitution_pay"]})
     gross = money(basic + sum((money(a["amount"]) for a in allowances), D0))
     deductions = []
+    if eff["cut"]:
+        deductions.append({"name": f"Leave beyond earned leave ({eff['unpaid_days']} days, paid to substitutes)", "amount": eff["cut"]})
     for d in ss.deductions or []:  # configurable — no statutory rate is hardcoded
         if "percent_of_basic" in d:
             amt = money(basic * Decimal(str(d["percent_of_basic"])) / 100)

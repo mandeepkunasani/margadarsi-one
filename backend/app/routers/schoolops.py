@@ -130,7 +130,14 @@ def substitutes(on_date: date | None = None, db: Session = Depends(get_db), p: P
                          "assigned": {"id": a.id, "staff_id": a.substitute_staff_id,
                                       "name": staff[a.substitute_staff_id].full_name if a.substitute_staff_id in staff else ""} if a else None,
                          "free": free[:8]})
-        out.append({"staff_id": sid, "name": st.full_name, "reason": why, "periods": rows})
+        from ..services.leave_pay import EARNED, period_pay, unpaid_leave_days
+        unpaid = bool(unpaid_leave_days(db, sid, d, d))
+        pp = float(period_pay(db, sid, d)) if unpaid else 0.0
+        earned_today = db.scalar(select(LeaveRequest.id).where(LeaveRequest.staff_id == sid, LeaveRequest.status == "approved",
+                                                              LeaveRequest.leave_type == EARNED, LeaveRequest.from_date <= d, LeaveRequest.to_date >= d)) is not None
+        out.append({"staff_id": sid, "name": st.full_name, "reason": why, "periods": rows, "pay_per_period": pp,
+                    "pay_note": (f"Rs. {pp:,.2f} of {st.first_name}'s pay goes to the substitute for each period covered" if pp
+                                 else "Earned (paid) leave: no pay moves" if earned_today else "No pay moves for this day")})
     out.sort(key=lambda x: x["name"])
     teachers = sorted([{"id": t.id, "name": t.full_name} for tid, t in staff.items() if tid in teacher_ids and tid not in absent
                        and t.employment_status == "active"], key=lambda x: x["name"])
@@ -223,6 +230,7 @@ def remove_sub(aid: int, request: Request, db: Session = Depends(get_db), p: Pri
 
 @router.get("/substitutes/mine", summary="My substitute classes from today on")
 def my_subs(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.leave_pay import period_pay, unpaid_leave_days
     st = staff_for(db, p)
     if not st:
         return []
@@ -233,7 +241,8 @@ def my_subs(db: Session = Depends(get_db), p: Principal = Depends(current)):
         per, sec, subj, ab = db.get(Period, a.period_id), db.get(Section, a.section_id), db.get(Subject, a.subject_id) if a.subject_id else None, db.get(Staff, a.absent_staff_id)
         out.append({"id": a.id, "date": a.on_date.isoformat(), "day": DAYS[a.on_date.weekday()], "period": per.number if per else None,
                     "start": _hhmm(per.start_time) if per else "", "end": _hhmm(per.end_time) if per else "",
-                    "section": sec.label if sec else "", "subject": subj.name if subj else "", "for": ab.full_name if ab else "", "note": a.note})
+                    "section": sec.label if sec else "", "subject": subj.name if subj else "", "for": ab.full_name if ab else "", "note": a.note,
+                    "pay": float(period_pay(db, a.absent_staff_id, a.on_date)) if unpaid_leave_days(db, a.absent_staff_id, a.on_date, a.on_date) else 0.0})
     return out
 
 

@@ -117,7 +117,9 @@ def _local(dt: datetime) -> datetime:
 # ═════════════ Substitutions ═════════════
 def _sub_row(db: Session, a: SubstituteAssignment) -> dict:
     per, subj = db.get(Period, a.period_id), db.get(Subject, a.subject_id) if a.subject_id else None
-    return {"id": a.id, "date": a.on_date.isoformat(), "day": DAYS[a.on_date.weekday()], "period": per.number if per else None,
+    from ..services.leave_pay import period_pay, unpaid_leave_days
+    pay = float(period_pay(db, a.absent_staff_id, a.on_date)) if unpaid_leave_days(db, a.absent_staff_id, a.on_date, a.on_date) else 0.0
+    return {"id": a.id, "pay": pay, "date": a.on_date.isoformat(), "day": DAYS[a.on_date.weekday()], "period": per.number if per else None,
             "start": _hm(per.start_time) if per else "", "end": _hm(per.end_time) if per else "",
             "section": _label(db, a.section_id), "subject": subj.name if subj else "",
             "absent_teacher": _name(db.get(Staff, a.absent_staff_id)), "substitute": _name(db.get(Staff, a.substitute_staff_id)),

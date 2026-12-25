@@ -238,6 +238,8 @@ def apply_leave(body: LeaveIn, request: Request, db: Session = Depends(get_db), 
     if body.to_date < body.from_date:
         raise HTTPException(422, "To date must be on or after from date")
     lr = LeaveRequest(requester_user_id=p.id, leave_type=body.leave_type, from_date=body.from_date, to_date=body.to_date, reason=body.reason)
+    if body.leave_type == "earned" and body.student_id:
+        raise HTTPException(422, "Earned leave is for staff")
     if body.student_id:
         if body.student_id not in parent_student_ids(db, p) and not p.can("attendance:write"):
             raise HTTPException(403, "You can request leave only for your own child")
@@ -247,6 +249,9 @@ def apply_leave(body: LeaveIn, request: Request, db: Session = Depends(get_db), 
         if not st:
             raise HTTPException(422, "No staff profile linked to your account")
         lr.staff_id = st.id
+        if body.leave_type == "earned":
+            from ..services.leave_pay import check_earned
+            check_earned(db, st.id, body.from_date, body.to_date)
     db.add(lr)
     db.flush()
     # The headmaster decides; a student's class teacher is told too. Portal notifications only.
@@ -342,3 +347,18 @@ def _disc_ser(db, d):
 
 discipline = crud_router(DisciplineRecord, "/api/discipline", "discipline", search=["category", "description"], serializer=_disc_ser,
                          default_sort="-date")
+
+
+
+@leave_router.get("/my-pay", summary="Staff: this month's earned leave, pay cut for other leave, and substitution pay")
+def my_leave_pay(month: str | None = None, staff_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.leave_pay import month_effect
+    if staff_id and (p.can("leave:approve") or p.can("payroll:read")):
+        st = db.get(Staff, staff_id)
+    else:
+        st = staff_for(db, p)
+    if not st:
+        raise HTTPException(404, "No staff profile linked to your account")
+    t = date.today()
+    y, m = (int(month[:4]), int(month[5:7])) if month else (t.year, t.month)
+    return {"staff": st.full_name, **month_effect(db, st.id, y, m)}

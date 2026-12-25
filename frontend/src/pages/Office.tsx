@@ -38,6 +38,7 @@ export function SubstitutesPage() {
         <div className="mb-4 grid grid-cols-3 gap-3 md:w-1/2"><Stat label="Teachers away" value={data.absent.length} /><Stat label="Periods covered" value={data.covered} tone="brand" /><Stat label="Still to cover" value={data.uncovered} tone={data.uncovered ? 'red' : 'slate'} /></div>
         {data.absent.length === 0 ? <Empty title={`No teacher is away on ${data.day}`} /> : data.absent.map((a: any) => (
           <Card key={a.staff_id} title={`${a.name} · ${a.reason}`} className="mb-4">
+            {a.pay_note && <p className={`mb-2 text-xs ${a.pay_per_period ? 'text-amber-800' : 'text-slate-500'}`}>💰 {a.pay_note}</p>}
             {a.periods.length === 0 ? <div className="text-sm text-slate-500">No periods in the timetable that day.</div> :
               <SimpleTable rows={a.periods} columns={[{ key: 'period', label: 'Period', render: r => `${r.period} · ${r.start}–${r.end}` }, { key: 'section', label: 'Class' }, { key: 'subject', label: 'Subject' },
                 { key: 'x', label: 'Substitute', render: r => r.assigned ? <div className="flex items-center gap-2"><span className="font-medium text-emerald-700">✓ {r.assigned.name}</span>

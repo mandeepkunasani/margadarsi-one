@@ -98,10 +98,11 @@ export function FieldInput({ f, value, onChange }: { f: FieldDef; value: any; on
   }
 }
 
-export function RecordForm({ fields, initial, onSubmit, submitText = 'Save', isEdit }: {
-  fields: FieldDef[]; initial: any; onSubmit: (data: any) => Promise<void>; submitText?: string; isEdit?: boolean
+export function RecordForm({ fields, initial, onSubmit, submitText = 'Save', isEdit, onChange }: {
+  fields: FieldDef[]; initial: any; onSubmit: (data: any) => Promise<void>; submitText?: string; isEdit?: boolean; onChange?: (data: any) => void
 }) {
   const [data, setData] = useState<any>(initial)
+  useEffect(() => { onChange?.(data) }, [data])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
