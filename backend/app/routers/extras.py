@@ -87,7 +87,7 @@ async def upload(file: UploadFile = File(...), purpose: str = Form("general"), d
     mime = next((k for k, sigs in MAGIC.items() if any(data.startswith(s) for s in sigs)), None)
     if not mime or (mime == "image/webp" and data[8:12] != b"WEBP"):
         raise HTTPException(422, "Only JPEG, PNG or WebP pictures")
-    purpose = purpose if purpose in ("student_photo", "staff_photo", "gallery", "achievement", "diary", "id_photo", "profile_photo") else "general"
+    purpose = purpose if purpose in ("student_photo", "staff_photo", "gallery", "achievement", "diary", "id_photo", "profile_photo", "gate_photo") else "general"
     m = MediaFile(mime=mime, size=len(data), purpose=purpose, is_public=False, uploaded_by=p.id, data=data)
     db.add(m)
     db.commit()

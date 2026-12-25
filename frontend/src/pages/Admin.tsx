@@ -13,7 +13,7 @@ import { LibraryScan } from './Office'
 const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accountant', accountant_assistant: 'Accountant assistant',
   admissions: 'Admissions', teacher: 'Teacher', student: 'Student', parent: 'Parent', transport_manager: 'Transport Manager', driver: 'Driver', attendant: 'Bus attendant',
-  librarian: 'Librarian', hr: 'HR', receptionist: 'Receptionist', nurse: 'School nurse', it_admin: 'IT Admin' }
+  librarian: 'Librarian', hr: 'HR', receptionist: 'Receptionist', nurse: 'School nurse', it_admin: 'IT Admin', watchman: 'Watchman / Security', support_staff: 'Support staff' }
 const ROLE_CHOICES = Object.entries(ROLE_LABELS) as [string, string][]
 const ROLE_OPTS = ['super_admin', 'chairman', 'director', 'principal', 'accountant', 'accountant_assistant', 'admissions', 'teacher', 'student', 'parent', 'transport_manager', 'driver', 'attendant', 'librarian', 'hr', 'receptionist', 'nurse', 'it_admin']
 

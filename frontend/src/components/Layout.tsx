@@ -14,7 +14,7 @@ import { MeetingBanner } from '../pages/Meeting'
 const ROLE_LABEL: Record<string, string> = {
   super_admin: 'Super Admin', chairman: 'Chairman', director: 'Director', principal: 'Headmaster', accountant: 'Accounts', admissions: 'Admissions', teacher: 'Teacher',
   student: 'Student', parent: 'Parent', transport_manager: 'Transport', driver: 'Driver', attendant: 'Attendant', librarian: 'Librarian', hr: 'HR',
-  receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.', support_staff: 'Staff',
+  receptionist: 'Reception', nurse: 'Nurse', it_admin: 'IT Admin', accountant_assistant: 'Accounts Asst.', support_staff: 'Staff', watchman: 'Watchman',
 }
 
 export function Logo({ light = false, compact = false }: { light?: boolean; compact?: boolean }) {

@@ -354,6 +354,8 @@ def staff_role_code(st: Staff) -> str:
         return "librarian"
     if "account" in d:
         return "accountant_assistant"
+    if "watchman" in d or "security" in d:
+        return "watchman"
     return "support_staff"
 
 

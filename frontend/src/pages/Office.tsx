@@ -3,7 +3,7 @@ import { YearPicker, useYear } from '../components/YearPicker'
 import { QrScanButton } from '../components/QrScanner'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { api, download, fmtDate, today } from '../api'
 import { useAuth } from '../auth'
 import ResourcePage, { RecordForm } from '../components/ResourcePage'
@@ -365,10 +365,11 @@ export function GatePage() {
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'pickup', label: 'Early pickups' }, { key: 'visitors', label: 'Visitors' }]} />
       {tab === 'pickup' && <div>
         <PageHeader title="Early pickups" subtitle="Record who took a child home before school ended. The child's parents are told in the app straight away."
-          actions={can('gate:write') && <button className="btn-primary" onClick={() => setOpen(true)}>+ Gate pass</button>} />
+          actions={can('gate:write') && <><Link to="/gate/scan" className="btn-ghost">📷 Scan QR pass</Link><button className="btn-primary" onClick={() => setOpen(true)}>+ Gate pass</button></>} />
         <input type="date" className="input mb-3 w-44" value={d} onChange={e => setD(e.target.value || today())} />
         <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data} empty="No early pickups that day" columns={[{ key: 'out_time', label: 'Time' }, { key: 'student', label: 'Child', render: r => `${r.student} · ${r.section}` },
           { key: 'collected_by', label: 'Collected by', render: r => `${r.collected_by}${r.relation ? ` (${r.relation})` : ''}` }, { key: 'phone', label: 'Phone' }, { key: 'reason', label: 'Reason' },
+          { key: 'photo_view', label: 'Photo', render: r => r.photo_view ? <a href={r.photo_view} target="_blank" rel="noreferrer"><img src={r.photo_view} alt="" className="h-10 w-10 rounded object-cover" /></a> : (r.by_qr ? <span className="text-xs text-slate-500">QR · parent</span> : '') },
           { key: 'parents_told', label: 'Parents told', render: r => r.parents_told ? `✓ ${r.parents_told}` : 'No parent login' }]} />}</div>
         <Modal open={open} title="Gate pass" onClose={() => setOpen(false)}>
           <RecordForm submitText="Let the child go" initial={{}} fields={[{ name: 'student_id', label: 'Child', type: 'ref', ref: refs.student, required: true },

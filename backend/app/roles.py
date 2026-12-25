@@ -44,6 +44,7 @@ ROLES: dict[str, dict] = {
         "certificates:read", "certificates:write"]},
     "nurse": {"name": "School Nurse", "permissions": ["students:read", "medical:*"]},
     "support_staff": {"name": "Support Staff", "permissions": ["notices:read", "events:read"]},
+    "watchman": {"name": "Watchman / Security", "permissions": ["notices:read", "events:read", "gate:read", "gate:write"]},
     "it_admin": {"name": "IT Administrator", "permissions": ["users:*", "roles:read", "settings:*", "audit:read"]},
 }
 

@@ -1,7 +1,7 @@
 """Day-to-day office work: substitute teachers, certificates, gate passes and the visitor log."""
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Entity
@@ -66,6 +66,33 @@ class GatePass(Entity):
     reason: Mapped[str] = mapped_column(String(200), default="")
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     parents_told: Mapped[int] = mapped_column(Integer, default=0)
+    photo_url: Mapped[str] = mapped_column(String(200), default="")  # photo of the person who took the child, taken at the gate
+    pass_id: Mapped[int | None] = mapped_column(ForeignKey("gate_tokens.id"), nullable=True)  # the QR pass scanned, if any
+
+
+class GateToken(Entity):
+    """A QR pass made in the parent or student portal and scanned by the watchman at the gate.
+    pickup: a child going home early (a registered parent, or someone else, named in the student portal: then the
+    watchman must take that person's photo). visit: a parent coming into the school."""
+    __tablename__ = "gate_tokens"
+    code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(10), default="pickup")  # pickup|visit
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    issued_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    issued_as: Mapped[str] = mapped_column(String(10), default="parent")  # parent|student
+    guardian_id: Mapped[int | None] = mapped_column(ForeignKey("guardians.id"), nullable=True)
+    collector_name: Mapped[str] = mapped_column(String(120), default="")
+    collector_relation: Mapped[str] = mapped_column(String(40), default="")
+    collector_phone: Mapped[str] = mapped_column(String(20), default="")
+    registered: Mapped[bool] = mapped_column(Boolean, default=True)  # the collector is a registered parent or guardian
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    to_meet: Mapped[str] = mapped_column(String(120), default="")
+    valid_on: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="active", index=True)  # active|used|cancelled
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scanned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    photo_url: Mapped[str] = mapped_column(String(200), default="")
+    visitor_id: Mapped[int | None] = mapped_column(ForeignKey("visitors.id"), nullable=True)
 
 
 class Visitor(Entity):

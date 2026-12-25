@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import SessionLocal
-from .routers import academics, admin, attendance, auth, dashboards, exams, checkins, extras, finance, misc, schoolops, students, transport, learning, classroom, iit
+from .routers import academics, admin, attendance, auth, dashboards, exams, checkins, extras, finance, misc, schoolops, students, transport, learning, classroom, iit, gate
 from .services.infra import ensure_storage, limiter
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -123,7 +123,7 @@ for r in [auth.router, admin.router, admin.roles_router, admin.settings_router,
           misc.files, misc.public, misc.gallery, misc.meetings,
           dashboards.router, dashboards.reports,
           extras.media, extras.profiles, extras.gallery_api, extras.achievements, extras.wall, extras.ids, extras.diary, checkins.router,
-          schoolops.router, schoolops.public_certs, schoolops.visitors, learning.router, learning.backups, classroom.router, iit.router]:
+          schoolops.router, schoolops.public_certs, schoolops.visitors, learning.router, learning.backups, classroom.router, iit.router, gate.router]:
     app.include_router(r)
 
 

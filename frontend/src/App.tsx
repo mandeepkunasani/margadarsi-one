@@ -13,6 +13,7 @@ import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, Librar
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
+import { GateScanner, MyGatePasses } from './pages/Gate'
 import IITFoundationPage from './pages/IIT'
 import { DisciplinePage, FamilyExamsPage, MeetingRequestsPage, MyClassPage, MySubstitutionsPage, SessionsPage, SubCancelRequestsPage } from './pages/Classroom'
 import { CalendarPage, ChildAttendance, ChildBus, ChildFees, ChildHomework, ChildLibrary, ChildProvider, ChildResults, ChildTimetable, Messages, MyNotices, Notifications, ParentHome, StudentHome } from './pages/Portal'
@@ -100,6 +101,9 @@ export default function App() {
         <Route path="/office/certificates" element={<Allow perm="certificates:read"><CertificatesPage /></Allow>} />
         <Route path="/office/exam-papers" element={<Allow perm="exams:read"><ExamPrintPage /></Allow>} />
         <Route path="/office/gate" element={<Allow perm="gate:read"><GatePage /></Allow>} />
+        <Route path="/gate/scan" element={<Allow perm="gate:write"><GateScanner /></Allow>} />
+        <Route path="/parent/gate-pass" element={<Allow roles={['parent']}><MyGatePasses /></Allow>} />
+        <Route path="/student/gate-pass" element={<Allow roles={['student']}><MyGatePasses /></Allow>} />
         <Route path="/staff-attendance" element={<Allow perm="staff_checkin:approve"><StaffAttendanceBoard /></Allow>} />
         <Route path="/diary" element={<DiaryPage />} />
         <Route path="/admin/id-cards" element={<Allow perm="students:read"><IdCardsPrint /></Allow>} />

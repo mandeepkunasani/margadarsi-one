@@ -851,7 +851,9 @@ def list_passes(on_date: date | None = None, db: Session = Depends(get_db), p: P
     out = []
     for g in db.scalars(select(GatePass).where(GatePass.on_date == d, GatePass.is_archived.is_(False)).order_by(GatePass.id.desc())):
         s = db.get(Student, g.student_id)
-        out.append({**to_dict(g), "student": s.full_name if s else "", "section": s.section.label if s and s.section else ""})
+        from .extras import signed
+        out.append({**to_dict(g), "student": s.full_name if s else "", "section": s.section.label if s and s.section else "",
+                    "photo_view": signed(g.photo_url) if g.photo_url else "", "by_qr": bool(g.pass_id)})
     return out
 
 
