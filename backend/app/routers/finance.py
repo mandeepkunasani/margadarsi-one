@@ -93,7 +93,7 @@ def _pay_ser(db, x: Payment):
     titles = [t for t in db.scalars(select(FeeInvoice.title).where(FeeInvoice.id.in_([int(i) for i in (x.invoice_ids or [])])))] if x.invoice_ids else []
     return {"student_name": s.full_name if s else "", "receipt_id": r.id if r else None, "receipt_no": r.receipt_no if r else "",
             "collected_by_name": u.full_name if u else ("Online" if x.method in ("online", "card") and not x.collected_by else ""),
-            "paid_for": ", ".join(titles)}
+            "paid_for": x.notes.removesuffix(" collected at the office") if (x.notes or "").endswith(" collected at the office") else ", ".join(titles)}
 
 
 categories = crud_router(FeeCategory, "/api/fees/categories", "fees", search=["name", "code"], default_sort="name")
