@@ -285,7 +285,8 @@ def _leave_ser(db, lr):
     elif lr.staff_id:
         st = db.get(Staff, lr.staff_id)
         who = st.full_name if st else ""
-    return {"for_name": who, "kind": "student" if lr.student_id else "staff"}
+    from ..services.leave_pay import leave_estimate
+    return {"for_name": who, "kind": "student" if lr.student_id else "staff", "pay": leave_estimate(db, lr)}
 
 
 @leave_router.get("", summary="Leave requests visible to you")

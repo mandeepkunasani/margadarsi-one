@@ -41,6 +41,9 @@ def _basic(db: Session, staff_id: int, on: date) -> D:
     ss = db.scalar(select(SalaryStructure).where(SalaryStructure.staff_id == staff_id, SalaryStructure.is_active.is_(True),
                                                  SalaryStructure.effective_from <= on)
                    .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.id.desc()))
+    if not ss:  # leave dated before their first salary row: use the earliest salary they have
+        ss = db.scalar(select(SalaryStructure).where(SalaryStructure.staff_id == staff_id, SalaryStructure.is_active.is_(True))
+                       .order_by(SalaryStructure.effective_from, SalaryStructure.id))
     return D(str(ss.basic)) if ss else D(0)
 
 
@@ -110,3 +113,22 @@ def month_effect(db: Session, staff_id: int, y: int, m: int, wd: int | None = No
     return {"month": f"{y}-{m:02d}", "earned_leave_used": earned_taken(db, staff_id, y, m) > 0,
             "unpaid_days": len(cut_rows), "cut": float(cut.quantize(D("0.01"))), "cut_days": cut_rows,
             "substitution_periods": len(earn_rows), "substitution_pay": float(earn.quantize(D("0.01"))), "substitution": earn_rows}
+
+
+def leave_estimate(db: Session, lr) -> dict | None:
+    """For one staff leave request: the pay it moves to substitutes now, and the most it can move if every period is covered."""
+    if not lr.staff_id or lr.leave_type == EARNED:
+        return {"paid_leave": True, "cut_now": 0.0, "cut_max": 0.0, "days": 0} if lr.staff_id else None
+    days, now, most = 0, D(0), D(0)
+    d = lr.from_date
+    while d <= lr.to_date:
+        if d.weekday() < 6:
+            days += 1
+            p = _periods_that_day(db, lr.staff_id, d)
+            if p:
+                per = period_pay(db, lr.staff_id, d)
+                most += per * p
+                if lr.status == "approved":
+                    now += per * len(_covered(db, lr.staff_id, d))
+        d += timedelta(days=1)
+    return {"paid_leave": False, "days": days, "cut_now": float(now.quantize(D("0.01"))), "cut_max": float(most.quantize(D("0.01")))}

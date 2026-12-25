@@ -446,6 +446,9 @@ export function LeavePage() {
       <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="No leave requests" columns={[
         { key: 'for_name', label: 'For' }, { key: 'kind', label: 'Type', render: r => `${r.kind} · ${r.leave_type}` }, { key: 'from_date', label: 'From', render: r => fmtDate(r.from_date) }, { key: 'to_date', label: 'To', render: r => fmtDate(r.to_date) },
         { key: 'reason', label: 'Reason', render: r => <span className="whitespace-normal">{r.reason}</span> }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> },
+        { key: 'pay', label: 'Pay', render: r => !r.pay ? '' : r.pay.paid_leave ? <span className="text-xs text-emerald-700">Paid (earned leave)</span>
+          : <span className="text-xs"><b className={r.pay.cut_now ? 'text-red-600' : ''}>{r.status === 'approved' ? `− ${inr(r.pay.cut_now)} so far` : 'Not cut yet'}</b>
+            <div className="text-slate-500">up to {inr(r.pay.cut_max)} if all {r.pay.days} days' periods are covered; it goes to the substitutes</div></span> },
         { key: 'x', label: '', render: r => r.status === 'pending' && (can('leave:approve') || (r.kind === 'student' && hasRole('teacher'))) && <div className="flex gap-1">
           <button className="btn-primary btn-sm" onClick={() => decide(r.id, 'approved')}>Approve</button><button className="btn-ghost btn-sm" onClick={() => decide(r.id, 'rejected')}>Reject</button></div> }]} />}</div>
       <Modal open={open} title="Leave request" onClose={() => setOpen(false)}>
