@@ -55,6 +55,13 @@ def init():
     db = SessionLocal()
     bootstrap(db)
     create_initial_accounts(db)
+    try:
+        from .services.hires_2027 import run as hires_2027
+        if (done := hires_2027(db)):
+            print("One-time 2027-28 hires:", done)
+    except Exception as e:  # never block start-up; it retries on the next start
+        db.rollback()
+        print("2027-28 hires setup skipped:", repr(e))
     db.close()
     print("Database ready.")
 

@@ -134,6 +134,7 @@ class Student(Entity):
     pincode: Mapped[str] = mapped_column(String(10), default="")
     previous_school: Mapped[str] = mapped_column(String(200), default="")
     admission_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    admitted_by_staff_id: Mapped[int | None] = mapped_column(ForeignKey("staff.id"), nullable=True, index=True)  # the admissions PRO
     academic_year_id: Mapped[int | None] = mapped_column(ForeignKey("academic_years.id"), nullable=True)
     section_id: Mapped[int | None] = mapped_column(ForeignKey("sections.id"), nullable=True, index=True)
     roll_number: Mapped[int | None] = mapped_column(Integer, nullable=True)

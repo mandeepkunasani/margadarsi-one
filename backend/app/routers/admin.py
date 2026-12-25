@@ -353,7 +353,17 @@ def staff_role_code(st: Staff) -> str:
     if "librar" in d:
         return "librarian"
     if "account" in d:
-        return "accountant_assistant"
+        return "accountant" if ("head" in d or d.strip() == "accountant") else "accountant_assistant"
+    if "admission" in d or d.startswith("pro") or " pro" in d:
+        return "admissions"
+    if "nurse" in d:
+        return "nurse"
+    if "reception" in d or "front office" in d:
+        return "receptionist"
+    if d.startswith("hr") or "human resource" in d:
+        return "hr"
+    if "iit" in d:
+        return "iit_admin"
     if "watchman" in d or "security" in d:
         return "watchman"
     return "support_staff"

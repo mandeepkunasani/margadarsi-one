@@ -40,11 +40,14 @@ ROLES: dict[str, dict] = {
     "hr": {"name": "HR Administrator", "permissions": [
         "staff:*", "staff_attendance:*", "leave:*", "payroll:*", "academics:read", "reports:read"]},
     "receptionist": {"name": "Receptionist", "permissions": [
-        "admissions:read", "admissions:write", "students:read", "notices:read", "events:read", "gate:*",
-        "certificates:read", "certificates:write"]},
+        "admissions:read", "admissions:write", "students:read", "guardians:read", "staff:read", "academics:read", "notices:read",
+        "events:read", "gate:*", "certificates:read", "certificates:write", "messages:write"]},
     "nurse": {"name": "School Nurse", "permissions": ["students:read", "medical:*"]},
     "support_staff": {"name": "Support Staff", "permissions": ["notices:read", "events:read"]},
     "watchman": {"name": "Watchman / Security", "permissions": ["notices:read", "events:read", "gate:read", "gate:write"]},
+    "iit_admin": {"name": "IIT Foundation Administrator", "permissions": [
+        "academics:read", "students:read", "guardians:read", "staff:read", "attendance:read", "timetable:read", "exams:read",
+        "exams:write", "homework:read", "fees:read", "reports:read", "notices:read", "notices:write", "events:read", "messages:write"]},
     "it_admin": {"name": "IT Administrator", "permissions": ["users:*", "roles:read", "settings:*", "audit:read"]},
 }
 

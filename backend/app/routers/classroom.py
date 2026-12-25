@@ -23,7 +23,7 @@ from .checkins import is_holiday, now_local
 from .schoolops import DAYS, hall_ticket_pdf, seating
 
 router = APIRouter(prefix="/api/class", tags=["classroom"])
-LEADERS = ("super_admin", "chairman", "director", "principal")
+LEADERS = ("super_admin", "chairman", "director", "principal", "receptionist")  # the front office arranges parent-teacher meetings
 APPROVERS = ["super_admin", "principal", "chairman", "director"]
 IST = timezone(timedelta(hours=5, minutes=30))
 

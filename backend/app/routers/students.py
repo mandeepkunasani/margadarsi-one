@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..crud import crud_router
 from ..db import get_db
-from ..deps import Principal, assert_student_access, audit, current, require, to_dict
+from ..deps import Principal, assert_student_access, audit, current, require, staff_for, to_dict
 from ..models import (AcademicYear, AdmissionApplication, Grade, Guardian, SchoolProfile, Section, Student,
                       StudentDocument, StudentGuardian, StudentHistory)
 from ..services.infra import next_number, save_upload, sign_key
@@ -43,8 +43,15 @@ def _student_save(db: Session, p, s: Student, data: dict, is_new: bool):
                 raise HTTPException(409, f"Section {sec.label} is full ({sec.capacity})")
     if s.dob and s.dob > date.today():
         raise HTTPException(422, "Date of birth cannot be in the future")
+    if s.admitted_by_staff_id:
+        from ..services.admission_pro import is_pro
+        if not is_pro(db.get(Staff, s.admitted_by_staff_id)):
+            raise HTTPException(422, "“Admission given by” must be an admissions PRO")
     if is_new:
         db.flush()
+        if s.admitted_by_staff_id:  # new admission brought by a PRO: Rs. 2,000 admission fee (Rs. 1,000 PRO, Rs. 1,000 management)
+            from ..services.admission_pro import add_admission_fee
+            add_admission_fee(db, s, s.academic_year_id)
         db.add(StudentHistory(student_id=s.id, event="admission", academic_year_id=s.academic_year_id, to_section_id=s.section_id,
                               performed_by=p.id if p else None))
     elif "section_id" in data:
@@ -56,7 +63,9 @@ def _student_ser(db, s: Student):
     from ..models import Concession
     sc = db.scalar(select(Concession.reason).where(Concession.student_id == s.id, Concession.kind == "staff_child",
                                                    Concession.is_archived.is_(False), Concession.academic_year_id == s.academic_year_id).limit(1))
+    pro = db.get(Staff, s.admitted_by_staff_id) if s.admitted_by_staff_id else None
     return {"full_name": s.full_name, "section_label": s.section.label if s.section else "", "has_account": bool(s.user_id),
+            "admitted_by_name": pro.full_name if pro else "",
             "staff_child": bool(sc), "staff_child_of": (sc or "").replace("Staff child of ", "")}
 
 
@@ -98,7 +107,15 @@ def _in_section(stmt, val):
     return stmt.where((Student.section_id == sid) | Student.id.in_(was))
 
 
-students = crud_router(Student, "/api/students/records", "students", search=["first_name", "last_name", "admission_number", "student_code", "village"],
+def _student_desk_scope(db, p, stmt):
+    from ..services.fee_desks import my_grades
+    g = my_grades(db, p)
+    if g is None:
+        return stmt
+    return stmt.where(Student.section_id.in_(select(Section.id).where(Section.grade_id.in_(g or {0}))))
+
+
+students = crud_router(Student, "/api/students/records", "students", scope=_student_desk_scope, search=["first_name", "last_name", "admission_number", "student_code", "village"],
                        exclude_write={"user_id", "medical_notes"}, hidden_fields={"medical_notes"}, serializer=_student_ser,
                        before_save=_student_save, default_sort="first_name", extra_filters={"in_year": _in_year, "in_section": _in_section})
 guardians = crud_router(Guardian, "/api/students/guardians", "guardians", search=["full_name", "phone", "guardian_code"],
@@ -459,3 +476,25 @@ def admit(app_id: int, body: AdmitIn, request: Request, db: Session = Depends(ge
     db.commit()
     return {"ok": True, "student_id": s.id, "admission_number": s.admission_number, "guardian_code": g.guardian_code,
             "message": f"Give the parent admission number {s.admission_number} and guardian code {g.guardian_code} to register."}
+
+
+
+@admissions_router.get("/pros", summary="Admissions PROs (for the “Admission given by” picker)")
+def list_pros(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.admission_pro import is_pro
+    return [{"id": st.id, "name": st.full_name, "employee_id": st.employee_id}
+            for st in db.scalars(select(Staff).where(Staff.is_archived.is_(False)).order_by(Staff.employee_id)) if is_pro(st)]
+
+
+@admissions_router.get("/pro-summary", summary="Admissions brought by each PRO, the admission fee collected and the PRO / management shares")
+def pro_summary(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..models import AcademicYear
+    from ..services.admission_pro import summary
+    y = year_id or db.scalar(select(AcademicYear.id).where(AcademicYear.is_current.is_(True)))
+    from ..services.admission_pro import is_pro
+    me = staff_for(db, p)
+    if me and is_pro(me) and not p.has_role("super_admin", "chairman", "director"):
+        return summary(db, y, me.id)  # a PRO sees only their own admissions
+    if p.can("fees:read") or p.can("discounts:write") or p.has_role("principal"):
+        return summary(db, y)
+    raise HTTPException(403, "Not allowed")

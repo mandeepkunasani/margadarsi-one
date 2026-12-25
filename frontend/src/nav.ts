@@ -12,6 +12,8 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/admin', label: 'Dashboard', icon: '🏠' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
     { to: '/accounts/discount-requests', label: 'Discount requests', icon: '🙏' },
+    { to: '/admissions/pro', label: 'PRO admissions', icon: '🎁' },
+    { to: '/accounts/desks', label: 'Collections by desk', icon: '🗂️' },
     { to: '/accounts/concessions', label: 'Discounts given', icon: '🎓' },
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
@@ -49,6 +51,8 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/reports', label: 'Reports', icon: '📊' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
     { to: '/accounts/discount-requests', label: 'Discount requests', icon: '🙏' },
+    { to: '/admissions/pro', label: 'PRO admissions', icon: '🎁' },
+    { to: '/accounts/desks', label: 'Collections by desk', icon: '🗂️' },
     { to: '/accounts/concessions', label: 'Discounts given', icon: '🎓' },
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/students', label: 'Students', icon: '🎒' },
@@ -121,6 +125,8 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/accounts/structures', label: 'Fee structures', icon: '🏷️', section: 'Fees' },
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀', section: 'Fees' },
     { to: '/accounts/concessions', label: 'Concessions', icon: '🎓', section: 'Fees' },
+    { to: '/accounts/desks', label: 'Collections by desk', icon: '🗂️', section: 'Fees' },
+    { to: '/admissions/pro', label: 'PRO admissions', icon: '🎁', section: 'Fees' },
     { to: '/accounts/expenses', label: 'Expenses', icon: '📤', section: 'Accounts' },
     { to: '/accounts/income', label: 'Other income', icon: '📥', section: 'Accounts' },
     { to: '/accounts/cashbook', label: 'Cashbook', icon: '📒', section: 'Accounts' },
@@ -137,7 +143,9 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/admissions/import', label: 'Import students', icon: '⬆️' },
     { to: '/admissions/guardians', label: 'Parents & guardians', icon: '👪' },
     { to: '/admissions/links', label: 'Parent–child links', icon: '🔗' },
+    { to: '/admissions/pro', label: 'Admissions & incentive', icon: '🎁' },
     { to: '/office/certificates', label: 'Certificates', icon: '📜' },
+    { to: '/payslips', label: 'Payslips', icon: '🧾' },
     ...COMMON_END,
   ],
   teacher: [
@@ -252,15 +260,28 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/hr/attendance-records', label: 'Attendance records', icon: '🗂️' }, { to: '/leave', label: 'Leave', icon: '🏖️' },
     { to: '/accounts/salary', label: 'Salary structures', icon: '📑' }, { to: '/accounts/payroll', label: 'Payroll', icon: '🧮' }, ...COMMON_END,
   ],
-  nurse: [{ to: '/nurse', label: 'Student health', icon: '🩺' }, { to: '/health', label: 'Health records', icon: '📋' }, ...COMMON_END],
-  receptionist: [{ to: '/admissions/applications', label: 'Enquiries', icon: '📝' }, { to: '/students', label: 'Students', icon: '🎒' }, { to: '/office/gate', label: 'Gate pass & visitors', icon: '🚪' }, { to: '/gate/scan', label: 'Gate scanner', icon: '📷' }, { to: '/office/certificates', label: 'Certificates', icon: '📜' }, ...COMMON_END],
+  nurse: [{ to: '/nurse', label: 'Student health', icon: '🩺' }, { to: '/health', label: 'Health records', icon: '📋' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
+  receptionist: [
+    { to: '/office/gate', label: 'Gate pass & visitors', icon: '🚪' }, { to: '/gate/scan', label: 'Gate scanner', icon: '📷' },
+    { to: '/meeting-requests', label: 'Parent–teacher meetings', icon: '🤝' }, { to: '/admissions/applications', label: 'Enquiries & applications', icon: '📝' },
+    { to: '/students', label: 'Students', icon: '🎒' }, { to: '/office/certificates', label: 'Certificates', icon: '📜' },
+    { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
+  iit_admin: [
+    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' }, { to: '/students', label: 'Students', icon: '🎒' },
+    { to: '/exams', label: 'IIT tests & results', icon: '📝' }, { to: '/teacher/marks', label: 'Marks entry', icon: '✏️' },
+    { to: '/office/exam-papers', label: 'Hall tickets & seating', icon: '🎫' }, { to: '/tests', label: 'Online tests', icon: '🧪' },
+    { to: '/insights', label: 'Results insights', icon: '📈' }, { to: '/notices/manage', label: 'Notices', icon: '📢' },
+    { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/messages', label: 'Messages', icon: '💬' }],
   it_admin: [
     { to: '/admin/users', label: 'Users', icon: '👥' }, { to: '/admin/pending', label: 'Approvals', icon: '✅' }, { to: '/admin/settings', label: 'Settings', icon: '⚙️' },
     { to: '/admin/integrations', label: 'Integrations', icon: '🔌' }, { to: '/admin/audit', label: 'Audit & logins', icon: '🧾' },
   ],
   watchman: [{ to: '/gate/scan', label: 'Gate scanner', icon: '📷' }, { to: '/office/gate', label: 'Early pickups & visitors', icon: '🚪' }, { to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],
   support_staff: [{ to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],
-  accountant_assistant: [{ to: '/accounts/collect', label: 'Collect fee', icon: '💵' }, { to: '/accounts/invoices', label: 'Invoices', icon: '🧾' }, { to: '/accounts/payments', label: 'Payments', icon: '💳' }],
+  accountant_assistant: [
+    { to: '/accounts/desks', label: 'My fee desk', icon: '🗂️' }, { to: '/accounts/collect', label: 'Collect fee', icon: '💵' },
+    { to: '/accounts/invoices', label: 'Invoices', icon: '🧾' }, { to: '/accounts/payments', label: 'Payments & receipts', icon: '💳' },
+    { to: '/accounts/dues', label: 'Pending dues', icon: '⏳' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
 }
 
 // Chairman sees the same executive view as the Director.
@@ -288,6 +309,7 @@ export function navFor(roles: string[]): NavItem[] {
   if (roles.some(r => !['parent', 'student', 'chairman', 'director', 'super_admin'].includes(r))) out.push({ to: '/my-attendance', label: 'My attendance', icon: '📍' })
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/id-card')) out.push({ to: '/id-card', label: 'My ID card', icon: '🪪' })
   // Every staff member can ask for leave; the headmaster approves it.
+  if (roles.some(r => !['parent', 'student', 'chairman', 'director', 'super_admin'].includes(r)) && !seen.has('/payslips')) out.push({ to: '/payslips', label: 'Payslips', icon: '🧾' })
   if (roles.some(r => r !== 'parent' && r !== 'student') && !seen.has('/leave')) out.push({ to: '/leave', label: 'Leave request', icon: '🏖️' })
   // Everyone can send a suggestion or complaint.
   if (!seen.has('/feedback')) out.push({ to: '/feedback', label: 'Complaints & feedback', icon: '📮', section: 'Communication' })

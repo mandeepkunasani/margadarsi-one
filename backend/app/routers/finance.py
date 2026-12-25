@@ -113,10 +113,20 @@ def _conc_save(db, p, c: Concession, data, is_new):
 # Discounts on any fee head: given, changed or removed only by roles with discounts:write (administrator, chairman, director).
 concessions = crud_router(Concession, "/api/fees/concessions", "fees", serializer=_conc_ser, exclude_write={"approved_by"},
                           before_save=_conc_save, after_change=_conc_changed, write_perm="discounts:write")
-invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser,
+def _desk_scope(model):
+    def scope(db, p, stmt):
+        from ..services.fee_desks import my_grades
+        g = my_grades(db, p)
+        if g is None:
+            return stmt
+        return stmt.where(model.student_id.in_(select(Student.id).join(Section, Section.id == Student.section_id).where(Section.grade_id.in_(g or {0}))))
+    return scope
+
+
+invoices = crud_router(FeeInvoice, "/api/fees/invoices", "fees", search=["invoice_no", "title"], serializer=_inv_ser, scope=_desk_scope(FeeInvoice),
                        before_save=_inv_save, exclude_write={"paid_amount", "invoice_no", "gross_amount", "discount_amount", "net_amount"},
                        default_sort="-issue_date", extra_filters={"grade_id": _inv_by_grade})
-payments = crud_router(Payment, "/api/fees/payments", "fees", search=["reference", "gateway_order_id"], serializer=_pay_ser,
+payments = crud_router(Payment, "/api/fees/payments", "fees", search=["reference", "gateway_order_id"], serializer=_pay_ser, scope=_desk_scope(Payment),
                        write_perm="fees:approve", default_sort="-id")
 def _by_year(model):
     """Filter by academic year: rows dated inside the year's start and end dates. 'current' means the current year."""
@@ -221,6 +231,12 @@ class OfflinePaymentIn(BaseModel):
     notes: str = ""
 
 
+def _counted_under(db, p, student_id: int) -> int:
+    from ..services.fee_desks import collector_for
+    _desk_check(db, p, student_id)
+    return collector_for(db, p, db.get(Student, student_id))
+
+
 @router.post("/payments/record", summary="Record a counter payment (cash/UPI/bank/card/cheque) → allocation + receipt")
 def record_payment(body: OfflinePaymentIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
     s = db.get(Student, body.student_id) or _404()
@@ -229,7 +245,8 @@ def record_payment(body: OfflinePaymentIn, request: Request, db: Session = Depen
     if body.paid_on and body.paid_on > date.today():
         raise HTTPException(422, "Payment date cannot be in the future")
     pay = Payment(student_id=s.id, amount=money(body.amount), method=body.method, reference=body.reference.strip(),
-                  paid_on=body.paid_on or date.today(), collected_by=p.id, notes=body.notes, reconciled=body.method == "cash")
+                  paid_on=body.paid_on or date.today(), collected_by=_counted_under(db, p, body.student_id), notes=body.notes,
+                  reconciled=body.method == "cash")
     db.add(pay)
     db.flush()
     r = complete_payment(db, pay, body.invoice_ids)
@@ -337,12 +354,21 @@ def receipt(rid: int, db: Session = Depends(get_db), p: Principal = Depends(curr
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{r.receipt_no}.pdf"'})
 
 
+def _desk_check(db, p, student_id: int):
+    from ..services.fee_desks import grade_of, my_grades
+    g = my_grades(db, p)
+    if g is not None and grade_of(db, db.get(Student, student_id)) not in g:
+        raise HTTPException(403, "This student's class is on another accounts assistant's desk")
+
+
 @router.get("/student/{student_id}", summary="Fee account of one student (parents: own children only)")
 def student_fees(student_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
     if not p.can("fees:read"):
         assert_student_access(db, p, student_id)
         if p.has_role("teacher") and not p.has_role("parent"):
             raise HTTPException(403, "Teachers cannot view fee accounts")
+    else:
+        _desk_check(db, p, student_id)
     invs = db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == student_id, FeeInvoice.is_archived.is_(False)).order_by(FeeInvoice.due_date)).all()
     pays = db.scalars(select(Payment).where(Payment.student_id == student_id).order_by(Payment.id.desc())).all()
     conc = db.scalars(select(Concession).where(Concession.student_id == student_id, Concession.is_archived.is_(False))
@@ -433,9 +459,13 @@ def dues(grade_id: int | None = None, section_id: int | None = None, overdue_onl
         FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False)).group_by(FeeInvoice.student_id)
     if overdue_only:
         stmt = stmt.where(FeeInvoice.due_date < date.today())
+    from ..services.fee_desks import my_grades
+    desk = my_grades(db, p)
     rows = []
     for sid, amt, due, n in db.execute(stmt):
         s = db.get(Student, sid)
+        if desk is not None and (not s.section or s.section.grade_id not in desk):
+            continue
         if section_id and s.section_id != section_id:
             continue
         if grade_id and (not s.section or s.section.grade_id != grade_id):
@@ -1084,7 +1114,8 @@ def upi_decide(pid: int, body: UpiDecideIn, request: Request, db: Session = Depe
         raise HTTPException(404, "No pending UPI payment with that number")
     parents = guardian_user_ids(db, pay.student_id)
     if body.approve:
-        pay.collected_by = p.id
+        from ..services.fee_desks import collector_for
+        pay.collected_by = collector_for(db, p, db.get(Student, pay.student_id))  # counts under the class's accounts desk
         pay.reconciled = True
         pay.notes = (body.note or "UPI payment checked by the office")[:255]
         r = complete_payment(db, pay, pay.invoice_ids)
@@ -1325,3 +1356,44 @@ def cancel_discount(rid: int, db: Session = Depends(get_db), p: Principal = Depe
     r.status = "cancelled"
     db.commit()
     return {"ok": True}
+
+
+
+@router.get("/desks", summary="Collections per accounts desk (each assistant's classes): billed, collected and still due")
+def desk_summary(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    from ..models import Grade
+    from ..services.fee_desks import desks, my_grades
+    y = db.get(AcademicYear, year_id) if year_id else db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    mine = my_grades(db, p)
+    gname = {g.id: g.name for g in db.scalars(select(Grade))}
+    gorder = {g.id: g.order for g in db.scalars(select(Grade))}
+    per_grade: dict[int, dict] = {}
+    rows = db.execute(select(Section.grade_id, func.count(func.distinct(FeeInvoice.student_id)), func.sum(FeeInvoice.net_amount), func.sum(FeeInvoice.paid_amount))
+                      .join(Student, Student.id == FeeInvoice.student_id).join(Section, Section.id == Student.section_id)
+                      .where(FeeInvoice.academic_year_id == y.id, FeeInvoice.is_archived.is_(False), FeeInvoice.status != "cancelled")
+                      .group_by(Section.grade_id)).all()
+    for g, n, net, paid in rows:
+        per_grade[g] = {"grade_id": g, "class": gname.get(g, ""), "students": n, "billed": float(money(net)), "collected": float(money(paid)),
+                        "due": float(money(net) - money(paid))}
+    start, end = y.start_date, y.end_date
+    by_user = dict(db.execute(select(Payment.collected_by, func.sum(Payment.amount)).where(
+        Payment.status == "success", Payment.paid_on.between(start, end)).group_by(Payment.collected_by)).all())
+    from ..models import User
+    out = []
+    for d in desks(db):
+        if mine is not None and d["user_id"] != p.id:
+            continue
+        cls = sorted((per_grade.get(g) or {"grade_id": g, "class": gname.get(g, ""), "students": 0, "billed": 0, "collected": 0, "due": 0}
+                      for g in d["grade_ids"]), key=lambda r: gorder.get(r["grade_id"], 0))
+        out.append({"staff_id": d["staff_id"], "user_id": d["user_id"], "name": d["name"], "classes": cls,
+                    "students": sum(c["students"] for c in cls), "billed": sum(c["billed"] for c in cls),
+                    "collected": sum(c["collected"] for c in cls), "due": sum(c["due"] for c in cls),
+                    "received_by_desk": float(money(by_user.get(d["user_id"]) or 0))})
+    others = []
+    if mine is None:
+        desk_users = {d["user_id"] for d in desks(db)}
+        for uid, amt in by_user.items():
+            if uid not in desk_users:
+                u = db.get(User, uid) if uid else None
+                others.append({"name": u.full_name if u else "Online / parents", "amount": float(money(amt))})
+    return {"year": y.name, "desks": out, "others": others}

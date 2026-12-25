@@ -229,6 +229,9 @@ def compute_payslip(db: Session, staff: Staff, year: int, month: int, working_da
     for a in ss.allowances or []:
         amt = money(basic_full * Decimal(str(a["percent_of_basic"])) / 100) if "percent_of_basic" in a else money(a.get("amount"))
         allowances.append({"name": a["name"], "amount": float(money(amt * factor))})
+    from .admission_pro import admissions_by, is_pro, rates
+    if is_pro(staff) and (n := admissions_by(db, staff.id, start, end)):
+        allowances.append({"name": f"Admission incentive ({n} admissions)", "amount": float(money(rates(db)[1] * n))})
     gross = money(basic + sum((money(a["amount"]) for a in allowances), D0))
     deductions = []
     for d in ss.deductions or []:  # configurable — no statutory rate is hardcoded
