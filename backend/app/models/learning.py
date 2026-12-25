@@ -2,7 +2,7 @@
 and the feedback box."""
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Entity
@@ -38,7 +38,9 @@ class QuizQuestion(Entity):
 class QuizSession(Entity):
     """A student writing a proctored online test: they gave camera and screen permission; teachers watch live."""
     __tablename__ = "quiz_sessions"
-    __table_args__ = (UniqueConstraint("quiz_id", "student_id"),)
+    # one live (not archived) session per student; a cancelled or re-allowed test keeps the old one archived
+    __table_args__ = (Index("uq_quiz_sessions_live", "quiz_id", "student_id", unique=True,
+                            postgresql_where=text("is_archived = false"), sqlite_where=text("is_archived = 0")),)
     quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id"), index=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -62,7 +64,8 @@ class ProctorFrame(Entity):
 
 class QuizAttempt(Entity):
     __tablename__ = "quiz_attempts"
-    __table_args__ = (UniqueConstraint("quiz_id", "student_id"),)
+    __table_args__ = (Index("uq_quiz_attempts_live", "quiz_id", "student_id", unique=True,
+                            postgresql_where=text("is_archived = false"), sqlite_where=text("is_archived = 0")),)
     quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id"), index=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
     answers: Mapped[dict] = mapped_column(JSON, default=dict)  # question id -> chosen option index

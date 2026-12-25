@@ -115,7 +115,7 @@ function LiveImg({ sid, kind, at }: { sid: number; kind: string; at: string | nu
     : <div className={`flex w-full items-center justify-center rounded bg-slate-800 text-xs text-slate-400 ${kind === 'camera' ? 'aspect-[4/3]' : 'aspect-video'}`}>{kind === 'camera' ? 'No camera' : 'No screen'}</div>
 }
 
-const FLAG: Record<string, string> = { tab_hidden: 'Left the page', window_blur: 'Clicked outside', fullscreen_exit: 'Left full screen', camera_off: 'Camera off', screen_off: 'Screen share off',
+const FLAG: Record<string, string> = { allowed_again: 'Allowed again', tab_hidden: 'Left the page', window_blur: 'Clicked outside', fullscreen_exit: 'Left full screen', camera_off: 'Camera off', screen_off: 'Screen share off',
   shared_again: 'Shared again', tab_back: 'Came back', started: 'Started', stopped: 'Stopped by teacher' }
 
 /** Teachers and administrators: every student writing the test, with their face and screen, refreshed every few seconds. */
@@ -129,6 +129,13 @@ export function ProctorWatchPage() {
     if (!reason) return
     try { await api.post(`/api/learn/proctor/${r.session_id}/stop`, { reason }); toast('success', `${r.name}'s test stopped`); q.refetch() } catch (e: any) { toast('error', e.message) }
   }
+  const again = async (r: any) => { try { await api.post(`/api/learn/proctor/${r.session_id}/allow-again`); toast('success', `${r.name} can write the test again`); q.refetch() } catch (e: any) { toast('error', e.message) } }
+  const cancelAll = async () => {
+    const reason = window.prompt('Cancel this test for the whole class? Every camera stops and answers so far are kept aside. Reason:')
+    if (!reason) return
+    try { const x = await api.post<any>(`/api/learn/quizzes/${id}/cancel`, { reason }); toast('success', `Test cancelled (${x.sessions_stopped} stopped). Hold it again from Online tests.`); q.refetch() } catch (e: any) { toast('error', e.message) }
+  }
+  const holdAgain = async () => { try { await api.post(`/api/learn/quizzes/${id}/reconduct`, {}); toast('success', 'Test is open again'); q.refetch() } catch (e: any) { toast('error', e.message) } }
   if (q.isLoading) return <Spinner />
   if (q.error) return <ErrorBox error={q.error} />
   const d = q.data
@@ -136,13 +143,15 @@ export function ProctorWatchPage() {
   const count = (f: (r: any) => boolean) => (d.students as any[]).filter(f).length
   return <div>
     <PageHeader title={`Watching: ${d.quiz.title}`} subtitle={`${d.quiz.subject} · ${d.quiz.section}${d.quiz.minutes ? ` · ${d.quiz.minutes} min` : ''} — pictures refresh every few seconds`}
-      actions={<select className="input w-44" value={show} onChange={e => setShow(e.target.value as any)}><option value="all">Everyone</option><option value="live">Writing now</option><option value="warn">With warnings</option></select>} />
+      actions={<><select className="input w-44" value={show} onChange={e => setShow(e.target.value as any)}><option value="all">Everyone</option><option value="live">Writing now</option><option value="warn">With warnings</option></select>
+        {d.quiz.status === 'draft' ? <button className="btn-primary" onClick={holdAgain}>Hold test again</button> : <button className="btn-ghost text-red-600" onClick={cancelAll}>Cancel whole test</button>}</>} />
     {!d.quiz.proctored && <div className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">This test does not ask for camera and screen. Edit the test and tick “Watch students” to watch it.</div>}
     <div className="mb-4 flex flex-wrap gap-2 text-sm">
       <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">Writing now: {count(r => r.online)}</span>
       <span className="rounded-full bg-slate-100 px-3 py-1">Handed in: {count(r => r.status === 'handed_in')}</span>
       <span className="rounded-full bg-slate-100 px-3 py-1">Not started: {count(r => r.status === 'not_started')}</span>
       <span className="rounded-full bg-red-100 px-3 py-1 text-red-800">With warnings: {count(r => r.warnings > 0)}</span>
+      <span className="rounded-full bg-slate-100 px-3 py-1">Camera allowed: {count(r => r.camera_ok)} · Screen shared: {count(r => r.screen_ok)}</span>
     </div>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{rows.map(r => (
       <div key={r.student_id} className={`card space-y-2 p-3 ${r.warnings > 0 ? 'ring-2 ring-red-300' : ''}`}>
@@ -155,7 +164,12 @@ export function ProctorWatchPage() {
           {(r.flags || []).filter((f: any) => !['started', 'tab_back', 'shared_again'].includes(f.kind)).slice(-4).map((f: any, i: number) =>
             <span key={i} className="rounded bg-amber-100 px-1.5 text-amber-800" title={f.note}>{FLAG[f.kind] || f.kind} {new Date(f.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>)}
         </div>}
-        {r.session_id && r.status === 'live' && <button className="btn-ghost btn-sm text-red-600" onClick={() => stop(r)}>Stop this student's test</button>}
+        {r.session_id && <div className="flex gap-3 text-xs"><span className={r.camera_ok ? 'text-emerald-700' : 'text-red-600'}>{r.camera_ok ? '✓ Camera allowed' : '✗ Camera not shared'}</span>
+          <span className={r.screen_ok ? 'text-emerald-700' : 'text-red-600'}>{r.screen_ok ? '✓ Screen shared' : '✗ Screen not shared'}</span></div>}
+        <div className="flex flex-wrap gap-2">
+          {r.session_id && r.status === 'live' && <button className="btn-ghost btn-sm text-red-600" onClick={() => stop(r)}>Stop camera & test</button>}
+          {r.session_id && r.status === 'stopped' && <button className="btn-ghost btn-sm text-emerald-700" onClick={() => again(r)}>Allow to write again</button>}
+        </div>
       </div>))}</div>
   </div>
 }

@@ -31,3 +31,14 @@ def iit_staff_cond():
 
 def is_iit_staff(st: Staff | None) -> bool:
     return bool(st) and ("IIT" in (st.designation or "").upper() or "IIT" in (st.department or "").upper())
+
+
+def iit_subject_ids_q():
+    from ..models import Subject
+    return select(Subject.id).where(or_(func.upper(Subject.code).like("IIT%"), func.upper(Subject.name).like("%IIT%")))
+
+
+def is_iit_subject(db: Session, subject_id: int | None) -> bool:
+    from ..models import Subject
+    sub = db.get(Subject, subject_id) if subject_id else None
+    return bool(sub and ("IIT" in (sub.code or "").upper() or "IIT" in (sub.name or "").upper()))

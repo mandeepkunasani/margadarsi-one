@@ -77,9 +77,9 @@ def _my_child(db: Session, p: Principal, student_id: int | None) -> Student:
 def _teaches(db: Session, p: Principal, section_id: int, subject_id: int | None = None) -> bool:
     if _leader(p):
         return True
-    from ..services.iit_scope import is_iit_section, only_iit
+    from ..services.iit_scope import is_iit_section, is_iit_subject, only_iit
     if only_iit(p):
-        return is_iit_section(db, section_id)
+        return is_iit_section(db, section_id) and (subject_id is None or is_iit_subject(db, subject_id))
     if subject_id is not None and teacher_can_subject(db, p, section_id, subject_id):
         return True
     return section_id in class_teacher_section_ids(db, p)
@@ -127,10 +127,10 @@ def _quiz_row(db: Session, q: Quiz, fam: dict[int, list[Student]] | None = None)
     d = to_dict(q, extra={"section": _sec_label(db, q.section_id), "subject": _sub_name(db, q.subject_id),
                           "teacher": _staff_name(db.get(Staff, q.staff_id) if q.staff_id else None),
                           "questions": len(qs), "total": sum(x.marks for x in qs),
-                          "attempts": len(list(db.scalars(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id))))})
+                          "attempts": len(list(db.scalars(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False)))))})
     if fam is not None:
         kids = fam.get(q.section_id, [])
-        mine = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(
+        mine = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(QuizAttempt.is_archived.is_(False),
             QuizAttempt.quiz_id == q.id, QuizAttempt.student_id.in_([k.id for k in kids] or [0])))}
         d["children"] = [{"student_id": k.id, "name": k.full_name, "score": mine[k.id].score if k.id in mine else None,
                           "done": k.id in mine} for k in kids]
@@ -148,7 +148,8 @@ def list_quizzes(section_id: int | None = None, year_id: int | None = None, db: 
         return [_quiz_row(db, q) for q in db.scalars(stmt.limit(300))]
     from ..services.iit_scope import iit_section_ids_q, only_iit
     if only_iit(p):
-        return [_quiz_row(db, q) for q in db.scalars(stmt.where(Quiz.section_id.in_(iit_section_ids_q())).limit(300))]
+        from ..services.iit_scope import iit_subject_ids_q
+        return [_quiz_row(db, q) for q in db.scalars(stmt.where(Quiz.section_id.in_(iit_section_ids_q()), Quiz.subject_id.in_(iit_subject_ids_q())).limit(300))]
     mine = teacher_section_ids(db, p)
     fam = _family_sections(db, p)
     out = []
@@ -208,7 +209,7 @@ def update_quiz(qid: int, body: QuizIn, request: Request, db: Session = Depends(
     q = db.get(Quiz, qid) or _404()
     if _quiz_visible(db, p, q) != "staff" or not _teaches(db, p, body.section_id, body.subject_id):
         _403("Only the subject teacher, class teacher or school leaders can change this test")
-    taken = db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id)) is not None
+    taken = db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False))) is not None
     was = q.status
     for k, v in body.model_dump(exclude={"questions"}).items():
         if taken and k in ("section_id", "subject_id"):
@@ -259,7 +260,7 @@ def get_quiz(qid: int, student_id: int | None = None, db: Session = Depends(get_
     if kind == "family":
         kid = _my_child(db, p, student_id) if student_id or p.has_role("student") else None
         if kid:
-            attempt = db.scalar(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id))
+            attempt = db.scalar(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id, QuizAttempt.is_archived.is_(False)))
     reveal = kind == "staff" or (attempt is not None and q.show_answers)
     out["items"] = [{"id": x.id, "number": x.number, "text": x.text, "options": x.options, "topic": x.topic, "marks": x.marks,
                      **({"answer": x.answer} if reveal else {}),
@@ -286,11 +287,11 @@ def take_quiz(qid: int, body: AttemptIn, request: Request, db: Session = Depends
         raise HTTPException(409, "This test isn't open")
     if q.due_on and today > q.due_on:
         raise HTTPException(409, "The last day for this test has passed")
-    if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id)):
+    if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id, QuizAttempt.is_archived.is_(False))):
         raise HTTPException(409, f"{kid.first_name} has already taken this test")
     sess = None
     if q.proctored:
-        sess = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id))
+        sess = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id, QuizSession.is_archived.is_(False)))
         if not sess or sess.status != "live" or not (sess.camera_ok and sess.screen_ok):
             raise HTTPException(409, "This test is watched: share your camera and screen first" if not sess or sess.status == "live"
                                 else "The teacher stopped this test for you")
@@ -314,7 +315,7 @@ def quiz_results(qid: int, db: Session = Depends(get_db), p: Principal = Depends
     if _quiz_visible(db, p, q) != "staff":
         _403()
     qs = _questions(db, q.id)
-    attempts = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id))}
+    attempts = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False)))}
     kids = list(db.scalars(select(Student).where(Student.section_id == q.section_id, Student.status == "active")
                            .order_by(Student.roll_number, Student.first_name)))
     topic = defaultdict(lambda: [0, 0])
@@ -344,7 +345,7 @@ def weak_topics(student_id: int | None = None, db: Session = Depends(get_db), p:
     kid = db.get(Student, student_id) or _404()
     tally = defaultdict(lambda: {"right": 0, "of": 0, "subject": ""})
     tests = []
-    for a in db.scalars(select(QuizAttempt).where(QuizAttempt.student_id == kid.id).order_by(QuizAttempt.id.desc())):
+    for a in db.scalars(select(QuizAttempt).where(QuizAttempt.student_id == kid.id, QuizAttempt.is_archived.is_(False)).order_by(QuizAttempt.id.desc())):
         q = db.get(Quiz, a.quiz_id)
         if not q or q.is_archived:
             continue
@@ -1149,10 +1150,10 @@ def proctor_start(qid: int, body: ProctorStartIn, request: Request, db: Session 
         raise HTTPException(422, "Allow both the camera and screen sharing to write this test")
     if q.status != "open":
         raise HTTPException(409, "This test isn't open")
-    if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id)):
+    if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id, QuizAttempt.is_archived.is_(False))):
         raise HTTPException(409, "Already handed in")
     now = datetime.now(timezone.utc)
-    s = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id))
+    s = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id, QuizSession.is_archived.is_(False)))
     if s and s.status == "stopped":
         raise HTTPException(409, "The teacher stopped this test for you. Ask your teacher.")
     if not s:
@@ -1221,8 +1222,8 @@ def proctor_watch(qid: int, db: Session = Depends(get_db), p: Principal = Depend
     if _quiz_visible(db, p, q) != "staff":
         _403("Only the subject teacher, class teacher, IIT admin (IIT tests) and school administrators can watch this test")
     now = datetime.now(timezone.utc)
-    sess = {s.student_id: s for s in db.scalars(select(QuizSession).where(QuizSession.quiz_id == q.id))}
-    done = set(db.scalars(select(QuizAttempt.student_id).where(QuizAttempt.quiz_id == q.id)))
+    sess = {s.student_id: s for s in db.scalars(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.is_archived.is_(False)))}
+    done = set(db.scalars(select(QuizAttempt.student_id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False))))
     frames = {(sid, kind): t for sid, kind, t in db.execute(select(ProctorFrame.session_id, ProctorFrame.kind, ProctorFrame.taken_at)
                                                                .where(ProctorFrame.session_id.in_([s.id for s in sess.values()] or [0])))}
     rows = []
@@ -1273,3 +1274,68 @@ def proctor_status(sid: int, db: Session = Depends(get_db), p: Principal = Depen
     s = _my_session(db, p, sid)
     stop = next((f for f in reversed(s.flags or []) if f.get("kind") == "stopped"), None)
     return {"status": s.status, "reason": stop.get("note") if stop else ""}
+
+
+
+def _staff_quiz(db: Session, p: Principal, qid: int) -> Quiz:
+    q = db.get(Quiz, qid) or _404()
+    if _quiz_visible(db, p, q) != "staff":
+        _403("Only the subject teacher, class teacher, IIT admin (IIT tests) and school administrators can do this")
+    return q
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/quizzes/{qid}/cancel", summary="Cancel a test for the whole class: answers so far are kept aside (archived) and it can be held again")
+def cancel_quiz(qid: int, body: CancelIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    q = _staff_quiz(db, p, qid)
+    now = datetime.now(timezone.utc)
+    n_att = n_sess = 0
+    for a in db.scalars(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False))):
+        a.is_archived = True
+        n_att += 1
+    for s in db.scalars(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.is_archived.is_(False))):
+        s.flags = list(s.flags or []) + [{"at": now.isoformat(), "kind": "stopped", "note": f"Test cancelled: {body.reason}"}]
+        s.status, s.stopped_by, s.is_archived = "stopped", p.id, True
+        n_sess += 1
+    q.status = "draft"
+    kids = list(db.scalars(select(Student.id).where(Student.section_id == q.section_id, Student.status == "active")))
+    users = {u for k in kids for u in guardian_user_ids(db, k)} | set(db.scalars(select(Student.user_id).where(Student.id.in_(kids or [0]), Student.user_id.is_not(None))))
+    notify(db, users, f"Online test cancelled: {q.title}", f"{body.reason}. It will be held again; you will get a message when it opens.", "homework",
+           link="/tests", channels=(), loop=getattr(request.app.state, "loop", None))
+    audit(db, p, "cancel", "quizzes", q.id, after={"reason": body.reason, "attempts_set_aside": n_att, "sessions_stopped": n_sess}, request=request)
+    db.commit()
+    return {"ok": True, "attempts_set_aside": n_att, "sessions_stopped": n_sess}
+
+
+class ReconductIn(BaseModel):
+    opens_on: date | None = None
+    due_on: date | None = None
+
+
+@router.post("/quizzes/{qid}/reconduct", summary="Open a cancelled test again for the class, with new dates")
+def reconduct_quiz(qid: int, body: ReconductIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    q = _staff_quiz(db, p, qid)
+    if not _questions(db, q.id):
+        raise HTTPException(422, "Add at least one question first")
+    q.opens_on, q.due_on, q.status = body.opens_on or date.today(), body.due_on, "open"
+    _announce_quiz(db, q, request)
+    audit(db, p, "reconduct", "quizzes", q.id, after={"opens_on": str(q.opens_on), "due_on": str(q.due_on)}, request=request)
+    db.commit()
+    return _quiz_row(db, q)
+
+
+@router.post("/proctor/{sid}/allow-again", summary="Let one student write the test again (their stopped attempt is kept aside)")
+def proctor_allow_again(sid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    s = db.get(QuizSession, sid) or _404()
+    _staff_quiz(db, p, s.quiz_id)
+    now = datetime.now(timezone.utc)
+    s.flags = list(s.flags or []) + [{"at": now.isoformat(), "kind": "allowed_again", "note": "Allowed to write again"}]
+    s.is_archived = True
+    for a in db.scalars(select(QuizAttempt).where(QuizAttempt.quiz_id == s.quiz_id, QuizAttempt.student_id == s.student_id, QuizAttempt.is_archived.is_(False))):
+        a.is_archived = True
+    audit(db, p, "allow_again", "quiz_sessions", s.id, request=request)
+    db.commit()
+    return {"ok": True}

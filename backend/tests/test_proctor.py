@@ -46,3 +46,22 @@ def test_teacher_can_stop_a_cheating_student(client, school, db):
     assert client.get(f"/api/learn/proctor/{sid}/status", headers=stu).json()["status"] == "stopped"
     item = client.get(f"/api/learn/quizzes/{q['id']}", headers=stu).json()["items"][0]
     assert client.post(f"/api/learn/quizzes/{q['id']}/attempt", headers=stu, json={"answers": {str(item["id"]): 1}}).status_code == 409
+
+
+def test_cancel_reconduct_and_allow_again(client, school, db):
+    q = _quiz(client, school, proctored=False)
+    stu = login(client, "student1")
+    item = client.get(f"/api/learn/quizzes/{q['id']}", headers=stu).json()["items"][0]
+    assert client.post(f"/api/learn/quizzes/{q['id']}/attempt", headers=stu, json={"answers": {str(item["id"]): 1}}).status_code == 200
+    t = login(client, "teacher")
+    assert client.post(f"/api/learn/quizzes/{q['id']}/cancel", headers=t, json={"reason": "Paper leaked"}).json()["attempts_set_aside"] == 1
+    assert client.post(f"/api/learn/quizzes/{q['id']}/reconduct", headers=t, json={}).json()["status"] == "open"
+    item = client.get(f"/api/learn/quizzes/{q['id']}", headers=stu).json()["items"][0]
+    assert client.post(f"/api/learn/quizzes/{q['id']}/attempt", headers=stu, json={"answers": {str(item["id"]): 0}}).status_code == 200
+    # a stopped student allowed again
+    q2 = _quiz(client, school)
+    sid = client.post(f"/api/learn/quizzes/{q2['id']}/proctor/start", headers=stu, json={"camera": True, "screen": True}).json()["session_id"]
+    client.post(f"/api/learn/proctor/{sid}/stop", headers=t, json={"reason": "Phone"})
+    assert client.post(f"/api/learn/quizzes/{q2['id']}/proctor/start", headers=stu, json={"camera": True, "screen": True}).status_code == 409
+    assert client.post(f"/api/learn/proctor/{sid}/allow-again", headers=t).status_code == 200
+    assert client.post(f"/api/learn/quizzes/{q2['id']}/proctor/start", headers=stu, json={"camera": True, "screen": True}).status_code == 200
