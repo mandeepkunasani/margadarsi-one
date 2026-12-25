@@ -297,7 +297,7 @@ export function DiscountRequests() {
   const toast = useToast()
   const [status, setStatus] = useState('requested')
   const q = useQuery({ queryKey: ['discount-requests', status], queryFn: () => api.get('/api/fees/discount-requests' + qs({ status })) })
-  const cats = useQuery({ queryKey: ['fee-cats'], queryFn: () => api.get('/api/fees/categories') })
+  const cats = useQuery({ queryKey: ['fee-cats'], queryFn: () => api.get('/api/fees/categories' + qs({ page_size: 200 })) })
   const [open, setOpen] = useState<any>(null)
   const [form, setForm] = useState<any>({})
   const start = (r: any) => { setOpen(r); setForm({ category_id: r.category_id, mode: r.percent ? 'percent' : 'amount', value: r.percent ?? r.amount, note: '' }) }
@@ -326,7 +326,7 @@ export function DiscountRequests() {
       {open && <div className="space-y-3">
         <p className="text-sm text-slate-600">Asked: <b>{ask(open)}</b> off the {open.fee_name} ({inr(open.fee_amount)} for the year). Reason: “{open.reason}”</p>
         <Field label="On fee"><select className="input" value={form.category_id || ''} onChange={e => setForm({ ...form, category_id: e.target.value })}>
-          {(cats.data || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          {(Array.isArray(cats.data) ? cats.data : cats.data?.items || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Give as"><select className="input" value={form.mode} onChange={e => setForm({ ...form, mode: e.target.value })}><option value="percent">Percent</option><option value="amount">Amount (₹)</option></select></Field>
           <Field label={form.mode === 'percent' ? 'Percent off' : 'Amount off (₹)'}><input className="input" type="number" min={0} value={form.value ?? ''} onChange={e => setForm({ ...form, value: e.target.value })} /></Field>
