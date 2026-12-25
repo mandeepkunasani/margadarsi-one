@@ -87,7 +87,8 @@ describe('Login', () => {
     await userEvent.type(screen.getByLabelText(/^password/i), 'Margadarsi@2026')
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }))
     await waitFor(() => expect(screen.getByText('Teacher home')).toBeInTheDocument())
-    expect(JSON.parse(localStorage.getItem('mo.tokens')!).access_token).toBe('a')
+    expect(JSON.parse(sessionStorage.getItem('mo.tokens')!).access_token).toBe('a')  // this tab only
+    expect(localStorage.getItem('mo.tokens')).toBeNull()  // not shared with other tabs unless "keep me signed in"
     expect(f).toHaveBeenCalledWith('/api/auth/login', expect.objectContaining({ method: 'POST' }))
   })
 

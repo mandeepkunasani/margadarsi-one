@@ -14,12 +14,12 @@ const ChildCtx = createContext<{ childId?: number; setChildId: (n: number) => vo
 export function ChildProvider({ children }: { children: ReactNode }) {
   const { hasRole } = useAuth()
   const q = useQuery({ queryKey: ['dash', 'parent'], queryFn: () => api.get('/api/dashboard/parent'), enabled: hasRole('parent') })
-  const [childId, setChildId] = useState<number | undefined>(() => Number(localStorage.getItem('mo.child')) || undefined)
+  const [childId, setChildId] = useState<number | undefined>(() => Number(sessionStorage.getItem('mo.child')) || undefined)
   useEffect(() => {
     const kids = q.data?.children || []
     if (kids.length && !kids.some((k: any) => k.id === childId)) setChildId(kids[0].id)
   }, [q.data, childId])
-  useEffect(() => { if (childId) try { localStorage.setItem('mo.child', String(childId)) } catch { /* */ } }, [childId])
+  useEffect(() => { if (childId) try { sessionStorage.setItem('mo.child', String(childId)) } catch { /* */ } }, [childId])
   const kids = q.data?.children || []
   // only ever use a child linked to this login (a choice saved by another login on this phone is ignored)
   const valid = kids.some((k: any) => k.id === childId) ? childId : kids[0]?.id

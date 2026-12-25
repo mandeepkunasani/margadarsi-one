@@ -1041,7 +1041,10 @@ def upi_claim(body: UpiClaimIn, request: Request, db: Session = Depends(get_db),
     db.add(pay)
     db.flush()
     office = list(db.scalars(select(UserRoleAssignment.user_id).join(Role).where(Role.code.in_(["super_admin", "accountant"]))))
-    notify(db, office, "UPI payment to check", f"Rs. {amount} for student #{body.student_id}, reference {utr}", "fees",
+    stu = db.get(Student, body.student_id)
+    sec = db.get(Section, stu.section_id) if stu and stu.section_id else None
+    who = f"{stu.full_name} ({stu.admission_number}{', ' + sec.label if sec else ''})" if stu else f"student #{body.student_id}"
+    notify(db, office, "UPI payment to check", f"Rs. {amount} for {who}, UPI reference {utr}", "fees",
            link="/accounts/upi", channels=())
     audit(db, p, "upi_claim", "payments", pay.id, after={"amount": float(amount), "utr": utr}, request=request)
     db.commit()

@@ -31,6 +31,7 @@ export function Logo({ light = false, compact = false }: { light?: boolean; comp
 
 function Bell() {
   const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const toast = useToast()
   const q = useQuery({ queryKey: ['notifications'], queryFn: () => api.get('/api/comms/notifications'), refetchInterval: 60_000 })
@@ -56,8 +57,9 @@ function Bell() {
           <ul className="max-h-[70dvh] overflow-y-auto overscroll-contain sm:max-h-[min(28rem,calc(100dvh-9rem))]">
             {items.length === 0 && <li className="p-4 text-sm text-slate-500">No notifications</li>}
             {items.map((n: any) => (
-              <li key={n.id} className={`border-b border-slate-100 px-3 py-2 text-sm ${n.read_at ? '' : 'bg-brand-50'}`}>
-                <div className="break-words font-medium">{n.title}</div>
+              <li key={n.id} className={`border-b border-slate-100 px-3 py-2 text-sm ${n.read_at ? '' : 'bg-brand-50'} ${n.link ? 'cursor-pointer hover:bg-slate-50' : ''}`}
+                onClick={() => { if (!n.link) return; setOpen(false); api.post(`/api/comms/notifications/${n.id}/read`).catch(() => {}).finally(() => qc.invalidateQueries({ queryKey: ['notifications'] })); navigate(n.link) }}>
+                <div className="break-words font-medium">{n.title}{n.link && <span className="ml-1 text-xs text-brand-600">Open →</span>}</div>
                 {n.body && <div className="break-words text-xs text-slate-600">{n.body}</div>}
                 <div className="mt-0.5 flex flex-wrap gap-1 text-[10px] text-slate-400">
                   {ago(n.created_at)} · {Object.entries(n.delivery || {}).map(([ch, st]) => `${ch}: ${st}`).join(' · ')}

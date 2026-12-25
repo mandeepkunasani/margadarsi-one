@@ -1,16 +1,26 @@
 // API client: bearer auth with automatic refresh-token rotation, JSON + multipart + file downloads.
 export type Tokens = { access_token: string; refresh_token: string }
 
+// Each browser tab keeps its own sign-in (sessionStorage), so an admin tab and a parent tab can be open side by side,
+// and a new tab asks for the login. "Keep me signed in on this device" also keeps it in localStorage, so a phone stays
+// signed in after the app is closed.
 const KEY = 'mo.tokens'
-let tokens: Tokens | null = (() => {
-  try { return JSON.parse(localStorage.getItem(KEY) || 'null') } catch { return null }
-})()
+const read = (s: () => Storage): Tokens | null => { try { return JSON.parse(s().getItem(KEY) || 'null') } catch { return null } }
+const tabTokens = read(() => sessionStorage)
+let remember = !tabTokens && !!read(() => localStorage)
+let tokens: Tokens | null = tabTokens || (remember ? read(() => localStorage) : null)
 let onLogout: () => void = () => {}
 
-export function setTokens(t: Tokens | null) {
+export function setTokens(t: Tokens | null, keep?: boolean) {
+  if (keep !== undefined) remember = keep
   tokens = t
-  try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY) } catch { /* private mode */ }
+  try { t ? sessionStorage.setItem(KEY, JSON.stringify(t)) : sessionStorage.removeItem(KEY) } catch { /* private mode */ }
+  try {
+    if (t && remember) localStorage.setItem(KEY, JSON.stringify(t))
+    else if (!t || keep === false) localStorage.removeItem(KEY)
+  } catch { /* private mode */ }
 }
+export const getRefresh = () => tokens?.refresh_token || ''
 export const getAccess = () => tokens?.access_token || ''
 export const hasSession = () => !!tokens
 export function onSessionEnd(fn: () => void) { onLogout = fn }

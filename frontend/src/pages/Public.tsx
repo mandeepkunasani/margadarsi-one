@@ -440,13 +440,14 @@ export function Login() {
   const nav = useNavigate()
   const [params] = useSearchParams()
   const [d, setD] = useState({ username: '', password: '', mfa: '' })
+  const [keep, setKeep] = useState(false)
   const [needMfa, setNeedMfa] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
-      const u = await login(d.username.trim(), d.password, needMfa ? d.mfa : undefined)
+      const u = await login(d.username.trim(), d.password, needMfa ? d.mfa : undefined, keep)
       nav(params.get('next') || u.home, { replace: true })
     } catch (e: any) {
       if (e.data?.detail?.mfa_required) { setNeedMfa(true); setErr('') } else setErr(e.message)
@@ -458,6 +459,8 @@ export function Login() {
         <Field label="Username, mobile or email"><input className="input" autoComplete="username" required value={d.username} onChange={e => setD({ ...d, username: e.target.value })} /></Field>
         <Field label="Password"><input className="input" type="password" autoComplete="current-password" required value={d.password} onChange={e => setD({ ...d, password: e.target.value })} /></Field>
         {needMfa && <Field label="Authenticator code"><input className="input" inputMode="numeric" autoFocus required value={d.mfa} onChange={e => setD({ ...d, mfa: e.target.value })} /></Field>}
+        <label className="flex items-start gap-2 text-sm text-slate-600"><input type="checkbox" className="mt-0.5" checked={keep} onChange={e => setKeep(e.target.checked)} />
+          <span>Keep me signed in on this device <span className="block text-xs text-slate-400">Leave it off on a shared computer. Each browser tab signs in on its own.</span></span></label>
         {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</div>}
         <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         <div className="text-center text-sm"><Link to="/forgot-password" className="text-brand-600">Forgot password?</Link></div>
