@@ -65,3 +65,12 @@ def test_cancel_reconduct_and_allow_again(client, school, db):
     assert client.post(f"/api/learn/quizzes/{q2['id']}/proctor/start", headers=stu, json={"camera": True, "screen": True}).status_code == 409
     assert client.post(f"/api/learn/proctor/{sid}/allow-again", headers=t).status_code == 200
     assert client.post(f"/api/learn/quizzes/{q2['id']}/proctor/start", headers=stu, json={"camera": True, "screen": True}).status_code == 200
+
+
+def test_leaders_watch_and_cancel_any_test(client, school, db):
+    q = _quiz(client, school)
+    for who in ("director", "admin"):
+        h = login(client, who)
+        assert any(x["id"] == q["id"] for x in client.get("/api/learn/quizzes", headers=h).json())
+        assert client.get(f"/api/learn/quizzes/{q['id']}/proctor", headers=h).status_code == 200
+    assert client.post(f"/api/learn/quizzes/{q['id']}/cancel", headers=login(client, "director"), json={"reason": "Re-test"}).status_code == 200
