@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { YearPicker, useYear } from '../components/YearPicker'
 import { AchievementsWall } from './Extras'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -163,7 +164,8 @@ export function MarksEntry() {
   const [params] = useSearchParams()
   const s = useStructure()
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !can('exams:write') })
-  const ex = useQuery({ queryKey: ['assessments-open'], queryFn: () => api.get('/api/exams/assessments?page_size=100'), enabled: can('exams:read') })
+  const yr = useYear()
+  const ex = useQuery({ queryKey: ['assessments-open', yr.year], queryFn: () => api.get(`/api/exams/assessments?page_size=100&academic_year_id=${yr.year || 'current'}`), enabled: can('exams:read') && yr.ready })
   const [aid, setAid] = useState<number | ''>(params.get('aid') ? Number(params.get('aid')) : '')
   // Everyone sees only the classes and subjects that have a paper in the chosen exam (a teacher: only the ones they teach),
   // with how many marks are already in. Subjects with no paper, like Art or PE, are left out.
@@ -188,7 +190,7 @@ export function MarksEntry() {
   return (
     <div>
       <PageHeader title="Marks entry" subtitle={can('exams:write') ? 'Enter or change marks for any class and subject. Every change is kept in the audit history.' : 'Every change is kept in the audit history. After approval, use a correction request.'}
-        actions={<><select className="input w-44" value={aid} onChange={e => { setAid(Number(e.target.value)); setCls('') }}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
+        actions={<>{can('exams:read') && <YearPicker y={yr} onChange={() => { setAid(''); setCls('') }} />}<select className="input w-44" value={aid} onChange={e => { setAid(Number(e.target.value)); setCls('') }}><option value="">Exam</option>{exams.map((a: any) => <option key={a.id} value={a.id}>{a.name} ({a.status})</option>)}</select>
           <select className="input w-56" value={cls} onChange={e => setCls(e.target.value)}><option value="">Class & subject</option>{options.map((o: any) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></>} />
       {!aid || !pick ? <div className="card"><Empty title={aid && mo.data && !mo.data.length ? (can('exams:write') ? 'This exam has no papers in the exam timetable yet' : 'None of the subjects you teach has a paper in this exam') : 'Choose an exam, class and subject'} /></div> : q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="card">
@@ -231,7 +233,8 @@ export function ExamControl() {
 }
 
 function MarksProgress() {
-  const ex = useQuery({ queryKey: ['assessments-all'], queryFn: () => api.get('/api/exams/assessments?page_size=100') })
+  const yr = useYear()
+  const ex = useQuery({ queryKey: ['assessments-all', yr.year], queryFn: () => api.get(`/api/exams/assessments?page_size=100&academic_year_id=${yr.year || 'current'}`), enabled: yr.ready })
   const [aid, setAid] = useState<number | ''>('')
   const [only, setOnly] = useState('all')
   const pr = useQuery({ queryKey: ['progress', aid], queryFn: () => api.get('/api/exams/progress?assessment_id=' + aid), enabled: !!aid })
@@ -240,6 +243,7 @@ function MarksProgress() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
+        <YearPicker y={yr} onChange={() => setAid('')} />
         <select className="input w-56" value={aid} onChange={e => setAid(Number(e.target.value))}><option value="">Select exam</option>{ex.data?.items?.map((x: any) => <option key={x.id} value={x.id}>{x.name} ({x.status})</option>)}</select>
         <select className="input w-40" value={only} onChange={e => setOnly(e.target.value)}><option value="all">All subjects</option><option value="pending">Still to enter</option><option value="done">Entered</option></select>
         {pr.data && <span className="text-sm text-slate-500">{done} of {pr.data.length} class subjects fully entered</span>}
@@ -255,7 +259,8 @@ function MarksProgress() {
 }
 
 function PublishPanel() {
-  const ex = useQuery({ queryKey: ['assessments-all'], queryFn: () => api.get('/api/exams/assessments?page_size=100') })
+  const yr = useYear()
+  const ex = useQuery({ queryKey: ['assessments-all', yr.year], queryFn: () => api.get(`/api/exams/assessments?page_size=100&academic_year_id=${yr.year || 'current'}`), enabled: yr.ready })
   const [aid, setAid] = useState<number | ''>('')
   const [sec, setSec] = useState<number | ''>('')
   const cards = useQuery({ queryKey: ['cards', aid], queryFn: () => api.get('/api/exams/report-cards?assessment_id=' + aid), enabled: !!aid })
@@ -267,6 +272,7 @@ function PublishPanel() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
+        <YearPicker y={yr} onChange={() => setAid('')} />
         <select className="input w-56" value={aid} onChange={e => setAid(Number(e.target.value))}><option value="">Select exam</option>{ex.data?.items?.map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         {a && <><Badge value={a.status} />
           <button className="btn-ghost" onClick={() => act('generate', 'Report cards computed')}>1. Compute report cards</button>
@@ -312,14 +318,15 @@ function Corrections() {
 
 export function TeacherHomework() {
   const { classes } = useMyClasses()
-  const q = useQuery({ queryKey: ['hw'], queryFn: () => api.get('/api/homework') })
+  const yr = useYear()
+  const q = useQuery({ queryKey: ['hw', yr.year], queryFn: () => api.get('/api/homework' + qs({ year_id: yr.year || undefined })), enabled: yr.ready })
   const [creating, setCreating] = useState(false)
   const [subs, setSubs] = useState<any>(null)
   const toast = useToast()
   const opts = (classes || []).filter((c: any) => c.subject_id)
   return (
     <div>
-      <PageHeader title="Homework" actions={<button className="btn-primary" onClick={() => setCreating(true)}>+ New homework</button>} />
+      <PageHeader title="Homework" actions={<><YearPicker y={yr} /><button className="btn-primary" onClick={() => setCreating(true)}>+ New homework</button></>} />
       <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="No homework set yet" columns={[
         { key: 'section_label', label: 'Class' }, { key: 'subject_name', label: 'Subject' }, { key: 'title', label: 'Title' }, { key: 'due_date', label: 'Due', render: r => fmtDate(r.due_date) },
         { key: 'submissions', label: 'Submitted' }, { key: 'attachments', label: 'Files', render: r => r.attachments.length },

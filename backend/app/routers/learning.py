@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.years import sections_in_year
 from ..db import get_db
 from ..deps import (Principal, audit, class_teacher_section_ids, current, parent_student_ids, staff_for, student_for,
                     teacher_can_subject, teacher_section_ids, to_dict)
@@ -132,10 +133,12 @@ def _quiz_row(db: Session, q: Quiz, fam: dict[int, list[Student]] | None = None)
 
 
 @router.get("/quizzes")
-def list_quizzes(section_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
-    stmt = select(Quiz).where(Quiz.is_archived.is_(False)).order_by(Quiz.id.desc())
+def list_quizzes(section_id: int | None = None, year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    stmt = select(Quiz).where(Quiz.is_archived.is_(False)).order_by(Quiz.opens_on.desc(), Quiz.id.desc())
     if section_id:
         stmt = stmt.where(Quiz.section_id == section_id)
+    else:
+        stmt = stmt.where(Quiz.section_id.in_(sections_in_year(year_id)))  # one academic year at a time
     if _leader(p):
         return [_quiz_row(db, q) for q in db.scalars(stmt.limit(300))]
     mine = teacher_section_ids(db, p)
@@ -744,11 +747,13 @@ def _plan_row(db: Session, lp: LessonPlan) -> dict:
 
 
 @router.get("/lesson-plans")
-def plans(section_id: int | None = None, status: str | None = None, week: date | None = None,
+def plans(section_id: int | None = None, status: str | None = None, week: date | None = None, year_id: int | None = None,
           db: Session = Depends(get_db), p: Principal = Depends(current)):
     stmt = select(LessonPlan).where(LessonPlan.is_archived.is_(False)).order_by(LessonPlan.week_start.desc(), LessonPlan.id.desc())
     if section_id:
         stmt = stmt.where(LessonPlan.section_id == section_id)
+    else:
+        stmt = stmt.where(LessonPlan.section_id.in_(sections_in_year(year_id)))  # one academic year at a time
     if status:
         stmt = stmt.where(LessonPlan.status == status)
     if week:

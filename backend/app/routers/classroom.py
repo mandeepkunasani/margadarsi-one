@@ -226,6 +226,8 @@ def class_exams(db: Session = Depends(get_db), p: Principal = Depends(current)):
         for a in _exams_for_grades(db, {s.grade_id for s in secs}):
             seats, _ = seating(db, a)
             for sec in secs:
+                if a.academic_year_id and sec.academic_year_id != a.academic_year_id:
+                    continue  # last year's class with this year's exam, or the other way round
                 papers = _exam_papers(db, a, sec.grade_id)
                 if not papers:
                     continue
@@ -239,6 +241,8 @@ def class_exams(db: Session = Depends(get_db), p: Principal = Depends(current)):
     for a in _exams_for_grades(db, grades):
         seats = {x["student_id"]: x for x in seating(db, a)[0]}
         for k in kids:
+            if a.academic_year_id and k.section.academic_year_id != a.academic_year_id:
+                continue
             papers = _exam_papers(db, a, k.section.grade_id)
             if not papers:
                 continue

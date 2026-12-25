@@ -1,4 +1,5 @@
 // Online tests, parent-teacher meetings, health records, lesson plans, results insights, the feedback box and database copies.
+import { YearPicker, useYear } from '../components/YearPicker'
 import { useQuery } from '@tanstack/react-query'
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { api, download, fmtDate, fmtDateTime, qs, today } from '../api'
@@ -77,7 +78,8 @@ function StaffTests() {
   const opts = useTeachOptions()
   const toast = useToast()
   const confirm = useConfirm()
-  const q = useQuery({ queryKey: ['quizzes'], queryFn: () => api.get('/api/learn/quizzes') })
+  const yr = useYear()
+  const q = useQuery({ queryKey: ['quizzes', yr.year], queryFn: () => api.get('/api/learn/quizzes' + qs({ year_id: yr.year || undefined })), enabled: yr.ready })
   const [edit, setEdit] = useState<any>(null)
   const [results, setResults] = useState<number | null>(null)
   const open = async (id?: number) => {
@@ -105,7 +107,7 @@ function StaffTests() {
   return (
     <div className="space-y-4">
       <PageHeader title="Online tests" subtitle="Set quick multiple-choice tests. The app marks them and shows which topics each child finds hard."
-        actions={opts.pairs.length > 0 && <button className="btn-primary" onClick={() => open()}>+ New test</button>} />
+        actions={<><YearPicker y={yr} />{opts.pairs.length > 0 && <button className="btn-primary" onClick={() => open()}>+ New test</button>}</>} />
       {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : rows.length === 0 ? <div className="card"><Empty title="No tests yet" hint={opts.pairs.length ? 'Tap "New test" to set the first one.' : 'Tests can be set by the teacher of a class and subject.'} /></div> :
         <div className="card"><SimpleTable rows={rows} columns={[
           { key: 'title', label: 'Test', render: r => <div><div className="font-medium">{r.title}</div><div className="text-xs text-slate-500">{r.subject} · {r.section}{r.teacher ? ` · ${r.teacher}` : ''}</div></div> },
@@ -442,16 +444,19 @@ function PlanCard({ p, reviewer, onChange, onEdit }: { p: any; reviewer?: boolea
 }
 
 function PlanList({ status, reviewer }: { status?: string; reviewer?: boolean }) {
-  const q = useQuery({ queryKey: ['plans', status], queryFn: () => api.get('/api/learn/lesson-plans' + qs({ status })) })
+  const yr = useYear()
+  const q = useQuery({ queryKey: ['plans', status, yr.year], queryFn: () => api.get('/api/learn/lesson-plans' + qs({ status, year_id: yr.year || undefined })), enabled: yr.ready })
   if (q.isLoading) return <Spinner />
   if (q.error) return <ErrorBox error={q.error} />
-  if (!q.data.length) return <div className="card"><Empty title={status === 'submitted' ? 'No plans waiting for review' : 'No plans yet'} /></div>
-  return <div className="grid gap-3 lg:grid-cols-2">{q.data.map((p: any) => <PlanCard key={p.id} p={p} reviewer={reviewer} onChange={q.refetch} />)}</div>
+  return <div><div className="mb-3"><YearPicker y={yr} /></div>
+    {!q.data.length ? <div className="card"><Empty title={status === 'submitted' ? 'No plans waiting for review' : 'No plans yet'} /></div>
+      : <div className="grid gap-3 lg:grid-cols-2">{q.data.map((p: any) => <PlanCard key={p.id} p={p} reviewer={reviewer} onChange={q.refetch} />)}</div>}</div>
 }
 
 function MyPlans({ opts, reviewer }: { opts: ReturnType<typeof useTeachOptions>; reviewer: boolean }) {
   const toast = useToast()
-  const q = useQuery({ queryKey: ['plans', 'all'], queryFn: () => api.get('/api/learn/lesson-plans') })
+  const yr = useYear()
+  const q = useQuery({ queryKey: ['plans', 'all', yr.year], queryFn: () => api.get('/api/learn/lesson-plans' + qs({ year_id: yr.year || undefined })), enabled: yr.ready })
   const [form, setForm] = useState<any>(null)
   const pair = form ? opts.pairs.find(p => pairKey(p) === form.pair) : undefined
   const units = useQuery({ queryKey: ['syllabus', pair?.grade_id, pair?.subject_id], queryFn: () => api.get('/api/learn/syllabus' + qs({ grade_id: pair!.grade_id, subject_id: pair!.subject_id })), enabled: !!pair?.grade_id })

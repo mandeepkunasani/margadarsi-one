@@ -32,7 +32,7 @@ export default function PageFx() {
     const tag = () => {
       let batch = 0
       document.querySelectorAll('section, .card, [data-fx]').forEach((el) => {
-        if (seen.has(el) || el.closest('[role=dialog], .fixed')) return
+        if (seen.has(el) || el.closest('[role=dialog], .fixed, header, [data-nofx]')) return
         seen.add(el)
         const r = el.getBoundingClientRect()
         if (r.top < window.innerHeight && r.bottom > 0) play(el, 120 + Math.min(batch++ * 90, 540) + (n ? 0 : 150))

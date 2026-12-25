@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ..services.years import sections_in_year
 from ..crud import crud_router
 from ..db import get_db
 from ..deps import (Principal, accessible_student_ids, assert_student_access, audit, current, parent_student_ids, require,
@@ -30,7 +31,16 @@ def _sched_ser(db, e):
 
 
 assessments = crud_router(Assessment, "/api/exams/assessments", "exams", search=["name"], exclude_write={"status"})
-schedules = crud_router(ExamSchedule, "/api/exams/schedules", "exams", serializer=_sched_ser, default_sort="exam_date")
+def _sched_year(stmt, val):
+    from ..services.years import current_year_id
+    yid = current_year_id() if val == "current" else int(val) if str(val).isdigit() else None
+    if yid is None:
+        raise HTTPException(422, "Invalid academic year")
+    return stmt.where(ExamSchedule.assessment_id.in_(select(Assessment.id).where(Assessment.academic_year_id == yid)))
+
+
+schedules = crud_router(ExamSchedule, "/api/exams/schedules", "exams", serializer=_sched_ser, default_sort="exam_date",
+                        extra_filters={"academic_year_id": _sched_year})
 scales = crud_router(GradeScale, "/api/exams/grade-scales", "exams", default_sort="-min_percent")
 
 
@@ -519,8 +529,15 @@ async def add_attachment(hid: int, file: UploadFile = File(...), db: Session = D
 
 
 @hw.get("", summary="Homework visible to you (teacher: own classes; student: own class; parent: children's classes)")
-def list_hw(section_id: int | None = None, student_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+def list_hw(section_id: int | None = None, student_id: int | None = None, year_id: int | None = None,
+            db: Session = Depends(get_db), p: Principal = Depends(current)):
+    # one academic year at a time (default: the current one); a section picked already fixes the year
     stmt = select(Homework).where(Homework.is_archived.is_(False))
+    if not section_id:
+        stmt = stmt.where(Homework.section_id.in_(sections_in_year(year_id)))
+    if not (p.can("homework:read") or staff_for(db, p)):
+        from .checkins import now_local
+        stmt = stmt.where(Homework.assigned_date <= now_local().date())  # students and parents see homework once it is set
     if p.can("homework:read"):
         secs = None
     else:

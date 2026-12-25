@@ -1,4 +1,5 @@
 // Office tools: substitute teachers, certificates, exam hall tickets and seating, gate passes and visitors.
+import { YearPicker, useYear } from '../components/YearPicker'
 import { QrScanButton } from '../components/QrScanner'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
@@ -305,7 +306,8 @@ export function VerifyCertificate() {
 // ───────── hall tickets and seating ─────────
 export function ExamPrintPage() {
   const { can } = useAuth()
-  const exams = useQuery({ queryKey: ['assess-all'], queryFn: () => api.get('/api/exams/assessments?page_size=200&sort=-start_date') })
+  const yr = useYear()
+  const exams = useQuery({ queryKey: ['assess-all', yr.year], queryFn: () => api.get(`/api/exams/assessments?page_size=200&sort=start_date&academic_year_id=${yr.year || 'current'}`), enabled: yr.ready })
   const st = useStructure()
   const [aid, setAid] = useState('')
   const rooms = useQuery({ queryKey: ['exam-rooms'], queryFn: () => api.get('/api/office/exam-rooms') })
@@ -318,6 +320,7 @@ export function ExamPrintPage() {
     <div>
       <PageHeader title="Hall tickets and seating" subtitle="Print a hall ticket for every student and a seating plan for every room. Classes are mixed so neighbours come from different classes." />
       <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="text-sm">Academic year<div className="mt-1"><YearPicker y={yr} onChange={() => setAid('')} /></div></label>
         <label className="text-sm">Exam<select className="input mt-1 w-64" value={aid} onChange={e => setAid(e.target.value)}><option value="">Choose an exam</option>{list.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         {aid && <button className="btn-primary" onClick={() => download(`/api/office/exams/${aid}/seating?fmt=pdf`, 'seating-plan.pdf', true)}>Print seating plan</button>}
       </div>
