@@ -109,6 +109,9 @@ def _in_section(stmt, val):
 
 def _student_desk_scope(db, p, stmt):
     from ..services.fee_desks import my_grades
+    from ..services.iit_scope import iit_section_ids_q, only_iit
+    if only_iit(p):
+        stmt = stmt.where(Student.section_id.in_(iit_section_ids_q()))
     g = my_grades(db, p)
     if g is None:
         return stmt

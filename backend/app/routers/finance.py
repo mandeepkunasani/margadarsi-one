@@ -779,12 +779,20 @@ def _staff_ser(db, s: Staff):
 
 
 def _staff_save(db, p, s: Staff, data, is_new):
+    from ..services.iit_scope import is_iit_staff, only_iit
+    if only_iit(p) and not is_iit_staff(s):
+        raise HTTPException(403, "The IIT admin adds and edits only IIT Foundation staff (designation with “IIT”)")
     if not s.employee_id:
         from ..services.infra import next_number
         s.employee_id = next_number(db, Staff, Staff.employee_id, "EMP", 4)
 
 
-staff_router = crud_router(Staff, "/api/hr/staff", "staff", search=["first_name", "last_name", "employee_id", "phone", "designation"],
+def _iit_staff_scope(db, p, stmt):
+    from ..services.iit_scope import iit_staff_cond, only_iit
+    return stmt.where(iit_staff_cond()) if only_iit(p) else stmt
+
+
+staff_router = crud_router(Staff, "/api/hr/staff", "staff", search=["first_name", "last_name", "employee_id", "phone", "designation"], scope=_iit_staff_scope,
                            exclude_write={"user_id"}, serializer=_staff_ser, before_save=_staff_save, default_sort="first_name", tag="hr")
 
 

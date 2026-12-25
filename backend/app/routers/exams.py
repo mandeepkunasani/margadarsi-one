@@ -31,7 +31,19 @@ def _sched_ser(db, e):
     return {"subject_name": s.name if s else "", "grade_name": g.name if g else ""}
 
 
-assessments = crud_router(Assessment, "/api/exams/assessments", "exams", search=["name"], exclude_write={"status"})
+def _iit_assess_scope(db, p, stmt):
+    from ..services.iit_scope import only_iit
+    return stmt.where(Assessment.category == "iit") if only_iit(p) else stmt
+
+
+def _iit_assess_save(db, p, obj, data, is_new):
+    from ..services.iit_scope import only_iit
+    if only_iit(p):
+        obj.category = "iit"  # the IIT admin's tests are always IIT Foundation tests
+
+
+assessments = crud_router(Assessment, "/api/exams/assessments", "exams", search=["name"], exclude_write={"status"},
+                          scope=_iit_assess_scope, before_save=_iit_assess_save)
 def _sched_year(stmt, val):
     from ..services.years import current_year_id
     yid = current_year_id() if val == "current" else int(val) if str(val).isdigit() else None
@@ -40,8 +52,20 @@ def _sched_year(stmt, val):
     return stmt.where(ExamSchedule.assessment_id.in_(select(Assessment.id).where(Assessment.academic_year_id == yid)))
 
 
+def _iit_sched_scope(db, p, stmt):
+    from ..services.iit_scope import only_iit
+    return stmt.where(ExamSchedule.assessment_id.in_(select(Assessment.id).where(Assessment.category == "iit"))) if only_iit(p) else stmt
+
+
+def _iit_sched_save(db, p, obj, data, is_new):
+    from ..services.iit_scope import only_iit
+    a = db.get(Assessment, obj.assessment_id) if obj.assessment_id else None
+    if only_iit(p) and (not a or a.category != "iit"):
+        raise HTTPException(403, "The IIT admin manages only IIT Foundation tests")
+
+
 schedules = crud_router(ExamSchedule, "/api/exams/schedules", "exams", serializer=_sched_ser, default_sort="exam_date",
-                        extra_filters={"academic_year_id": _sched_year})
+                        extra_filters={"academic_year_id": _sched_year}, scope=_iit_sched_scope, before_save=_iit_sched_save)
 scales = crud_router(GradeScale, "/api/exams/grade-scales", "exams", default_sort="-min_percent")
 
 
@@ -61,6 +85,9 @@ def _check_marks_access(db, p, section_id, subject_id):
 
 @router.get("/marks-options", summary="Classes and subjects that have a paper in this exam, with how many marks are in")
 def marks_options(assessment_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.iit_scope import only_iit
+    if only_iit(p) and (getattr(db.get(Assessment, assessment_id), "category", "") or "") != "iit":
+        raise HTTPException(403, "The IIT admin sees only IIT Foundation tests")
     mine = None  # office staff see every class; a teacher sees only the class subjects they teach
     if not p.can("exams:write"):
         st = staff_for(db, p)

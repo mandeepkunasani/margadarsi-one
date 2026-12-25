@@ -13,7 +13,8 @@ from ..services.years import sections_in_year
 from ..db import get_db
 from ..deps import (Principal, audit, class_teacher_section_ids, current, parent_student_ids, staff_for, student_for,
                     teacher_can_subject, teacher_section_ids, to_dict)
-from ..models import (Assessment, DbBackup, Feedback, Grade, HealthRecord, LessonPlan, Mark, PtmSlot, Quiz, QuizAttempt, QuizQuestion,
+from ..models import (Assessment, DbBackup, Feedback, Grade, HealthRecord, LessonPlan, Mark, ProctorFrame, PtmSlot, Quiz, QuizAttempt, QuizQuestion,
+                      QuizSession,
                       Section, Staff, Student, Subject, SyllabusUnit, TeacherAssignment, User)
 from ..services.gps import staff_with_roles
 from ..services.notify import notify
@@ -76,6 +77,9 @@ def _my_child(db: Session, p: Principal, student_id: int | None) -> Student:
 def _teaches(db: Session, p: Principal, section_id: int, subject_id: int | None = None) -> bool:
     if _leader(p):
         return True
+    from ..services.iit_scope import is_iit_section, only_iit
+    if only_iit(p):
+        return is_iit_section(db, section_id)
     if subject_id is not None and teacher_can_subject(db, p, section_id, subject_id):
         return True
     return section_id in class_teacher_section_ids(db, p)
@@ -100,6 +104,7 @@ class QuizIn(BaseModel):
     minutes: int | None = None
     status: str = "draft"
     show_answers: bool = True
+    proctored: bool = True
     questions: list[QIn] = []
 
 
@@ -141,6 +146,9 @@ def list_quizzes(section_id: int | None = None, year_id: int | None = None, db: 
         stmt = stmt.where(Quiz.section_id.in_(sections_in_year(year_id)))  # one academic year at a time
     if _leader(p):
         return [_quiz_row(db, q) for q in db.scalars(stmt.limit(300))]
+    from ..services.iit_scope import iit_section_ids_q, only_iit
+    if only_iit(p):
+        return [_quiz_row(db, q) for q in db.scalars(stmt.where(Quiz.section_id.in_(iit_section_ids_q())).limit(300))]
     mine = teacher_section_ids(db, p)
     fam = _family_sections(db, p)
     out = []
@@ -280,6 +288,15 @@ def take_quiz(qid: int, body: AttemptIn, request: Request, db: Session = Depends
         raise HTTPException(409, "The last day for this test has passed")
     if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id)):
         raise HTTPException(409, f"{kid.first_name} has already taken this test")
+    sess = None
+    if q.proctored:
+        sess = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id))
+        if not sess or sess.status != "live" or not (sess.camera_ok and sess.screen_ok):
+            raise HTTPException(409, "This test is watched: share your camera and screen first" if not sess or sess.status == "live"
+                                else "The teacher stopped this test for you")
+        if not sess.last_seen_at or datetime.now(timezone.utc) - _aware(sess.last_seen_at) > timedelta(seconds=120):
+            raise HTTPException(409, "Your camera and screen stopped reaching the school. Share them again, then hand in.")
+        sess.status = "submitted"
     qs = _questions(db, q.id)
     score = sum(x.marks for x in qs if body.answers.get(str(x.id)) == x.answer)
     a = QuizAttempt(quiz_id=q.id, student_id=kid.id, answers={k: v for k, v in body.answers.items()},
@@ -1108,3 +1125,151 @@ def backup_download(bid: int, request: Request, db: Session = Depends(get_db), p
     db.commit()
     name = f"margadarsi-one-{b.taken_at.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime('%Y-%m-%d-%H%M')}.jsonl.gz"
     return Response(b.data, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+
+# ═════════════ Proctored (watched) online tests ═════════════
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+class ProctorStartIn(BaseModel):
+    student_id: int | None = None
+    camera: bool
+    screen: bool
+
+
+@router.post("/quizzes/{qid}/proctor/start", summary="Student: start a watched test after allowing the webcam and screen sharing")
+def proctor_start(qid: int, body: ProctorStartIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    q = db.get(Quiz, qid) or _404()
+    if q.is_archived or _quiz_visible(db, p, q) != "family":
+        _403("This test isn't for your class")
+    kid = _my_child(db, p, body.student_id)
+    if not (body.camera and body.screen):
+        raise HTTPException(422, "Allow both the camera and screen sharing to write this test")
+    if q.status != "open":
+        raise HTTPException(409, "This test isn't open")
+    if db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.student_id == kid.id)):
+        raise HTTPException(409, "Already handed in")
+    now = datetime.now(timezone.utc)
+    s = db.scalar(select(QuizSession).where(QuizSession.quiz_id == q.id, QuizSession.student_id == kid.id))
+    if s and s.status == "stopped":
+        raise HTTPException(409, "The teacher stopped this test for you. Ask your teacher.")
+    if not s:
+        s = QuizSession(quiz_id=q.id, student_id=kid.id, started_at=now, flags=[])
+        db.add(s)
+    s.camera_ok, s.screen_ok, s.last_seen_at, s.status = True, True, now, "live"
+    s.flags = list(s.flags or []) + [{"at": now.isoformat(), "kind": "started", "note": "Camera and screen shared"}]
+    db.flush()
+    audit(db, p, "proctor_start", "quiz_sessions", s.id, after={"quiz": q.id, "student": kid.id}, request=request)
+    db.commit()
+    return {"session_id": s.id}
+
+
+def _my_session(db: Session, p: Principal, sid: int) -> QuizSession:
+    s = db.get(QuizSession, sid) or _404()
+    _my_child(db, p, s.student_id)
+    return s
+
+
+@router.post("/proctor/{sid}/frame", summary="Student's browser: the latest webcam or screen picture (JPEG body), every few seconds")
+async def proctor_frame(sid: int, kind: str, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    if kind not in ("camera", "screen"):
+        raise HTTPException(422, "kind is camera or screen")
+    s = _my_session(db, p, sid)
+    data = await request.body()
+    if not data or len(data) > 400_000 or not data.startswith(b"\xff\xd8"):
+        raise HTTPException(422, "Send a JPEG picture under 400 KB")
+    now = datetime.now(timezone.utc)
+    f = db.scalar(select(ProctorFrame).where(ProctorFrame.session_id == sid, ProctorFrame.kind == kind))
+    if f:
+        f.data, f.taken_at = data, now
+    else:
+        db.add(ProctorFrame(session_id=sid, kind=kind, data=data, taken_at=now))
+    s.last_seen_at = now
+    db.commit()
+    return {"status": s.status}
+
+
+class ProctorEventIn(BaseModel):
+    kind: str = Field(pattern="^(tab_hidden|tab_back|camera_off|screen_off|fullscreen_exit|shared_again|window_blur)$")
+    note: str = Field(default="", max_length=120)
+
+
+@router.post("/proctor/{sid}/event", summary="Student's browser: something to note (left the tab, stopped the camera or screen share…)")
+def proctor_event(sid: int, body: ProctorEventIn, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    s = _my_session(db, p, sid)
+    now = datetime.now(timezone.utc)
+    s.flags = (list(s.flags or []) + [{"at": now.isoformat(), "kind": body.kind, "note": body.note}])[-200:]
+    if body.kind == "camera_off":
+        s.camera_ok = False
+    elif body.kind == "screen_off":
+        s.screen_ok = False
+    elif body.kind == "shared_again":
+        s.camera_ok = s.screen_ok = True
+    s.last_seen_at = now
+    db.commit()
+    return {"status": s.status, "camera_ok": s.camera_ok, "screen_ok": s.screen_ok}
+
+
+WARN = {"tab_hidden", "camera_off", "screen_off", "fullscreen_exit", "window_blur"}
+
+
+@router.get("/quizzes/{qid}/proctor", summary="Teachers and administrators: watch every student writing this test, live")
+def proctor_watch(qid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    q = db.get(Quiz, qid) or _404()
+    if _quiz_visible(db, p, q) != "staff":
+        _403("Only the subject teacher, class teacher, IIT admin (IIT tests) and school administrators can watch this test")
+    now = datetime.now(timezone.utc)
+    sess = {s.student_id: s for s in db.scalars(select(QuizSession).where(QuizSession.quiz_id == q.id))}
+    done = set(db.scalars(select(QuizAttempt.student_id).where(QuizAttempt.quiz_id == q.id)))
+    frames = {(sid, kind): t for sid, kind, t in db.execute(select(ProctorFrame.session_id, ProctorFrame.kind, ProctorFrame.taken_at)
+                                                               .where(ProctorFrame.session_id.in_([s.id for s in sess.values()] or [0])))}
+    rows = []
+    for st in db.scalars(select(Student).where(Student.section_id == q.section_id, Student.status == "active").order_by(Student.roll_number, Student.first_name)):
+        s = sess.get(st.id)
+        seen = _aware(s.last_seen_at) if s and s.last_seen_at else None
+        online = bool(s and s.status == "live" and seen and now - seen < timedelta(seconds=45))
+        warns = [f for f in (s.flags or []) if f.get("kind") in WARN] if s else []
+        rows.append({"student_id": st.id, "name": st.full_name, "roll": st.roll_number, "session_id": s.id if s else None,
+                     "status": "handed_in" if st.id in done else (s.status if s else "not_started"), "online": online,
+                     "camera_ok": bool(s and s.camera_ok), "screen_ok": bool(s and s.screen_ok),
+                     "last_seen": seen.isoformat() if seen else None, "warnings": len(warns), "flags": (s.flags or [])[-15:] if s else [],
+                     "camera_at": frames.get((s.id, "camera")).isoformat() if s and frames.get((s.id, "camera")) else None,
+                     "screen_at": frames.get((s.id, "screen")).isoformat() if s and frames.get((s.id, "screen")) else None})
+    return {"quiz": {"id": q.id, "title": q.title, "section": _sec_label(db, q.section_id), "subject": _sub_name(db, q.subject_id),
+                     "minutes": q.minutes, "proctored": q.proctored, "status": q.status}, "students": rows}
+
+
+@router.get("/proctor/{sid}/frame/{kind}", summary="Watchers: the latest picture of a student's webcam or screen")
+def proctor_frame_view(sid: int, kind: str, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    s = db.get(QuizSession, sid) or _404()
+    q = db.get(Quiz, s.quiz_id)
+    if _quiz_visible(db, p, q) != "staff":
+        _403()
+    f = db.scalar(select(ProctorFrame).where(ProctorFrame.session_id == sid, ProctorFrame.kind == kind)) or _404()
+    return Response(f.data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class ProctorStopIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/proctor/{sid}/stop", summary="Watcher: stop a student's test (e.g. caught cheating); they can no longer hand it in")
+def proctor_stop(sid: int, body: ProctorStopIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    s = db.get(QuizSession, sid) or _404()
+    if _quiz_visible(db, p, db.get(Quiz, s.quiz_id)) != "staff":
+        _403()
+    now = datetime.now(timezone.utc)
+    s.status, s.stopped_by = "stopped", p.id
+    s.flags = list(s.flags or []) + [{"at": now.isoformat(), "kind": "stopped", "note": body.reason}]
+    audit(db, p, "proctor_stop", "quiz_sessions", s.id, after={"reason": body.reason}, request=request)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/proctor/{sid}/status", summary="Student's browser: is my watched test still live?")
+def proctor_status(sid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    s = _my_session(db, p, sid)
+    stop = next((f for f in reversed(s.flags or []) if f.get("kind") == "stopped"), None)
+    return {"status": s.status, "reason": stop.get("note") if stop else ""}

@@ -11,6 +11,7 @@ import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamCon
 import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, LibraryFinesPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
+import { ProctorWatchPage } from './pages/Proctor'
 import { DeskDuesPage, FeeDesksPage, MyAdmittedStudentsPage, ProAdmissionsPage } from './pages/ProAdmissions'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments, DiscountRequests } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
@@ -77,6 +78,7 @@ export default function App() {
         <Route path="/comms/staff" element={<StaffMessages />} />
         <Route path="/meeting" element={<MeetingPage />} />
         <Route path="/tests" element={<TestsPage />} />
+        <Route path="/tests/:id/watch" element={<ProctorWatchPage />} />
         <Route path="/meetings/parents" element={<StaffMeetingsPage />} />
         <Route path="/parent-meeting" element={<ParentMeetingPage />} />
         <Route path="/health" element={<HealthPage />} />

@@ -3,9 +3,11 @@ import { YearPicker, useYear } from '../components/YearPicker'
 import { useQuery } from '@tanstack/react-query'
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { api, download, fmtDate, fmtDateTime, qs, today } from '../api'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { Badge, Empty, ErrorBox, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, Tabs, useConfirm, useToast } from '../components/ui'
 import { useChild } from './Portal'
+import { ProctorGate, useProctor } from './Proctor'
 
 const LEADERS = ['super_admin', 'chairman', 'director', 'principal']
 
@@ -34,14 +36,15 @@ function KidPicker() {
 /** Classes and subjects this person can set work for: a teacher's own, or every class for school leaders. */
 function useTeachOptions() {
   const { hasRole } = useAuth()
-  const leader = hasRole(...LEADERS)
+  const iit = hasRole('iit_admin') && !hasRole(...LEADERS)
+  const leader = hasRole(...LEADERS) || iit  // the IIT admin sets tests for the IIT sections (the server only lists those)
   const t = useQuery({ queryKey: ['dash', 'teacher'], queryFn: () => api.get('/api/dashboard/teacher'), enabled: !leader && hasRole('teacher') })
   const secs = useQuery({ queryKey: ['all-sections'], queryFn: () => api.get('/api/academics/sections?academic_year_id=current&page_size=500'), enabled: leader })
   const subs = useQuery({ queryKey: ['all-subjects'], queryFn: () => api.get('/api/academics/subjects?page_size=500'), enabled: leader })
   return useMemo(() => {
     if (leader) {
       const S = (secs.data?.items || []) as any[]
-      const U = (subs.data?.items || []) as any[]
+      const U = ((subs.data?.items || []) as any[]).filter(u => !iit || /iit/i.test(`${u.code} ${u.name}`))
       const pairs: { section_id: number; section: string; subject_id: number; subject: string; grade_id: number }[] = []
       for (const s of S) for (const u of U) if ((u.grade_ids || []).includes(s.grade_id)) pairs.push({ section_id: s.id, section: s.label, subject_id: u.id, subject: u.name, grade_id: s.grade_id })
       return { pairs, sections: S.map(s => ({ id: s.id, label: s.label, grade_id: s.grade_id })), loading: secs.isLoading || subs.isLoading }
@@ -50,7 +53,7 @@ function useTeachOptions() {
     const sec = new Map<number, any>()
     for (const c of t.data?.classes || []) sec.set(c.section_id, { id: c.section_id, label: c.section, grade_id: c.grade_id })
     return { pairs: C.map(c => ({ section_id: c.section_id, section: c.section, subject_id: c.subject_id, subject: c.subject, grade_id: c.grade_id })), sections: [...sec.values()], loading: t.isLoading }
-  }, [leader, t.data, secs.data, subs.data, t.isLoading, secs.isLoading, subs.isLoading])
+  }, [leader, iit, t.data, secs.data, subs.data, t.isLoading, secs.isLoading, subs.isLoading])
 }
 
 const pairKey = (p: { section_id: number; subject_id: number }) => `${p.section_id}:${p.subject_id}`
@@ -83,16 +86,16 @@ function StaffTests() {
   const [edit, setEdit] = useState<any>(null)
   const [results, setResults] = useState<number | null>(null)
   const open = async (id?: number) => {
-    if (!id) return setEdit({ title: '', pair: opts.pairs[0] ? pairKey(opts.pairs[0]) : '', instructions: '', opens_on: today(), due_on: '', minutes: '', status: 'draft', show_answers: true, questions: [blankQ()] })
+    if (!id) return setEdit({ title: '', pair: opts.pairs[0] ? pairKey(opts.pairs[0]) : '', instructions: '', opens_on: today(), due_on: '', minutes: '', status: 'draft', show_answers: true, proctored: true, questions: [blankQ()] })
     const d = await api.get(`/api/learn/quizzes/${id}`)
     setEdit({ id, title: d.title, pair: pairKey(d), instructions: d.instructions || '', opens_on: d.opens_on || '', due_on: d.due_on || '', minutes: d.minutes || '', status: d.status,
-      show_answers: d.show_answers, attempts: d.attempts, questions: d.items.map((x: any) => ({ text: x.text, options: [...x.options, '', '', ''].slice(0, Math.max(4, x.options.length)), answer: x.answer, topic: x.topic, marks: x.marks })) })
+      show_answers: d.show_answers, proctored: d.proctored !== false, attempts: d.attempts, questions: d.items.map((x: any) => ({ text: x.text, options: [...x.options, '', '', ''].slice(0, Math.max(4, x.options.length)), answer: x.answer, topic: x.topic, marks: x.marks })) })
   }
   const save = async (status?: string) => {
     const [section_id, subject_id] = String(edit.pair).split(':').map(Number)
     if (!section_id) return toast('error', 'Choose the class and subject')
     const body = { title: edit.title, section_id, subject_id, instructions: edit.instructions, opens_on: edit.opens_on || null, due_on: edit.due_on || null,
-      minutes: edit.minutes ? Number(edit.minutes) : null, status: status || edit.status, show_answers: edit.show_answers,
+      minutes: edit.minutes ? Number(edit.minutes) : null, status: status || edit.status, show_answers: edit.show_answers, proctored: !!edit.proctored,
       questions: edit.questions.filter((x: Q) => x.text.trim()).map((x: Q) => {
         const kept = x.options.map((o, i) => ({ o: o.trim(), i })).filter(r => r.o)
         return { text: x.text, options: kept.map(r => r.o), answer: Math.max(0, kept.findIndex(r => r.i === x.answer)), topic: x.topic, marks: Number(x.marks) || 1 }
@@ -116,6 +119,7 @@ function StaffTests() {
           { key: 'due_on', label: 'Last day', render: r => r.due_on ? fmtDate(r.due_on) : '–' },
           { key: 'attempts', label: 'Taken by' },
           { key: 'a', label: '', render: r => <div className="flex flex-wrap gap-2 text-sm">
+            {r.proctored && r.status !== 'draft' && <Link className="font-medium text-red-600" to={`/tests/${r.id}/watch`}>● Watch live</Link>}
             <button className="text-brand-600" onClick={() => setResults(r.id)}>Results</button>
             <button className="text-brand-600" onClick={() => open(r.id)}>Edit</button>
             {r.status === 'draft' && <button className="text-emerald-700" onClick={async () => { try { const d = await api.get(`/api/learn/quizzes/${r.id}`); await api.put(`/api/learn/quizzes/${r.id}`, { ...d, questions: d.items, status: 'open' }); toast('success', 'Test is open'); q.refetch() } catch (e: any) { toast('error', e.message) } }}>Open</button>}
@@ -134,6 +138,8 @@ function StaffTests() {
             <Field label="Last day"><input type="date" className="input" value={edit.due_on} onChange={e => setEdit({ ...edit, due_on: e.target.value })} /></Field>
             <Field label="Time allowed (minutes)" hint="Leave empty for no limit"><input type="number" min={1} className="input" value={edit.minutes} onChange={e => setEdit({ ...edit, minutes: e.target.value })} /></Field>
             <label className="flex items-center gap-2 pt-6 text-sm"><input type="checkbox" checked={edit.show_answers} onChange={e => setEdit({ ...edit, show_answers: e.target.checked })} /> Show the right answers after they finish</label>
+            <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-1" checked={!!edit.proctored} onChange={e => setEdit({ ...edit, proctored: e.target.checked })} />
+              <span>Watch students while they write: they must allow their webcam and share their screen, and teachers see them live (needs a laptop or desktop).</span></label>
           </div>
           <Field label="Instructions"><textarea className="input" rows={2} value={edit.instructions} onChange={e => setEdit({ ...edit, instructions: e.target.value })} /></Field>
           <div className="space-y-3">
@@ -216,25 +222,37 @@ function FamilyTests() {
         {weak.data.topics.slice(0, 12).map((t: any) => <div key={t.subject + t.topic} className="space-y-1"><div className="flex justify-between text-sm"><span>{t.topic} <span className="text-xs text-slate-500">({t.subject})</span></span><b className={t.weak ? 'text-red-600' : ''}>{t.percent}%</b></div><Bar value={t.percent} /></div>)}
       </Section>}
       <Modal open={!!take} title={take?.title || ''} onClose={() => setTake(null)} wide>
-        {take && <div className="space-y-4">
-          {take.attempt && <div className="rounded-xl bg-emerald-50 p-3 text-center dark:bg-emerald-900/30"><div className="text-3xl font-bold text-emerald-700">{take.attempt.score} / {take.attempt.total}</div><div className="text-sm text-slate-600">Handed in {fmtDateTime(take.attempt.submitted_at)}</div></div>}
-          {take.instructions && !take.attempt && <p className="text-sm text-slate-600">{take.instructions}</p>}
-          {take.items.map((x: any) => (
-            <div key={x.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-              <div className="mb-2 text-sm font-medium">{x.number}. {x.text} <span className="text-xs text-slate-400">({x.marks} mark{x.marks > 1 ? 's' : ''})</span></div>
-              <div className="space-y-1.5">{x.options.map((o: string, k: number) => {
-                const chosen = take.attempt ? x.chosen === k : answers[x.id] === k
-                const right = x.answer !== undefined && x.answer === k
-                const cls = take.attempt ? (right ? 'bg-emerald-50 ring-emerald-400 dark:bg-emerald-900/30' : chosen ? 'bg-red-50 ring-red-300 dark:bg-red-900/30' : 'ring-slate-200 dark:ring-slate-700') : chosen ? 'bg-brand-50 ring-brand-500 dark:bg-brand-900/30' : 'ring-slate-200 dark:ring-slate-700'
-                return <button key={k} disabled={!!take.attempt} onClick={() => setAnswers({ ...answers, [x.id]: k })} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ring-1 ${cls}`}>
-                  <span className="font-semibold">{String.fromCharCode(65 + k)}.</span> {o}{take.attempt && right && <span className="ml-auto text-emerald-700">✓</span>}{take.attempt && chosen && !right && <span className="ml-auto text-red-600">✗</span>}</button>
-              })}</div>
-            </div>))}
-          {!take.attempt && <div className="flex justify-end"><button className="btn-primary" onClick={submit}>Hand in</button></div>}
-        </div>}
+        {take && <TakeBody take={take} kidId={kid.id} answers={answers} setAnswers={setAnswers} onSubmit={submit} />}
       </Modal>
     </div>
   )
+}
+
+function TakeBody({ take, kidId, answers, setAnswers, onSubmit }: { take: any; kidId?: number; answers: Record<string, number>; setAnswers: (a: Record<string, number>) => void; onSubmit: () => Promise<void> }) {
+  const watched = !!take.proctored && !take.attempt
+  const pr = useProctor(take.id, kidId, watched)
+  useEffect(() => { if (take.attempt) pr.stopAll() }, [take.attempt])
+  const blocked = watched && (!pr.sid || !pr.ready || !!pr.stopped)
+  return <div className="space-y-4">
+    {take.attempt && <div className="rounded-xl bg-emerald-50 p-3 text-center dark:bg-emerald-900/30"><div className="text-3xl font-bold text-emerald-700">{take.attempt.score} / {take.attempt.total}</div><div className="text-sm text-slate-600">Handed in {fmtDateTime(take.attempt.submitted_at)}</div></div>}
+    {watched && (blocked ? <ProctorGate p={pr} /> : <div className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700"><span className="animate-pulse">●</span> Camera and screen are shared with your teachers. Stay on this page until you hand in.
+      <video ref={pr.camV} className="ml-auto h-12 w-16 rounded object-cover" playsInline /><video ref={pr.scrV} className="hidden" playsInline /></div>)}
+    {!blocked && <>
+      {take.instructions && !take.attempt && <p className="text-sm text-slate-600">{take.instructions}</p>}
+      {take.items.map((x: any) => (
+        <div key={x.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+          <div className="mb-2 text-sm font-medium">{x.number}. {x.text} <span className="text-xs text-slate-400">({x.marks} mark{x.marks > 1 ? 's' : ''})</span></div>
+          <div className="space-y-1.5">{x.options.map((o: string, k: number) => {
+            const chosen = take.attempt ? x.chosen === k : answers[x.id] === k
+            const right = x.answer !== undefined && x.answer === k
+            const cls = take.attempt ? (right ? 'bg-emerald-50 ring-emerald-400 dark:bg-emerald-900/30' : chosen ? 'bg-red-50 ring-red-300 dark:bg-red-900/30' : 'ring-slate-200 dark:ring-slate-700') : chosen ? 'bg-brand-50 ring-brand-500 dark:bg-brand-900/30' : 'ring-slate-200 dark:ring-slate-700'
+            return <button key={k} disabled={!!take.attempt} onClick={() => setAnswers({ ...answers, [x.id]: k })} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ring-1 ${cls}`}>
+              <span className="font-semibold">{String.fromCharCode(65 + k)}.</span> {o}{take.attempt && right && <span className="ml-auto text-emerald-700">✓</span>}{take.attempt && chosen && !right && <span className="ml-auto text-red-600">✗</span>}</button>
+          })}</div>
+        </div>))}
+      {!take.attempt && <div className="flex justify-end"><button className="btn-primary" onClick={onSubmit}>Hand in</button></div>}
+    </>}
+  </div>
 }
 
 // ═════════════ Parent-teacher meetings ═════════════

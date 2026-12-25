@@ -48,8 +48,9 @@ ROLES: dict[str, dict] = {
     "support_staff": {"name": "Support Staff", "permissions": ["notices:read", "events:read"]},
     "watchman": {"name": "Watchman / Security", "permissions": ["notices:read", "events:read", "gate:read", "gate:write"]},
     "iit_admin": {"name": "IIT Foundation Administrator", "permissions": [
-        "academics:read", "students:read", "guardians:read", "staff:read", "attendance:read", "timetable:read", "exams:read",
-        "exams:write", "homework:read", "fees:read", "reports:read", "notices:read", "notices:write", "events:read", "messages:write"]},
+        "academics:read", "students:read", "guardians:read", "staff:read", "staff:write", "attendance:read", "timetable:read",
+        "timetable:write", "exams:read", "exams:write", "homework:read", "fees:read", "reports:read", "notices:read", "notices:write",
+        "events:read", "messages:write"]},
 }
 
 # Which roles may be obtained via self-registration (always requiring verification/approval)

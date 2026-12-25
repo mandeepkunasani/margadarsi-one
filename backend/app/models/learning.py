@@ -21,6 +21,7 @@ class Quiz(Entity):
     minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(10), default="draft", index=True)  # draft|open|closed
     show_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    proctored: Mapped[bool] = mapped_column(Boolean, default=True)  # students must share webcam + screen while writing
 
 
 class QuizQuestion(Entity):
@@ -32,6 +33,31 @@ class QuizQuestion(Entity):
     answer: Mapped[int] = mapped_column(Integer, default=0)  # index into options
     topic: Mapped[str] = mapped_column(String(100), default="")
     marks: Mapped[float] = mapped_column(Float, default=1)
+
+
+class QuizSession(Entity):
+    """A student writing a proctored online test: they gave camera and screen permission; teachers watch live."""
+    __tablename__ = "quiz_sessions"
+    __table_args__ = (UniqueConstraint("quiz_id", "student_id"),)
+    quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    camera_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    screen_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(12), default="live")  # live|submitted|stopped
+    flags: Mapped[list] = mapped_column(JSON, default=list)  # [{at, kind, note}]
+    stopped_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class ProctorFrame(Entity):
+    """The latest webcam / screen picture of a writing student (one row each, overwritten every few seconds)."""
+    __tablename__ = "proctor_frames"
+    __table_args__ = (UniqueConstraint("session_id", "kind"),)
+    session_id: Mapped[int] = mapped_column(ForeignKey("quiz_sessions.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # camera|screen
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class QuizAttempt(Entity):

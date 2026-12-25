@@ -62,6 +62,7 @@ export async function request<T = any>(method: string, url: string, body?: any, 
   if (tokens) headers.Authorization = `Bearer ${tokens.access_token}`
   let payload: BodyInit | undefined
   if (body instanceof FormData) payload = body
+  else if (body instanceof Blob) { headers['Content-Type'] = body.type || 'application/octet-stream'; payload = body }
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body) }
   let r: Response
   try { r = await fetch(url, { method, headers, body: payload }) } catch { throw new ApiError(0, messageOf(null, 0)) }

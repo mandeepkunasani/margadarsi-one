@@ -68,6 +68,9 @@ def conflicts_for(db: Session, e: TimetableEntry) -> list[str]:
 
 
 def _tt_save(db, p, obj: TimetableEntry, data, is_new):
+    from ..services.iit_scope import is_iit_section, only_iit
+    if only_iit(p) and not is_iit_section(db, obj.section_id):
+        raise HTTPException(403, "The IIT admin edits only IIT sections' timetables")
     if not 0 <= obj.day_of_week <= 5:
         raise HTTPException(422, "day_of_week must be 0 (Mon) to 5 (Sat)")
     probs = conflicts_for(db, obj)
@@ -82,9 +85,19 @@ def _tt_ser(db, e: TimetableEntry):
             "time": f"{per.start_time.strftime('%H:%M')}-{per.end_time.strftime('%H:%M')}" if per else ""}
 
 
+def _iit_tt_scope(db, p, stmt):
+    from ..services.iit_scope import iit_section_ids_q, only_iit
+    return stmt.where(TimetableEntry.section_id.in_(iit_section_ids_q())) if only_iit(p) else stmt
+
+
+def _iit_sec_scope(db, p, stmt):
+    from ..services.iit_scope import iit_section_ids_q, only_iit
+    return stmt.where(Section.id.in_(iit_section_ids_q())) if only_iit(p) else stmt
+
+
 years = crud_router(AcademicYear, "/api/academics/years", "academics", search=["name"], before_save=_year_save, default_sort="-start_date")
 grades = crud_router(Grade, "/api/academics/grades", "academics", search=["name"], default_sort="order")
-sections = crud_router(Section, "/api/academics/sections", "academics", search=["name", "room"], serializer=_section_ser, default_sort="grade_id")
+sections = crud_router(Section, "/api/academics/sections", "academics", search=["name", "room"], serializer=_section_ser, scope=_iit_sec_scope, default_sort="grade_id")
 subjects = crud_router(Subject, "/api/academics/subjects", "academics", search=["name", "code"], default_sort="name")
 def year_of_section(model):
     """Filter rows by the academic year of their section ('current' = the current year)."""
@@ -102,7 +115,7 @@ def year_of_section(model):
 assignments = crud_router(TeacherAssignment, "/api/academics/teacher-assignments", "academics", serializer=_assign_ser, before_save=_assign_save,
                           extra_filters={"academic_year_id": year_of_section(TeacherAssignment)})
 periods = crud_router(Period, "/api/academics/periods", "timetable", default_sort="number")
-timetable = crud_router(TimetableEntry, "/api/academics/timetable", "timetable", serializer=_tt_ser, before_save=_tt_save,
+timetable = crud_router(TimetableEntry, "/api/academics/timetable", "timetable", serializer=_tt_ser, before_save=_tt_save, scope=_iit_tt_scope,
                         default_sort="day_of_week", extra_filters={"academic_year_id": year_of_section(TimetableEntry)})
 events = crud_router(CalendarEvent, "/api/academics/events", "events", search=["title"], default_sort="start_date")
 
@@ -143,6 +156,9 @@ def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool 
         staff_id = st.id
     elif not (p.can("timetable:read") or p.has_role("teacher", "student", "parent")):
         raise HTTPException(403, "Not allowed")
+    from ..services.iit_scope import is_iit_section, is_iit_staff, only_iit
+    if only_iit(p) and not mine and ((section_id and not is_iit_section(db, section_id)) or (staff_id and not is_iit_staff(db.get(Staff, staff_id)))):
+        raise HTTPException(403, "The IIT admin sees only IIT sections and IIT faculty")
     stmt = select(TimetableEntry).where(TimetableEntry.is_archived.is_(False))
     if section_id:
         stmt = stmt.where(TimetableEntry.section_id == section_id)

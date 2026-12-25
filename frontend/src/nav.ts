@@ -274,9 +274,10 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/students', label: 'Students', icon: '🎒' }, { to: '/office/certificates', label: 'Certificates', icon: '📜' },
     { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
   iit_admin: [
-    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' }, { to: '/students', label: 'Students', icon: '🎒' },
+    { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' }, { to: '/students', label: 'IIT students', icon: '🎒' },
+    { to: '/hr/staff', label: 'IIT faculty', icon: '🧑‍🏫' }, { to: '/principal/timetable', label: 'IIT class timetables', icon: '🗓️' },
     { to: '/exams', label: 'IIT tests & results', icon: '📝' }, { to: '/teacher/marks', label: 'Marks entry', icon: '✏️' },
-    { to: '/office/exam-papers', label: 'Hall tickets & seating', icon: '🎫' }, { to: '/tests', label: 'Online tests', icon: '🧪' },
+    { to: '/office/exam-papers', label: 'Hall tickets & seating', icon: '🎫' }, { to: '/tests', label: 'IIT online tests (live watch)', icon: '🧪' },
     { to: '/insights', label: 'Results insights', icon: '📈' }, { to: '/notices/manage', label: 'Notices', icon: '📢' },
     { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/messages', label: 'Messages', icon: '💬' }],
   watchman: [{ to: '/gate/scan', label: 'Gate scanner', icon: '📷' }, { to: '/office/gate', label: 'Early pickups & visitors', icon: '🚪' }, { to: '/notices', label: 'Notices', icon: '📢' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, { to: '/profile', label: 'My profile', icon: '👤' }],

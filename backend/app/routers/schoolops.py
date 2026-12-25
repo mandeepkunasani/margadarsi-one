@@ -761,8 +761,15 @@ def seating(db: Session, a: Assessment) -> tuple[list[dict], int]:
     return seats, len(order) - i
 
 
+def _iit_only_exam(db, p, aid: int):
+    from ..services.iit_scope import only_iit
+    if only_iit(p) and (getattr(db.get(Assessment, aid), "category", "") or "") != "iit":
+        raise HTTPException(403, "The IIT admin sees only IIT Foundation tests")
+
+
 @router.get("/exams/{aid}/seating", summary="Seating plan for an exam (PDF with fmt=pdf)")
 def seating_plan(aid: int, fmt: str | None = None, db: Session = Depends(get_db), p: Principal = Depends(require("exams:read"))):
+    _iit_only_exam(db, p, aid)
     a = db.get(Assessment, aid) or _404("Exam not found")
     seats, unseated = seating(db, a)
     by_room: dict[str, list] = {}
@@ -796,6 +803,7 @@ def seating_plan(aid: int, fmt: str | None = None, db: Session = Depends(get_db)
 
 @router.get("/exams/{aid}/hall-tickets", summary="Hall tickets for a class (PDF), two to a page")
 def hall_tickets(aid: int, section_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("exams:read"))):
+    _iit_only_exam(db, p, aid)
     a = db.get(Assessment, aid) or _404("Exam not found")
     sec = db.get(Section, section_id) or _404("Class not found")
     return hall_ticket_pdf(db, a, sec)

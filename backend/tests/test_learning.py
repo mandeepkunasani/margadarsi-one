@@ -10,7 +10,7 @@ TODAY = date.today()
 
 
 def _quiz(school, status="open"):
-    return {"title": "Fractions check", "section_id": school["s10"].id, "subject_id": school["math"].id, "status": status,
+    return {"title": "Fractions check", "section_id": school["s10"].id, "subject_id": school["math"].id, "status": status, "proctored": False,
             "due_on": (TODAY + timedelta(days=3)).isoformat(),
             "questions": [{"text": "1/2 + 1/4 = ?", "options": ["3/4", "2/6", "1/8"], "answer": 0, "topic": "Fractions"},
                           {"text": "0.5 as a fraction", "options": ["1/5", "1/2"], "answer": 1, "topic": "Decimals"},
