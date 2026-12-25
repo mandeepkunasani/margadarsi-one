@@ -62,6 +62,13 @@ def init():
     except Exception as e:  # never block start-up; it retries on the next start
         db.rollback()
         print("2027-28 hires setup skipped:", repr(e))
+    try:
+        from .services.setup_20261225b import run as setup_b
+        if (done := setup_b(db)):
+            print("One-time setup:", done)
+    except Exception as e:
+        db.rollback()
+        print("IIT tests / expenses / library fee setup skipped:", repr(e))
     db.close()
     print("Database ready.")
 
