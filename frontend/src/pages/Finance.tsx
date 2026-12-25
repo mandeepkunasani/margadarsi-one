@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, download, fmtDate, inr, qs, today } from '../api'
 import { useAuth } from '../auth'
@@ -39,7 +39,7 @@ export function CollectPayment() {
   const sections = (st.data?.sections || []).filter((x: any) => !grade || String(x.grade_id) === grade)
   const search = useQuery({ queryKey: ['stu-search', q, section], enabled: q.length >= 2 || !!section,
     queryFn: () => api.get('/api/students/records' + qs({ q: q || undefined, section_id: section || undefined, status: 'active', sort: section ? 'roll_number' : undefined, page_size: section ? 100 : 10 })) })
-  const acc = useQuery({ queryKey: ['fee-acc', student?.id], queryFn: () => api.get(`/api/fees/student/${student.id}`), enabled: !!student })
+  const acc = useQuery({ queryKey: ['fee-acc', student?.id], queryFn: () => api.get(`/api/fees/student/${student.id}`), enabled: !!student, refetchOnWindowFocus: true })
   const [sel, setSel] = useState<number[]>([])
   const [d, setD] = useState<any>({ method: 'cash', paid_on: today() })
   const [manual, setManual] = useState(false)
@@ -295,6 +295,7 @@ export function UpiPayments() {
 
 export function DiscountRequests() {
   const toast = useToast()
+  const qc = useQueryClient()
   const [status, setStatus] = useState('requested')
   const q = useQuery({ queryKey: ['discount-requests', status], queryFn: () => api.get('/api/fees/discount-requests' + qs({ status })) })
   const cats = useQuery({ queryKey: ['fee-cats'], queryFn: () => api.get('/api/fees/categories' + qs({ page_size: 200 })) })
@@ -306,6 +307,7 @@ export function DiscountRequests() {
       const body: any = { approve, note: form.note || '' }
       if (approve) { body.category_id = Number(form.category_id); if (form.mode === 'percent') body.percent = Number(form.value); else body.amount = Number(form.value) }
       await api.post(`/api/fees/discount-requests/${open.id}/decide`, body)
+      qc.invalidateQueries({ queryKey: ['fee-acc'] }); qc.invalidateQueries({ queryKey: ['fees'] })
       toast('success', approve ? 'Approved. The unpaid bills are reduced and the parent is told.' : 'Rejected. The parent is told.')
       setOpen(null); q.refetch()
     } catch (e: any) { toast('error', e.message) }

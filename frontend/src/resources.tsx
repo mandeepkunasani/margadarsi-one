@@ -176,7 +176,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
   invoices: {
     title: 'Fee invoices', endpoint: '/api/fees/invoices', module: 'fees', canCreate: false,
     columns: [{ key: 'invoice_no', label: 'Invoice' }, { key: 'student_name', label: 'Student' }, { key: 'section_label', label: 'Class' }, { key: 'title', label: 'Title' },
-      { key: 'due_date', label: 'Due', type: 'date' }, { key: 'net_amount', label: 'Amount', type: 'money' }, { key: 'paid_amount', label: 'Paid', type: 'money' },
+      { key: 'due_date', label: 'Due', type: 'date' }, { key: 'gross_amount', label: 'Fee', type: 'money' }, { key: 'discount_amount', label: 'Discount', render: r => Number(r.discount_amount) ? <span className="text-emerald-700">− {inr(r.discount_amount)}</span> : '–' }, { key: 'net_amount', label: 'Payable', type: 'money' }, { key: 'paid_amount', label: 'Paid', type: 'money' },
       { key: 'balance', label: 'Balance', type: 'money' }, { key: 'status', label: 'Status', type: 'badge' }],
     fields: [f('title', 'Title', 'text', { required: true }), f('due_date', 'Due date', 'date', { required: true }), f('items', 'Items [{name, amount, discount}]', 'json'), f('late_fee', 'Late fee', 'number'), f('notes', 'Notes', 'textarea')],
     filters: [f('grade_id', 'Class', 'ref', { ref: refs.grade }), f('status', 'Status', 'select', { options: [['unpaid', 'Unpaid'], ['partial', 'Partial'], ['paid', 'Paid'], ['cancelled', 'Cancelled']] })],

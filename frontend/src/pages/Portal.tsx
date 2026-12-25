@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AchievementsWall } from './Extras'
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -136,7 +136,7 @@ export function ChildFees() {
   return <Wrap title={t('Fees')}>{id => <FeesView id={id} />}</Wrap>
 }
 function FeesView({ id }: { id: number }) {
-  const q = useQuery({ queryKey: ['fees', id], queryFn: () => api.get(`/api/fees/student/${id}`) })
+  const q = useQuery({ queryKey: ['fees', id], queryFn: () => api.get(`/api/fees/student/${id}`), refetchOnWindowFocus: true, refetchInterval: 30_000 })
   const online = useQuery({ queryKey: ['online-status'], queryFn: () => api.get('/api/fees/online/status') })
   const upi = useQuery({ queryKey: ['school-upi'], queryFn: () => api.get('/api/fees/upi') })
   const [upiInv, setUpiInv] = useState<any>(null)
@@ -169,9 +169,11 @@ function FeesView({ id }: { id: number }) {
     <div className="mb-4 grid gap-3 md:grid-cols-3"><Stat label={t("Outstanding")} value={inr(q.data.outstanding)} tone={q.data.outstanding > 0 ? 'red' : 'green'} icon="💰" />
       <Stat label={t("Online payment")} value={online.data?.enabled ? 'Available' : upi.data?.enabled ? 'Pay by UPI' : 'At school office'} icon="💳" hint={online.data?.enabled ? 'Confirmed only after the bank verifies it' : upi.data?.enabled ? `School UPI ID: ${upi.data.vpa}` : 'Cash / UPI / bank transfer at the office'} /></div>
     <Card title={t("Invoices")}><SimpleTable rows={q.data.invoices} columns={[{ key: 'invoice_no', label: t('Invoice') }, { key: 'title', label: t('Title') }, { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) },
-      { key: 'net_amount', label: t('Amount'), render: r => inr(r.net_amount) }, { key: 'balance', label: t('Balance'), render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
+      { key: 'gross_amount', label: t('Fee'), render: r => inr(r.gross_amount) },
+      { key: 'discount_amount', label: t('Discount'), render: r => Number(r.discount_amount) ? <span className="text-emerald-700">− {inr(r.discount_amount)}</span> : '–' },
+      { key: 'net_amount', label: t('Payable'), render: r => <b>{inr(r.net_amount)}</b> }, { key: 'balance', label: t('Balance'), render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
       { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>{t('Pay online')}</button> },
-      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => { setUpiInv(r); setPayAmt(String(Number(r.balance))) }}>{t('Pay by UPI')}</button> }]} /></Card>
+      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={async () => { const fresh = (await q.refetch()).data?.invoices?.find((i: any) => i.id === r.id) || r; setUpiInv(fresh); setPayAmt(String(Number(fresh.balance))) }}>{t('Pay by UPI')}</button> }]} /></Card>
     {upiInv && <Modal open title={`Pay by UPI — ${upiInv.title}`} onClose={() => setUpiInv(null)}>
       <Field label={t('Amount to pay now (₹)')} hint={amt > 0 && amt < Number(upiInv.balance) ? `The rest, ${inr(Number(upiInv.balance) - amt)}, stays due on this bill.` : `Full balance ${inr(upiInv.balance)}. You can lower it to pay part now.`}>
         <input className="input" type="number" min={1} max={Number(upiInv.balance)} value={payAmt} onChange={e => setPayAmt(e.target.value)} /></Field>
@@ -193,7 +195,10 @@ function FeesView({ id }: { id: number }) {
 
 function DiscountAsk({ id, invoices }: { id: number; invoices: any[] }) {
   const toast = useToast()
-  const reqs = useQuery({ queryKey: ['discount-requests', 'mine', id], queryFn: () => api.get('/api/fees/discount-requests' + qs({ student_id: id })) })
+  const qc = useQueryClient()
+  const reqs = useQuery({ queryKey: ['discount-requests', 'mine', id], queryFn: () => api.get('/api/fees/discount-requests' + qs({ student_id: id })), refetchOnWindowFocus: true, refetchInterval: 30_000 })
+  const approvedKey = (reqs.data || []).filter((r: any) => r.status === 'approved').map((r: any) => r.id).join(',')
+  useEffect(() => { if (approvedKey) qc.invalidateQueries({ queryKey: ['fees', id] }) }, [approvedKey])
   const [open, setOpen] = useState(false)
   const [f, setF] = useState<any>({ fee: 'term', mode: 'percent', value: '', reason: '' })
   const hasIit = invoices.some(i => (i.items || []).some((it: any) => /iit/i.test(it.name || '') && !/book/i.test(it.name || '')))
