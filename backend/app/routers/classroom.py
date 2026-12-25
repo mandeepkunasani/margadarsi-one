@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.years import exam_takes_section
 from ..services.years import tt_in_year
 from ..db import get_db
 from ..deps import Principal, audit, class_teacher_section_ids, current, parent_student_ids, staff_for, student_for, to_dict
@@ -226,8 +227,8 @@ def class_exams(db: Session = Depends(get_db), p: Principal = Depends(current)):
         for a in _exams_for_grades(db, {s.grade_id for s in secs}):
             seats, _ = seating(db, a)
             for sec in secs:
-                if a.academic_year_id and sec.academic_year_id != a.academic_year_id:
-                    continue  # last year's class with this year's exam, or the other way round
+                if not exam_takes_section(a, sec):
+                    continue  # last year's class with this year's exam, or a regular class and an IIT test
                 papers = _exam_papers(db, a, sec.grade_id)
                 if not papers:
                     continue
@@ -241,7 +242,7 @@ def class_exams(db: Session = Depends(get_db), p: Principal = Depends(current)):
     for a in _exams_for_grades(db, grades):
         seats = {x["student_id"]: x for x in seating(db, a)[0]}
         for k in kids:
-            if a.academic_year_id and k.section.academic_year_id != a.academic_year_id:
+            if not exam_takes_section(a, k.section):
                 continue
             papers = _exam_papers(db, a, k.section.grade_id)
             if not papers:

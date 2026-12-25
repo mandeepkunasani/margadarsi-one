@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ..services.years import exam_section_conds
 from ..services.years import sections_in_year
 from ..crud import crud_router
 from ..db import get_db
@@ -74,7 +75,7 @@ def marks_options(assessment_id: int, db: Session = Depends(get_db), p: Principa
     by_grade: dict[int, set[int]] = {}
     for sc in scheds:
         by_grade.setdefault(sc.grade_id, set()).add(sc.subject_id)
-    secs = sorted(db.scalars(select(Section).where(Section.grade_id.in_(list(by_grade) or [-1]))).all(), key=lambda s: (s.grade.order, s.name))
+    secs = sorted(db.scalars(select(Section).where(Section.grade_id.in_(list(by_grade) or [-1]), *exam_section_conds(a))).all(), key=lambda s: (s.grade.order, s.name))
     subs = {s.id: s.name for s in db.scalars(select(Subject).where(Subject.id.in_({x for v in by_grade.values() for x in v} or {-1})))}
     counts = dict(((r[0], r[1]), r[2]) for r in db.execute(
         select(Student.section_id, Mark.subject_id, func.count(Mark.id)).join(Student, Student.id == Mark.student_id)
@@ -287,8 +288,7 @@ def compute_cards(db: Session, a: Assessment, section_id: int | None = None) -> 
     if section_id:
         stmt = stmt.where(Student.section_id == section_id)
     elif a.grade_ids:
-        stmt = stmt.where(Student.section_id.in_(select(Section.id).where(Section.grade_id.in_(a.grade_ids),
-                                                                          Section.academic_year_id == a.academic_year_id)))
+        stmt = stmt.where(Student.section_id.in_(select(Section.id).where(Section.grade_id.in_(a.grade_ids), *exam_section_conds(a))))
     studs = db.scalars(stmt).all()
     subj = {s.id: s.name for s in db.scalars(select(Subject))}
     by_section: dict[int, list[ReportCard]] = {}

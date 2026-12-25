@@ -109,3 +109,29 @@ def test_final_scholarship_edit_only_iit_fee(client, school, db):
     items = {i["name"]: i for i in db.get(FeeInvoice, inv_id).items}
     assert items["IIT Foundation Fee"]["discount"] == items["IIT Foundation Fee"]["amount"] * 0.9
     assert items["IIT Books Fee"]["discount"] == 0
+
+
+def test_iit_tests_only_for_iit_sections(client, school, db):
+    from app.models import AcademicYear, Assessment, ExamSchedule, Grade, Section, Student, Subject
+    from app.routers.schoolops import seating
+    h = login(client, "admin")
+    y = db.query(AcademicYear).filter_by(is_current=True).first()
+    st1 = db.get(Student, school["st1"].id)
+    reg = db.get(Section, st1.section_id)
+    iit = Section(grade_id=reg.grade_id, academic_year_id=y.id, name="IIT-A", capacity=40, room="")
+    db.add(iit)
+    db.flush()
+    st3 = db.get(Student, school["st3"].id)
+    st3.section_id = iit.id
+    subj = db.query(Subject).filter_by(code="IITM").first() or Subject(name="IIT Mathematics", code="IITM", grade_ids=[reg.grade_id], is_optional=True)
+    db.add(subj)
+    db.flush()
+    a = Assessment(name="IIT Foundation Test 1", category="iit", academic_year_id=y.id, grade_ids=[reg.grade_id], status="scheduled")
+    db.add(a)
+    db.flush()
+    db.add(ExamSchedule(assessment_id=a.id, grade_id=reg.grade_id, subject_id=subj.id, exam_date=date(2030, 7, 27), max_marks=50, pass_marks=18, room=""))
+    db.commit()
+    seated = {s["student_id"] for s in seating(db, a)[0]}
+    assert st3.id in seated and st1.id not in seated
+    assert client.get(f"/api/office/exams/{a.id}/hall-tickets?section_id={reg.id}", headers=h).status_code == 409
+    assert client.get(f"/api/office/exams/{a.id}/hall-tickets?section_id={iit.id}", headers=h).status_code == 200

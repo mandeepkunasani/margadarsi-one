@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..services.years import exam_section_conds, exam_takes_section
 from ..services.years import tt_in_year
 from ..config import settings
 from ..crud import crud_router
@@ -740,7 +741,7 @@ def seating(db: Session, a: Assessment) -> tuple[list[dict], int]:
     queues = []
     for gid in sorted(grade_ids, key=lambda g: getattr(grades.get(g), "order", 0)):
         studs = db.scalars(select(Student).join(Section, Student.section_id == Section.id).where(
-            Section.grade_id == gid, Student.status == "active", Student.is_archived.is_(False))).all()
+            Section.grade_id == gid, *exam_section_conds(a), Student.status == "active", Student.is_archived.is_(False))).all()
         queues.append(sorted(studs, key=lambda s: (s.section.label if s.section else "", s.roll_number or 0, s.full_name)))
     order = []
     while any(queues):
@@ -806,6 +807,8 @@ def hall_ticket_pdf(db: Session, a: Assessment, sec: Section, only_student: int 
     from reportlab.lib.units import mm
     from reportlab.platypus import KeepTogether, Paragraph, Spacer, Table, TableStyle
     from ..services.pdf import _build, styles
+    if not exam_takes_section(a, sec):
+        raise HTTPException(409, f"{sec.label} doesn't write {a.name}" + (" (IIT Foundation sections only)" if a.category == "iit" else ""))
     papers = db.scalars(select(ExamSchedule).where(ExamSchedule.assessment_id == a.id, ExamSchedule.grade_id == sec.grade_id,
                                                   ExamSchedule.is_archived.is_(False)).order_by(ExamSchedule.exam_date, ExamSchedule.start_time)).all()
     subjects = {x.id: x.name for x in db.scalars(select(Subject))}

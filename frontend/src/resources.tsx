@@ -287,7 +287,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
     title: 'Examinations', endpoint: '/api/exams/assessments', module: 'exams',
     columns: [{ key: 'name', label: 'Exam' }, { key: 'category', label: 'Category' }, { key: 'start_date', label: 'From', type: 'date' }, { key: 'end_date', label: 'To', type: 'date' }, { key: 'pass_percent', label: 'Pass %' },
       { key: 'ranking_enabled', label: 'Ranks', type: 'bool' }, { key: 'status', label: 'Status', type: 'badge' }],
-    fields: [f('name', 'Name (FA1, SA1…)', 'text', { required: true }), f('category', 'Category', 'select', { options: [['formative', 'Formative'], ['summative', 'Summative'], ['unit_test', 'Unit test'], ['other', 'Other']], default: 'summative' }),
+    fields: [f('name', 'Name (FA1, SA1…)', 'text', { required: true }), f('category', 'Category', 'select', { options: [['formative', 'Formative'], ['summative', 'Summative'], ['unit_test', 'Unit test'], ['iit', 'IIT Foundation test (IIT sections only)'], ['other', 'Other']], default: 'summative' }),
       f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, required: true }), f('grade_ids', 'Grades', 'refs', { ref: refs.grade }), f('start_date', 'From', 'date'), f('end_date', 'To', 'date'),
       f('pass_percent', 'Pass percentage', 'number', { default: 35 }), f('ranking_enabled', 'Show class ranks (school policy)', 'bool')],
     filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' })],

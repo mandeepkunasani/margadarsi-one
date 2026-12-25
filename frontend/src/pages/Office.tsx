@@ -326,7 +326,7 @@ export function ExamPrintPage() {
       </div>
       {aid && <Card title="Hall tickets by class" className="mb-4">
         {plan.data && <p className="mb-3 text-sm text-slate-600">{plan.data.students} students seated in {plan.data.rooms.length} rooms{plan.data.unseated ? <span className="font-semibold text-red-600"> · {plan.data.unseated} still need a seat, add rooms below</span> : ''}.</p>}
-        <div className="flex flex-wrap gap-2">{(st.data?.sections || []).map((s: any) => <button key={s.id} className="btn-ghost btn-sm" onClick={() => download(`/api/office/exams/${aid}/hall-tickets?section_id=${s.id}`, `hall-tickets-${s.label}.pdf`, true)}>{s.label}</button>)}</div>
+        <div className="flex flex-wrap gap-2">{(st.data?.sections || []).filter((s: any) => list.find((a: any) => String(a.id) === aid)?.category !== 'iit' || String(s.name || s.label).toUpperCase().includes('IIT')).map((s: any) => <button key={s.id} className="btn-ghost btn-sm" onClick={() => download(`/api/office/exams/${aid}/hall-tickets?section_id=${s.id}`, `hall-tickets-${s.label}.pdf`, true)}>{s.label}</button>)}</div>
       </Card>}
       <Card title="Exam rooms">
         {rooms.isLoading ? <Spinner /> : <div className="space-y-2">

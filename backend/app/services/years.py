@@ -25,3 +25,21 @@ def sections_in_year(year_id=None):
     """Sub-select of section ids in that academic year (default: the current year)."""
     yid = year_id if year_id is not None else current_year_id()
     return select(Section.id).where(Section.academic_year_id == yid)
+
+
+def exam_section_conds(a) -> list:
+    """Which sections sit this exam: its academic year's sections; for an IIT Foundation test ('iit') only IIT sections."""
+    conds = []
+    if getattr(a, "academic_year_id", None):
+        conds.append(Section.academic_year_id == a.academic_year_id)
+    if (getattr(a, "category", "") or "") == "iit":
+        conds.append(Section.name.ilike("IIT%"))
+    return conds
+
+
+def exam_takes_section(a, sec) -> bool:
+    if getattr(a, "academic_year_id", None) and sec.academic_year_id != a.academic_year_id:
+        return False
+    if (getattr(a, "category", "") or "") == "iit" and not (sec.name or "").upper().startswith("IIT"):
+        return False
+    return True
