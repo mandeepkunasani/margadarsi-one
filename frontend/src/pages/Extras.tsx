@@ -7,6 +7,8 @@ import { api, download, fmtDate, qs, today } from '../api'
 import { useAuth } from '../auth'
 import { Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, useConfirm, useToast } from '../components/ui'
 import { useChild } from './Portal'
+import { StudentPicker } from '../components/StudentPicker'
+import { useStructure } from './Academic'
 
 // ───────── pictures ─────────
 /** Shrink a picture in the browser (phones take 4–12 MB photos) and store it. */
@@ -379,13 +381,16 @@ export function AchievementsWall({ limit = 6 }: { limit?: number }) {
 export function AchievementsPage() {
   const { can } = useAuth()
   const isAdmin = can('website:write')
-  const q = useQuery({ queryKey: ['wall', 50], queryFn: () => api.get('/api/wall/achievements?limit=50') })
+  const [fq, setFq] = useState({ q: '', grade_id: '', section_id: '' })
+  const [term, setTerm] = useState('')
+  useEffect(() => { const t = setTimeout(() => setFq(f => ({ ...f, q: term })), 300); return () => clearTimeout(t) }, [term])
+  const struct = useStructure()
+  const secs = (struct.data?.sections || []).filter((x: any) => !fq.grade_id || String(x.grade_id) === fq.grade_id)
+  const q = useQuery({ queryKey: ['wall', 50, fq], queryFn: () => api.get('/api/wall/achievements' + qs({ limit: 50, q: fq.q || undefined, grade_id: fq.grade_id || undefined, section_id: fq.section_id || undefined })) })
   const toast = useToast()
   const confirm = useConfirm()
   const [edit, setEdit] = useState<any>(null)
   const [busy, setBusy] = useState(false)
-  const [who, setWho] = useState('')
-  const found = useQuery({ queryKey: ['ach-students', who], queryFn: () => api.get('/api/students' + qs({ q: who, page_size: 8 })), enabled: isAdmin && who.length >= 2 })
   const save = async () => {
     const body: any = { title: edit.title, category: edit.category, description: edit.description || '', award_date: edit.award_date || null,
       is_public: !!edit.is_public, is_featured: !!edit.is_featured, image_url: edit.image_url || '', student_id: edit.student_id || null,
@@ -398,8 +403,15 @@ export function AchievementsPage() {
   return (
     <div className="space-y-5">
       <PageHeader title="Achievements wall" subtitle={isAdmin ? 'Toppers, sports winners, stars of the week and alumni. Tick "Show on website" to put one on the public site.' : 'Celebrating our students and staff.'}
-        actions={isAdmin && <button className="btn-primary" onClick={() => { setEdit({ category: 'star', award_date: today(), is_public: false }); setWho('') }}>+ Add achievement</button>} />
-      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : !q.data.length ? <div className="card"><Empty title="No achievements yet" hint={isAdmin ? 'Add the first one: a class topper or this week\'s star.' : undefined} /></div> :
+        actions={isAdmin && <button className="btn-primary" onClick={() => { setEdit({ category: 'star', award_date: today(), is_public: false })}}>+ Add achievement</button>} />
+      <div className="card grid gap-2 p-3 sm:grid-cols-3">
+        <select className="input" aria-label="Class" value={fq.grade_id} onChange={e => setFq({ ...fq, grade_id: e.target.value, section_id: '' })}>
+          <option value="">All classes</option>{(struct.data?.grades || []).map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+        <select className="input" aria-label="Section" value={fq.section_id} onChange={e => setFq({ ...fq, section_id: e.target.value })}>
+          <option value="">{fq.grade_id ? 'All sections of this class' : 'All sections'}</option>{secs.map((x: any) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+        <input className="input" placeholder="Search a name or title…" value={term} onChange={e => setTerm(e.target.value)} />
+      </div>
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : !q.data.length ? (fq.q || fq.grade_id || fq.section_id) ? <div className="card"><Empty title="No achievements match" hint="Try another name, class or section." /></div> : <div className="card"><Empty title="No achievements yet" hint={isAdmin ? 'Add the first one: a class topper or this week\'s star.' : undefined} /></div> :
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {q.data.map((a: any) => (
             <div key={a.id} className="relative">
@@ -407,7 +419,7 @@ export function AchievementsPage() {
               {a.description && <p className="mt-1 px-1 text-xs text-slate-500">{a.description}</p>}
               {isAdmin && <div className="absolute right-2 top-2 flex gap-1">
                 {a.is_public && <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] text-white">Website</span>}
-                <button className="rounded-full bg-white px-2 py-0.5 text-[10px] shadow" onClick={() => { setEdit({ ...a, name_text: a.student_id ? '' : a.name_text }); setWho('') }}>Edit</button>
+                <button className="rounded-full bg-white px-2 py-0.5 text-[10px] shadow" onClick={() => { setEdit({ ...a, name_text: a.student_id ? '' : a.name_text })}}>Edit</button>
                 <button className="rounded-full bg-white px-2 py-0.5 text-[10px] text-red-600 shadow" onClick={async () => { if (await confirm({ title: 'Please confirm', message: 'Remove this achievement?', danger: true })) { await api.del(`/api/achievements/${a.id}`); q.refetch() } }}>✕</button>
               </div>}
             </div>))}
@@ -425,12 +437,12 @@ export function AchievementsPage() {
             <p className="text-xs text-slate-500">Add only real alumni, with their consent to appear on the website.</p>
           </> : <>
           <Field label="Title" required><input className="input" value={edit.title || ''} placeholder="Class 10 topper, FA1" onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
-          <Field label="Student" hint="Search by name, or type a name below for a team or staff member">
-            {edit.student_id ? <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"><span>{edit.name || 'Chosen student'}{edit.class ? ` · ${edit.class}` : ''}</span><button className="text-xs text-red-600" onClick={() => setEdit({ ...edit, student_id: null, name: '' })}>Change</button></div>
-              : <><input className="input" value={who} placeholder="Type 2 letters of the name" onChange={e => setWho(e.target.value)} />
-                {(found.data?.items || []).length > 0 && <div className="mt-1 max-h-40 overflow-auto rounded-lg border border-slate-200">
-                  {found.data.items.map((s: any) => <button key={s.id} className="block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-50" onClick={() => setEdit({ ...edit, student_id: s.id, name: s.full_name, class: s.section_label })}>{s.full_name} · {s.section_label}</button>)}
-                </div>}</>}
+          <Field label="Student" hint="Pick the class and section, then search the name. Or type a name below for a team or staff member">
+            <StudentPicker value={edit.student_id || null} onChange={async id => {
+              if (!id) { setEdit({ ...edit, student_id: null, name: '' }); return }
+              const r: any = await api.get(`/api/students/records/${id}`).catch(() => null)
+              setEdit({ ...edit, student_id: id, name: r?.full_name || '', class: r?.section_label || r?.section || '', name_text: '' })
+            }} />
           </Field>
           {!edit.student_id && <div className="grid grid-cols-2 gap-3">
             <Field label="Or name"><input className="input" value={edit.name_text || ''} placeholder="Kabaddi team" onChange={e => setEdit({ ...edit, name_text: e.target.value })} /></Field>

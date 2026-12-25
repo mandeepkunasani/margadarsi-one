@@ -405,11 +405,33 @@ wall = APIRouter(prefix="/api/wall", tags=["achievements"])
 
 
 @wall.get("/achievements", summary="Achievements wall for dashboards")
-def achievements_wall(limit: int = 12, db: Session = Depends(get_db), p: Principal = Depends(current)):
-    rows = db.scalars(select(Achievement).where(Achievement.is_archived.is_(False))
-                      .order_by(Achievement.is_featured.desc(), Achievement.award_date.desc().nullslast(), Achievement.id.desc())
-                      .limit(min(max(limit, 1), 50))).all()
-    return [_ach_out(db, a) for a in rows]
+def achievements_wall(limit: int = 12, q: str | None = None, grade_id: int | None = None, section_id: int | None = None,
+                      db: Session = Depends(get_db), p: Principal = Depends(current)):
+    stmt = (select(Achievement).where(Achievement.is_archived.is_(False))
+            .order_by(Achievement.is_featured.desc(), Achievement.award_date.desc().nullslast(), Achievement.id.desc()))
+    if not (q or grade_id or section_id):
+        return [_ach_out(db, a) for a in db.scalars(stmt.limit(min(max(limit, 1), 50)))]
+    from ..models import Section
+    sec_ids: set[int] | None = None
+    if section_id:
+        sec_ids = {section_id}
+    elif grade_id:
+        sec_ids = set(db.scalars(select(Section.id).where(Section.grade_id == grade_id)))
+    labels = {sec.label.lower() for sec in db.scalars(select(Section).where(Section.id.in_(sec_ids)))} if sec_ids else set()
+    needle = (q or "").strip().lower()
+    out = []
+    for a in db.scalars(stmt.limit(2000)):
+        d = _ach_out(db, a)
+        if sec_ids is not None:
+            st = db.get(Student, a.student_id) if a.student_id else None
+            if not ((st and st.section_id in sec_ids) or (a.class_label or "").strip().lower() in labels):
+                continue
+        if needle and needle not in " ".join(str(d.get(k) or "") for k in ("name", "title", "class", "description")).lower():
+            continue
+        out.append(d)
+        if len(out) >= 200:
+            break
+    return out
 
 
 def public_achievements(db: Session) -> list[dict]:

@@ -381,3 +381,15 @@ def test_upi_part_payment_and_discount_requests(client, school, db):
     assert mine and mine[0]["status"] == "approved"
     # IIT fee request for a non-IIT child is refused
     assert client.post("/api/fees/discount-requests", headers=par, json={"student_id": sid, "fee": "iit", "amount": 100, "reason": "please help"}).status_code in (409, 422)
+
+
+def test_achievements_wall_filters(client, school, db):
+    from app.models import Achievement
+    db.add(Achievement(title="Class topper", category="topper", student_id=school["st1"].id))
+    db.add(Achievement(title="Kabaddi winners", category="sports", name_text="Kabaddi team", class_label="Staff"))
+    db.commit()
+    h = login(client, "admin")
+    st = school["st1"]
+    assert [a["title"] for a in client.get(f"/api/wall/achievements?section_id={st.section_id}", headers=h).json()] == ["Class topper"]
+    assert [a["title"] for a in client.get("/api/wall/achievements?q=kabaddi", headers=h).json()] == ["Kabaddi winners"]
+    assert [a["title"] for a in client.get(f"/api/wall/achievements?q={st.full_name.split()[0]}", headers=h).json()] == ["Class topper"]
