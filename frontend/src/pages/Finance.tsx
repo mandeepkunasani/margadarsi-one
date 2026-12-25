@@ -6,6 +6,7 @@ import { RecordForm } from '../components/ResourcePage'
 import { Badge, Card, Empty, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, useConfirm, useToast } from '../components/ui'
 import { refs } from '../resources'
 import { useStructure } from './Academic'
+import { useDeskStructure } from '../components/useDesk'
 
 export function GenerateInvoices() {
   const s = useStructure()
@@ -33,7 +34,7 @@ export function CollectPayment() {
   const [q, setQ] = useState('')
   const [student, setStudent] = useState<any>(null)
   // Pick a class and section to list its students (current academic year), then search inside it; or just search everyone.
-  const st = useStructure()
+  const st = useDeskStructure()
   const [grade, setGrade] = useState('')
   const [section, setSection] = useState('')
   const sections = (st.data?.sections || []).filter((x: any) => !grade || String(x.grade_id) === grade)
@@ -142,7 +143,7 @@ export function CollectPayment() {
 }
 
 export function Dues() {
-  const s = useStructure()
+  const s = useDeskStructure()
   const [f, setF] = useState<any>({ overdue_only: false })
   const q = useQuery({ queryKey: ['dues', f], queryFn: () => api.get('/api/fees/dues' + qs(f)) })
   const toast = useToast()

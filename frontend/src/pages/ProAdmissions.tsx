@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useDeskStructure } from '../components/useDesk'
 import { api, inr, qs } from '../api'
 import { useAuth } from '../auth'
 import { YearPicker, useYear } from '../components/YearPicker'
-import { Card, Empty, ErrorBox, PageHeader, SimpleTable, Spinner, Stat } from '../components/ui'
+import { Card, Empty, ErrorBox, PageHeader, SimpleTable, Spinner, Stat, useToast } from '../components/ui'
 
 /** Admissions brought by each PRO: count, the Rs. 2,000 admission fee collected, the PRO's Rs. 1,000 share and the management's. */
 export function ProAdmissionsPage() {
@@ -58,5 +60,57 @@ export function FeeDesksPage() {
         </Card>)}
         {d.others?.length > 0 && <Card title="Not under a desk"><SimpleTable rows={d.others} columns={[{ key: 'name', label: 'Received by' }, { key: 'amount', label: 'Amount', render: r => inr(r.amount) }]} /></Card>}
       </div>}
+  </div>
+}
+
+/** Accounts desk: who still owes, what is overdue, the parents' numbers and the class teacher; remind them in one go. */
+export function DeskDuesPage() {
+  const toast = useToast()
+  const st = useDeskStructure()
+  const [grade, setGrade] = useState('')
+  const [section, setSection] = useState('')
+  const [overdue, setOverdue] = useState(false)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [note, setNote] = useState('')
+  const q = useQuery({ queryKey: ['desk-dues', grade, section, overdue], queryFn: () => api.get<any>('/api/fees/desk-dues' + qs({ grade_id: grade || undefined, section_id: section || undefined, overdue_only: overdue || undefined })) })
+  const rows: any[] = q.data?.students || []
+  const secs = (st.data?.sections || []).filter((x: any) => !grade || String(x.grade_id) === grade)
+  const allOn = rows.length > 0 && rows.every(r => picked.has(r.student_id))
+  const toggle = (id: number) => setPicked(p => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const remind = async (to: string) => {
+    try {
+      const r = await api.post<any>('/api/fees/desk-remind', { student_ids: [...picked], to, message: note })
+      toast('success', `Reminded ${r.parents_reminded} families${r.class_teachers_told ? ` and told ${r.class_teachers_told} class teachers` : ''}.`)
+      setPicked(new Set())
+    } catch (e: any) { toast('error', e.message) }
+  }
+  return <div>
+    <PageHeader title="Dues & reminders" subtitle="Only the classes on your desk are shown. Pick students and remind their parents, their class teacher, or both." />
+    <div className="mb-4 grid gap-3 md:grid-cols-4">
+      <Stat label="Billed" value={inr(q.data?.billed || 0)} icon="🧾" />
+      <Stat label="Collected" value={inr(q.data?.collected || 0)} icon="💵" tone="green" />
+      <Stat label="To be collected" value={inr(q.data?.to_collect || 0)} icon="⏳" tone="red" />
+      <Stat label="Overdue" value={inr(q.data?.overdue || 0)} icon="⚠️" tone="red" />
+    </div>
+    <div className="card mb-3 grid gap-2 p-3 md:grid-cols-4">
+      <select className="input" value={grade} onChange={e => { setGrade(e.target.value); setSection('') }}><option value="">All my classes</option>{(st.data?.grades || []).map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+      <select className="input" value={section} onChange={e => setSection(e.target.value)}><option value="">All sections</option>{secs.map((x: any) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={overdue} onChange={e => setOverdue(e.target.checked)} /> Overdue only</label>
+      <input className="input" placeholder="Extra line for the message (optional)" value={note} onChange={e => setNote(e.target.value)} />
+    </div>
+    <Card title={`${rows.length} students with dues${picked.size ? ` · ${picked.size} picked` : ''}`} actions={<div className="flex flex-wrap gap-2">
+      <button className="btn-primary btn-sm" disabled={!picked.size} onClick={() => remind('parents')}>Remind parents</button>
+      <button className="btn-ghost btn-sm" disabled={!picked.size} onClick={() => remind('class_teacher')}>Tell class teacher</button>
+      <button className="btn-accent btn-sm" disabled={!picked.size} onClick={() => remind('both')}>Both</button></div>}>
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : <SimpleTable rows={rows} empty="No dues — everything is collected" columns={[
+        { key: 'pick', label: <input type="checkbox" aria-label="Pick all" checked={allOn} onChange={() => setPicked(allOn ? new Set() : new Set(rows.map(r => r.student_id)))} /> as any,
+          render: r => <input type="checkbox" checked={picked.has(r.student_id)} onChange={() => toggle(r.student_id)} /> },
+        { key: 'name', label: 'Student', render: r => <span><b>{r.name}</b><div className="text-xs text-slate-500">{r.admission_number} · {r.section}</div></span> },
+        { key: 'due', label: 'Due', render: r => inr(r.due) },
+        { key: 'overdue', label: 'Overdue', render: r => r.overdue ? <b className="text-red-600">{inr(r.overdue)}</b> : '–' },
+        { key: 'bills', label: 'Bills', render: r => <span className="text-xs">{r.bills.join('; ')}</span> },
+        { key: 'parents', label: 'Parents', render: r => <span className="text-xs">{r.parents.map((g: any) => <div key={g.phone + g.name}>{g.name} ({g.relation}) · <a className="text-brand-600" href={`tel:${g.phone}`}>{g.phone}</a></div>)}</span> },
+        { key: 'class_teacher', label: 'Class teacher', render: r => <span className="text-xs">{r.class_teacher || '–'}{r.class_teacher_phone ? <div><a className="text-brand-600" href={`tel:${r.class_teacher_phone}`}>{r.class_teacher_phone}</a></div> : null}</span> }]} />}
+    </Card>
   </div>
 }

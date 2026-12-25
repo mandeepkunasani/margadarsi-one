@@ -11,7 +11,7 @@ import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamCon
 import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, LibraryFinesPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
-import { FeeDesksPage, ProAdmissionsPage } from './pages/ProAdmissions'
+import { DeskDuesPage, FeeDesksPage, ProAdmissionsPage } from './pages/ProAdmissions'
 import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments, DiscountRequests } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
 import { GateScanner, MyGatePasses } from './pages/Gate'
@@ -90,6 +90,7 @@ export default function App() {
         <Route path="/checkin" element={<CheckinScan />} />
         <Route path="/my-attendance" element={<MyStaffAttendance />} />
         <Route path="/my-substitutions" element={<MySubstitutionsPage />} />
+        <Route path="/accounts/desk-dues" element={<Allow perm="fees:read"><DeskDuesPage /></Allow>} />
         <Route path="/accounts/desks" element={<Allow perm="fees:read"><FeeDesksPage /></Allow>} />
         <Route path="/admissions/pro" element={<Allow roles={['super_admin', 'chairman', 'director', 'principal', 'accountant', 'admissions', 'hr']}><ProAdmissionsPage /></Allow>} />
         <Route path="/iit-foundation" element={<Allow perm="fees:read"><IITFoundationPage /></Allow>} />

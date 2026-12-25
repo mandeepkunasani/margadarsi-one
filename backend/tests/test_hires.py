@@ -80,3 +80,19 @@ def test_fee_desks_split_classes(client, school, db):
     d = client.get("/api/fees/desks", headers=a).json()
     assert len(d["desks"]) == 1 and d["desks"][0]["name"] == "Asst A"
     assert len(client.get("/api/fees/desks", headers=login(client, "admin")).json()["desks"]) == 2
+
+
+def test_desk_dues_and_reminders(client, school, db):
+    from datetime import date as _d
+    from app.models import FeeInvoice, Notification, Student
+    st1 = db.get(Student, school["st1"].id)
+    db.add(FeeInvoice(invoice_no="TOD1", student_id=st1.id, academic_year_id=school["year"].id, title="Term 1", issue_date=_d(2020, 1, 1),
+                      due_date=_d(2020, 2, 1), items=[], gross_amount=500, discount_amount=0, net_amount=500, paid_amount=0, status="unpaid"))
+    db.commit()
+    h = login(client, "admin")
+    d = client.get("/api/fees/desk-dues", headers=h).json()
+    row = next(r for r in d["students"] if r["student_id"] == st1.id)
+    assert row["overdue"] == 500 and row["parents"]
+    before = db.query(Notification).count()
+    r = client.post("/api/fees/desk-remind", headers=h, json={"student_ids": [st1.id], "to": "both"}).json()
+    assert r["parents_reminded"] == 1 and db.query(Notification).count() > before

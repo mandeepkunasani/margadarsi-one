@@ -126,6 +126,7 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀', section: 'Fees' },
     { to: '/accounts/concessions', label: 'Concessions', icon: '🎓', section: 'Fees' },
     { to: '/accounts/desks', label: 'Collections by desk', icon: '🗂️', section: 'Fees' },
+    { to: '/accounts/desk-dues', label: 'Dues & reminders', icon: '📣', section: 'Fees' },
     { to: '/admissions/pro', label: 'PRO admissions', icon: '🎁', section: 'Fees' },
     { to: '/accounts/expenses', label: 'Expenses', icon: '📤', section: 'Accounts' },
     { to: '/accounts/income', label: 'Other income', icon: '📥', section: 'Accounts' },
@@ -281,7 +282,7 @@ export const NAV: Record<string, NavItem[]> = {
   accountant_assistant: [
     { to: '/accounts/desks', label: 'My fee desk', icon: '🗂️' }, { to: '/accounts/collect', label: 'Collect fee', icon: '💵' },
     { to: '/accounts/invoices', label: 'Invoices', icon: '🧾' }, { to: '/accounts/payments', label: 'Payments & receipts', icon: '💳' },
-    { to: '/accounts/dues', label: 'Pending dues', icon: '⏳' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
+    { to: '/accounts/desk-dues', label: 'Dues & reminders', icon: '📣' }, { to: '/accounts/dues', label: 'Pending dues', icon: '⏳' }, { to: '/payslips', label: 'Payslips', icon: '🧾' }, ...COMMON_END],
 }
 
 // Chairman sees the same executive view as the Director.

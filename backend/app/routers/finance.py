@@ -1397,3 +1397,101 @@ def desk_summary(year_id: int | None = None, db: Session = Depends(get_db), p: P
                 u = db.get(User, uid) if uid else None
                 others.append({"name": u.full_name if u else "Online / parents", "amount": float(money(amt))})
     return {"year": y.name, "desks": out, "others": others}
+
+
+@router.get("/desk-dues", summary="Accounts desk: students with dues in my classes, overdue amounts, parents and class teacher")
+def desk_dues(section_id: int | None = None, grade_id: int | None = None, overdue_only: bool = False, year_id: int | None = None,
+              db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    from ..models import Guardian, Staff, StudentGuardian
+    from ..services.fee_desks import my_grades
+    desk = my_grades(db, p)
+    today = date.today()
+    stmt = select(FeeInvoice).where(FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False))
+    if year_id:
+        stmt = stmt.where(FeeInvoice.academic_year_id == year_id)
+    per: dict[int, dict] = {}
+    for inv in db.scalars(stmt):
+        bal = money(inv.net_amount) - money(inv.paid_amount)
+        if bal <= 0:
+            continue
+        r = per.setdefault(inv.student_id, {"due": Decimal("0"), "overdue": Decimal("0"), "bills": [], "oldest": None})
+        r["due"] += bal
+        if inv.due_date and inv.due_date < today:
+            r["overdue"] += bal
+        r["bills"].append(f"{inv.title}: Rs. {bal}")
+        r["oldest"] = min(filter(None, [r["oldest"], inv.due_date])) if inv.due_date else r["oldest"]
+    out = []
+    for sid, r in per.items():
+        s = db.get(Student, sid)
+        if not s or not s.section:
+            continue
+        g = s.section.grade_id
+        if (desk is not None and g not in desk) or (section_id and s.section_id != section_id) or (grade_id and g != grade_id):
+            continue
+        if overdue_only and r["overdue"] <= 0:
+            continue
+        gs = db.execute(select(Guardian, StudentGuardian.relationship_type).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
+                        .where(StudentGuardian.student_id == sid, StudentGuardian.is_archived.is_(False))).all()
+        ct = db.get(Staff, s.section.class_teacher_id) if s.section.class_teacher_id else None
+        out.append({"student_id": sid, "name": s.full_name, "admission_number": s.admission_number, "section": s.section.label,
+                    "section_id": s.section_id, "due": float(r["due"]), "overdue": float(r["overdue"]), "bills": r["bills"],
+                    "oldest_due": r["oldest"].isoformat() if r["oldest"] else "",
+                    "parents": [{"name": gd.full_name, "relation": rel, "phone": gd.phone, "has_login": bool(gd.user_id)} for gd, rel in gs],
+                    "class_teacher": ct.full_name if ct else "", "class_teacher_phone": ct.phone if ct else ""})
+    out.sort(key=lambda x: (-x["overdue"], -x["due"]))
+    paid = db.execute(select(func.sum(FeeInvoice.net_amount), func.sum(FeeInvoice.paid_amount)).join(Student, Student.id == FeeInvoice.student_id)
+                      .join(Section, Section.id == Student.section_id)
+                      .where(FeeInvoice.is_archived.is_(False), FeeInvoice.status != "cancelled",
+                             *([FeeInvoice.academic_year_id == year_id] if year_id else []),
+                             *([Section.grade_id.in_(desk or {0})] if desk is not None else []),
+                             *([Student.section_id == section_id] if section_id else []),
+                             *([Section.grade_id == grade_id] if grade_id else []))).one()
+    billed, collected = money(paid[0]), money(paid[1])
+    return {"billed": float(billed), "collected": float(collected), "to_collect": float(billed - collected),
+            "overdue": float(sum(Decimal(str(x["overdue"])) for x in out)), "students": out}
+
+
+class DeskRemindIn(BaseModel):
+    student_ids: list[int] = Field(min_length=1, max_length=500)
+    to: str = Field(default="both", pattern="^(parents|class_teacher|both)$")
+    message: str = Field(default="", max_length=500)
+
+
+@router.post("/desk-remind", summary="Accounts desk: remind parents (and/or the class teacher) about pending and overdue fees")
+def desk_remind(body: DeskRemindIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    from ..models import Staff
+    sent_parents, teacher_lists = 0, {}
+    for sid in body.student_ids:
+        _desk_check(db, p, sid)
+        s = db.get(Student, sid)
+        due = student_outstanding(db, sid)
+        if not s or due <= 0:
+            continue
+        overdue = sum((money(i.net_amount) - money(i.paid_amount) for i in db.scalars(select(FeeInvoice).where(
+            FeeInvoice.student_id == sid, FeeInvoice.status.in_(["unpaid", "partial"]), FeeInvoice.is_archived.is_(False),
+            FeeInvoice.due_date < date.today()))), Decimal("0"))
+        note = body.message.strip()
+        if body.to in ("parents", "both"):
+            msg = (f"Fee reminder for {s.full_name} ({s.section.label if s.section else ''}): Rs. {due} is pending"
+                   + (f", of which Rs. {overdue} is overdue" if overdue else "") + ". Please pay at the school office or by UPI in the portal."
+                   + (f" {note}" if note else ""))
+            notify(db, guardian_user_ids(db, sid), "Fee reminder", msg, "fees", link="/parent/fees")
+            sent_parents += 1
+        if body.to in ("class_teacher", "both") and s.section and s.section.class_teacher_id:
+            teacher_lists.setdefault(s.section.class_teacher_id, []).append(f"{s.full_name}: Rs. {due}" + (f" (overdue Rs. {overdue})" if overdue else ""))
+    for tid, lines in teacher_lists.items():
+        t = db.get(Staff, tid)
+        if t and t.user_id:
+            notify(db, [t.user_id], f"Fee dues in your class ({len(lines)} students)",
+                   "Please remind these parents: " + "; ".join(lines[:40]) + (f" … and {len(lines) - 40} more" if len(lines) > 40 else "")
+                   + (f". {body.message.strip()}" if body.message.strip() else ""), "fees", channels=())
+    audit(db, p, "remind", "fees", None, after={"students": len(body.student_ids), "to": body.to}, request=request)
+    db.commit()
+    return {"parents_reminded": sent_parents, "class_teachers_told": len(teacher_lists)}
+
+
+@router.get("/my-desk", summary="The classes on my accounts desk (null = every class)")
+def my_desk(db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.fee_desks import my_grades
+    g = my_grades(db, p)
+    return {"grade_ids": sorted(g) if g is not None else None}
