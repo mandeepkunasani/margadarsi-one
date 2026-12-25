@@ -158,7 +158,7 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   concessions: {
     title: 'Concessions & scholarships', endpoint: '/api/fees/concessions', module: 'discounts',
-    subtitle: 'Discounts are only on the IIT Foundation fee. Staff children (one per staff member) study free except uniform, books, lab, exam and application fees; mark them on Collect fee. Only the administrator, chairman and directors can give, change or remove a discount. Unpaid bills update at once.',
+    subtitle: 'Administrators, the chairman and directors can give a discount on any fee (or on all fees when the fee is left empty). Requests from parents arrive under Discount requests. Staff children (one per staff member) study free except uniform, books, lab, exam and application fees; mark them on Collect fee. Only the administrator, chairman and directors can give, change or remove a discount. Unpaid bills update at once.',
     columns: [{ key: 'student_name', label: 'Student' }, { key: 'admission_number', label: 'Adm. No' }, { key: 'category_name', label: 'On fee' }, { key: 'kind', label: 'Type', render: r => <span className={`rounded-full px-2 py-0.5 text-xs ${r.kind === 'staff_child' ? 'bg-violet-100 text-violet-800' : 'bg-emerald-100 text-emerald-800'}`}>{({ staff_child: 'Staff child', scholarship: 'Scholarship', concession: 'Concession', merit: 'Merit', sibling: 'Sibling' } as any)[r.kind] || r.kind}</span> },
       { key: 'percent', label: '%', render: r => r.percent ? `${r.percent}%` : '–' }, { key: 'fixed_amount', label: 'Fixed', type: 'money' },
       { key: 'fee_amount', label: 'Fee for the year', render: r => r.on_bills ? inr(r.fee_amount) : <span className="text-xs text-amber-700">Not on this student's bills</span> },
@@ -169,7 +169,8 @@ export const RESOURCES: Record<string, ResourceDef> = {
       f('kind', 'Type', 'select', { options: [['scholarship', 'Scholarship'], ['staff_child', 'Staff child'], ['concession', 'Concession'], ['merit', 'Merit'], ['sibling', 'Sibling']] })],
     fields: [f('student_id', 'Student', 'ref', { ref: refs.student, required: true }), f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, required: true }),
       f('kind', 'Type', 'select', { options: [['scholarship', 'Scholarship'], ['concession', 'Concession'], ['merit', 'Merit'], ['sibling', 'Sibling']], default: 'scholarship' }),
-      f('percent', 'Percent off the IIT Foundation fee', 'number', { default: 0 }), f('fixed_amount', 'Or fixed amount off the IIT fee (₹)', 'number', { default: 0 }),
+      f('category_id', 'On fee (empty = all fees)', 'ref', { ref: refs.category }),
+      f('percent', 'Percent off', 'number', { default: 0 }), f('fixed_amount', 'Or fixed amount off (₹)', 'number', { default: 0 }),
       f('reason', 'Reason', 'text', { full: true })],
   },
   invoices: {

@@ -141,13 +141,15 @@ function FeesView({ id }: { id: number }) {
   const upi = useQuery({ queryKey: ['school-upi'], queryFn: () => api.get('/api/fees/upi') })
   const [upiInv, setUpiInv] = useState<any>(null)
   const [utr, setUtr] = useState('')
+  const [payAmt, setPayAmt] = useState('')
+  const amt = upiInv ? (Number(payAmt) || 0) : 0
   const toast = useToast()
-  const upiLink = (inv: any) => `upi://pay?pa=${encodeURIComponent(upi.data.vpa)}&pn=${encodeURIComponent(upi.data.payee)}&am=${Number(inv.balance).toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.invoice_no)}`
+  const upiLink = (inv: any) => `upi://pay?pa=${encodeURIComponent(upi.data.vpa)}&pn=${encodeURIComponent(upi.data.payee)}&am=${(amt || Number(inv.balance)).toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.invoice_no)}`
   const sendUtr = async () => {
     try {
-      await api.post('/api/fees/upi/claim', { student_id: id, invoice_ids: [upiInv.id], utr })
+      await api.post('/api/fees/upi/claim', { student_id: id, invoice_ids: [upiInv.id], utr, amount: amt })
       toast('success', 'Sent. The school office will check the payment and your receipt will appear here.')
-      setUpiInv(null); setUtr(''); q.refetch()
+      setUpiInv(null); setUtr(''); setPayAmt(''); q.refetch()
     } catch (e: any) { toast('error', e.message) }
   }
   const payOnline = async (inv: any) => {
@@ -169,20 +171,60 @@ function FeesView({ id }: { id: number }) {
     <Card title={t("Invoices")}><SimpleTable rows={q.data.invoices} columns={[{ key: 'invoice_no', label: t('Invoice') }, { key: 'title', label: t('Title') }, { key: 'due_date', label: t('Due'), render: r => fmtDate(r.due_date) },
       { key: 'net_amount', label: t('Amount'), render: r => inr(r.net_amount) }, { key: 'balance', label: t('Balance'), render: r => inr(r.balance) }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
       { key: 'x', label: '', render: r => online.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-accent btn-sm" onClick={() => payOnline(r)}>{t('Pay online')}</button> },
-      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => setUpiInv(r)}>{t('Pay by UPI')}</button> }]} /></Card>
-    {upiInv && <Modal open title={`Pay ${inr(upiInv.balance)} by UPI`} onClose={() => setUpiInv(null)}>
-      <ol className="list-decimal space-y-2 pl-5 text-sm">
-        <li>Pay <b>{inr(upiInv.balance)}</b> to the school's UPI ID <b>{upi.data.vpa}</b> ({upi.data.payee}) from any UPI app.
+      { key: 'u', label: '', render: r => upi.data?.enabled && ['unpaid', 'partial'].includes(r.status) && <button className="btn-ghost btn-sm" onClick={() => { setUpiInv(r); setPayAmt(String(Number(r.balance))) }}>{t('Pay by UPI')}</button> }]} /></Card>
+    {upiInv && <Modal open title={`Pay by UPI — ${upiInv.title}`} onClose={() => setUpiInv(null)}>
+      <Field label={t('Amount to pay now (₹)')} hint={amt > 0 && amt < Number(upiInv.balance) ? `The rest, ${inr(Number(upiInv.balance) - amt)}, stays due on this bill.` : `Full balance ${inr(upiInv.balance)}. You can lower it to pay part now.`}>
+        <input className="input" type="number" min={1} max={Number(upiInv.balance)} value={payAmt} onChange={e => setPayAmt(e.target.value)} /></Field>
+      {amt > Number(upiInv.balance) && <p className="text-sm text-red-600">That is more than the balance.</p>}
+      <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
+        <li>Pay <b>{inr(amt)}</b> to the school's UPI ID <b>{upi.data.vpa}</b> ({upi.data.payee}) from any UPI app.
           <a className="btn-accent btn-sm ml-2 inline-block" href={upiLink(upiInv)}>{t('Open UPI app')}</a></li>
         <li>Copy the 12-digit UPI reference (UTR) from the app after paying.</li>
         <li>Enter it below and press Send. The office checks it against the school's account and then issues your receipt.</li>
       </ol>
       <Field label={t("UPI reference (UTR)")}><input className="input" value={utr} onChange={e => setUtr(e.target.value)} placeholder="e.g. 4321 5678 9012" /></Field>
-      <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6} onClick={sendUtr}>{t('Send')}</button></div>
+      <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={utr.replace(/\W/g, '').length < 6 || amt <= 0 || amt > Number(upiInv.balance)} onClick={sendUtr}>{t('Send')}</button></div>
     </Modal>}
+    <DiscountAsk id={id} invoices={q.data.invoices} />
     <Card className="mt-4" title={t("Receipts")}><SimpleTable rows={q.data.payments} empty={t("No payments yet")} columns={[{ key: 'paid_on', label: t('Date'), render: r => fmtDate(r.paid_on) }, { key: 'amount', label: t('Amount'), render: r => inr(r.amount) }, { key: 'method', label: t('Method') },
       { key: 'status', label: t('Status'), render: r => <Badge value={r.status} /> }, { key: 'receipt_no', label: t('Receipt'), render: r => r.receipt_id ? <button className="text-brand-600" onClick={() => download(`/api/fees/receipts/${r.receipt_id}/pdf`, undefined, true)}>{r.receipt_no} ⬇</button> : '—' }]} /></Card>
   </>
+}
+
+function DiscountAsk({ id, invoices }: { id: number; invoices: any[] }) {
+  const toast = useToast()
+  const reqs = useQuery({ queryKey: ['discount-requests', 'mine', id], queryFn: () => api.get('/api/fees/discount-requests' + qs({ student_id: id })) })
+  const [open, setOpen] = useState(false)
+  const [f, setF] = useState<any>({ fee: 'term', mode: 'percent', value: '', reason: '' })
+  const hasIit = invoices.some(i => (i.items || []).some((it: any) => /iit/i.test(it.name || '') && !/book/i.test(it.name || '')))
+  const send = async () => {
+    try {
+      await api.post('/api/fees/discount-requests', { student_id: id, fee: f.fee, reason: f.reason, ...(f.mode === 'percent' ? { percent: Number(f.value) } : { amount: Number(f.value) }) })
+      toast('success', 'Request sent. The school administrator will decide and you will get a notification.')
+      setOpen(false); setF({ fee: 'term', mode: 'percent', value: '', reason: '' }); reqs.refetch()
+    } catch (e: any) { toast('error', e.message) }
+  }
+  const cancel = async (r: any) => { try { await api.post(`/api/fees/discount-requests/${r.id}/cancel`, {}); reqs.refetch() } catch (e: any) { toast('error', e.message) } }
+  const mine = (reqs.data || []).filter((r: any) => r.student_id === id)
+  return <Card className="mt-4" title={t('Fee discount')} actions={<button className="btn-accent btn-sm" onClick={() => setOpen(true)}>{t('Ask for a discount')}</button>}>
+    <p className="mb-2 text-sm text-slate-500">You can ask for a discount on the term fee{hasIit ? ' or the IIT Foundation fee' : ''}, as a percent or an amount. Only the school administrator can approve it; your bills change once approved.</p>
+    <SimpleTable rows={mine} empty={t('No requests yet')} columns={[{ key: 'created_at', label: t('Asked on'), render: r => fmtDate(r.created_at) }, { key: 'fee_name', label: t('Fee') },
+      { key: 'ask', label: t('Asked'), render: r => r.percent ? `${r.percent}%` : inr(r.amount) },
+      { key: 'status', label: t('Status'), render: r => <span><Badge value={r.status} />{r.status === 'approved' && <span className="ml-1 text-xs text-emerald-700">{r.given_percent ? `${r.given_percent}%` : inr(r.given_amount)} given</span>}</span> },
+      { key: 'decision_note', label: t('School note') },
+      { key: 'x', label: '', render: r => r.status === 'requested' && <button className="btn-ghost btn-sm" onClick={() => cancel(r)}>{t('Withdraw')}</button> }]} />
+    <Modal open={open} title={t('Ask for a discount')} onClose={() => setOpen(false)}>
+      <div className="space-y-3">
+        <Field label={t('On fee')}><select className="input" value={f.fee} onChange={e => setF({ ...f, fee: e.target.value })}><option value="term">Term fee</option>{hasIit && <option value="iit">IIT Foundation fee</option>}</select></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t('Ask as')}><select className="input" value={f.mode} onChange={e => setF({ ...f, mode: e.target.value })}><option value="percent">Percent</option><option value="amount">Amount (₹)</option></select></Field>
+          <Field label={f.mode === 'percent' ? t('Percent off') : t('Amount off (₹)')}><input className="input" type="number" min={1} max={f.mode === 'percent' ? 100 : undefined} value={f.value} onChange={e => setF({ ...f, value: e.target.value })} /></Field>
+        </div>
+        <Field label={t('Reason')}><textarea className="input" rows={3} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} placeholder="e.g. two children study here" /></Field>
+        <div className="flex justify-end"><button className="btn-primary" disabled={!Number(f.value) || f.reason.trim().length < 5} onClick={send}>{t('Send request')}</button></div>
+      </div>
+    </Modal>
+  </Card>
 }
 
 export function ChildHomework() {

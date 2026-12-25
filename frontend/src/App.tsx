@@ -11,7 +11,7 @@ import { AttendanceOverview, AttendanceRegister, AdmissionsApplications, ExamCon
 import { LoginsPage } from './pages/Logins'
 import { AcademicsSetup, Audit, ImportStaff, Integrations, InventoryPage, LibraryDesk, BookSearchPage, LibraryFinesPage, NursePage, Pending, Profile, Reports, SchoolProfile, StaffPage, Users } from './pages/Admin'
 import { AccountsDashboard, AdminDashboard, AdmissionsDashboard, DirectorDashboard, FinanceSummary, FinanceTrend, PrincipalDashboard } from './pages/Dashboards'
-import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments } from './pages/Finance'
+import { Cashbook, CollectPayment, Dues, GenerateInvoices, MyPayslips, Payroll, Refunds, UpiPayments, DiscountRequests } from './pages/Finance'
 import { CertificatesPage, MyCertificatesPage, ExamPrintPage, GatePage, SubstitutesPage, VerifyCertificate } from './pages/Office'
 import { GateScanner, MyGatePasses } from './pages/Gate'
 import IITFoundationPage from './pages/IIT'
@@ -162,6 +162,7 @@ export default function App() {
         <Route path="/accounts/upi" element={<Allow perm="fees:read"><UpiPayments /></Allow>} />
         <Route path="/accounts/refunds" element={<Allow perm="fees:read"><Refunds /></Allow>} />
         <Route path="/accounts/structures" element={<Allow perm="fees:read"><div className="space-y-8">{R('feeStructures')}{R('feeCategories')}</div></Allow>} />
+        <Route path="/accounts/discount-requests" element={<Allow perm="discounts:write"><DiscountRequests /></Allow>} />
         <Route path="/accounts/concessions" element={<Allow perm="fees:read">{R('concessions')}</Allow>} />
         <Route path="/accounts/expenses" element={<Allow perm="finance:read">{R('expenses')}</Allow>} />
         <Route path="/accounts/income" element={<Allow perm="finance:read">{R('income')}</Allow>} />

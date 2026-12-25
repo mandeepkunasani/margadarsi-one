@@ -11,6 +11,8 @@ export const NAV: Record<string, NavItem[]> = {
   super_admin: [
     { to: '/admin', label: 'Dashboard', icon: '🏠' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
+    { to: '/accounts/discount-requests', label: 'Discount requests', icon: '🙏' },
+    { to: '/accounts/concessions', label: 'Discounts given', icon: '🎓' },
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/staff-attendance', label: 'Staff attendance', icon: '🕘' },
     { to: '/id-card', label: 'My ID card & photo', icon: '🪪' },
@@ -46,6 +48,8 @@ export const NAV: Record<string, NavItem[]> = {
     { to: '/director/live', label: 'Live bus map', icon: '🛰️' },
     { to: '/reports', label: 'Reports', icon: '📊' },
     { to: '/director/finance', label: 'Finance summary', icon: '💰' },
+    { to: '/accounts/discount-requests', label: 'Discount requests', icon: '🙏' },
+    { to: '/accounts/concessions', label: 'Discounts given', icon: '🎓' },
     { to: '/iit-foundation', label: 'IIT Foundation 2027-28', icon: '🚀' },
     { to: '/students', label: 'Students', icon: '🎒' },
     { to: '/hr/staff', label: 'Staff', icon: '🧑‍🏫' },

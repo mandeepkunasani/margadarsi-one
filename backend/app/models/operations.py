@@ -52,6 +52,25 @@ class Concession(Entity):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class DiscountRequest(Entity):
+    """A family asking, from the portal, for a discount on the term fee or the IIT fee. Administrators decide."""
+    __tablename__ = "discount_requests"
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    academic_year_id: Mapped[int] = mapped_column(ForeignKey("academic_years.id"))
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("fee_categories.id"), nullable=True)
+    percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="requested", index=True)  # requested|approved|rejected|cancelled
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str] = mapped_column(String(300), default="")
+    given_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    given_amount: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    concession_id: Mapped[int | None] = mapped_column(ForeignKey("concessions.id"), nullable=True)
+
+
 class FeeInvoice(Entity):
     __tablename__ = "fee_invoices"
     invoice_no: Mapped[str] = mapped_column(String(30), unique=True)

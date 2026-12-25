@@ -3,7 +3,7 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..crud import crud_router, export_rows
 from ..db import get_db
-from ..deps import Principal, assert_student_access, audit, current, require, staff_for, to_dict
-from ..models import (AcademicYear, Concession, Expense, FeeAllocation, FeeCategory, FeeInvoice, FeePlan, FeeStructure,
+from ..deps import Principal, assert_student_access, audit, current, parent_student_ids, require, staff_for, student_for, to_dict
+from ..models import (AcademicYear, Concession, DiscountRequest, Expense, FeeAllocation, FeeCategory, FeeInvoice, FeePlan, FeeStructure,
                       OtherIncome, Payment, PayrollItem, PayrollRun, Receipt, Refund, SalaryStructure, SchoolProfile, Section,
                       Role, Staff, StaffDocument, Student, UserRoleAssignment)
 from ..services.fees import (allocate, apply_refund, complete_payment, create_invoice, invoice_items_for, late_fee_for, money,
@@ -99,20 +99,10 @@ def _conc_changed(db, c: Concession):
 
 
 def _conc_save(db, p, c: Concession, data, is_new):
-    """School rule: a discount (concession or scholarship) is only ever on the IIT Foundation fee, never on the term fee,
-    books, uniform or anything else. An empty fee means the IIT fee."""
-    iit = db.scalar(select(FeeCategory).where(FeeCategory.code == "IIT")) or db.scalar(select(FeeCategory).where(FeeCategory.name == "IIT Foundation Fee"))
-    if not iit:
-        iit = FeeCategory(name="IIT Foundation Fee", code="IIT")
-        db.add(iit)
-        db.flush()
+    """Administrators (discounts:write) give a discount on any fee head, or on all fees when the fee is left empty."""
     if c.kind == "staff_child":
         raise HTTPException(422, "Use “Staff child” on Collect fee to mark a staff member's child (one child per staff member)")
-    if c.category_id is None:
-        c.category_id = iit.id
-    if c.category_id != iit.id:
-        raise HTTPException(422, "Discounts can only be given on the IIT Foundation fee")
-    c.approved_by = p.id  # who gave or changed the discount
+    c.approved_by = p.id  # who gave or changed the discount (administrators may discount any fee head)
 
 
 # Discounts on any fee head: given, changed or removed only by roles with discounts:write (administrator, chairman, director).
@@ -1021,6 +1011,7 @@ class UpiClaimIn(BaseModel):
     student_id: int
     invoice_ids: list[int]
     utr: str = Field(min_length=6, max_length=40)
+    amount: Decimal | None = Field(default=None, gt=0)  # pay part of the bill; the rest stays due
 
 
 @router.post("/upi/claim", summary="Parent reports a UPI payment with its reference number; it waits for the office to check")
@@ -1035,7 +1026,14 @@ def upi_claim(body: UpiClaimIn, request: Request, db: Session = Depends(get_db),
                                                FeeInvoice.status.in_(["unpaid", "partial"]))).all()
     if not invs:
         raise HTTPException(422, "No unpaid invoices selected")
-    amount = sum((money(i.net_amount) - money(i.paid_amount) for i in invs), Decimal("0"))
+    due = sum((money(i.net_amount) - money(i.paid_amount) for i in invs), Decimal("0"))
+    amount = due
+    if body.amount is not None:
+        amount = money(body.amount)
+        if amount > due:
+            raise HTTPException(422, f"That is more than the balance (Rs. {due})")
+        if amount < min(Decimal("100"), due):
+            raise HTTPException(422, "Pay at least Rs. 100")
     pay = Payment(student_id=body.student_id, amount=amount, method="upi", reference=utr, status="pending",
                   invoice_ids=[i.id for i in invs], notes="Paid by parent through UPI, waiting for the office to check")
     db.add(pay)
@@ -1161,3 +1159,162 @@ def unmark_staff_child(student_id: int, request: Request, year_id: int | None = 
     audit(db, p, "staff_child_removed", "students", student_id, after={"invoices_updated": changed}, request=request)
     db.commit()
     return {"ok": True, "invoices_updated": changed, "outstanding": float(student_outstanding(db, student_id))}
+
+
+# ───────────── Discount requests from the parent / student portal ─────────────
+# A family asks for a discount on the term fee or the IIT fee, by percent or amount, with a reason.
+# Only administrators (discounts:write) decide; on approval it becomes a concession and the unpaid bills drop.
+class DiscountRequestIn(BaseModel):
+    student_id: int
+    fee: str = Field(pattern="^(term|iit)$")
+    percent: float | None = Field(default=None, gt=0, le=100)
+    amount: Decimal | None = Field(default=None, gt=0)
+    reason: str = Field(min_length=5, max_length=300)
+
+
+def _fee_cat(db: Session, fee: str) -> FeeCategory | None:
+    if fee == "iit":
+        return db.scalar(select(FeeCategory).where(FeeCategory.code == "IIT"))
+    return db.scalar(select(FeeCategory).where(FeeCategory.name == "COMPLETE YEAR FEES")) or \
+        db.scalar(select(FeeCategory).where(FeeCategory.code.in_(["Total amount ", "TERM", "TUITION"])))
+
+
+def _fee_on_bills(db: Session, student_id: int, year_id: int, cat_id: int) -> Decimal:
+    total = Decimal("0")
+    for inv in db.scalars(select(FeeInvoice).where(FeeInvoice.student_id == student_id, FeeInvoice.academic_year_id == year_id,
+                                                   FeeInvoice.status != "cancelled", FeeInvoice.is_archived.is_(False))):
+        for it in inv.items or []:
+            if it.get("category_id") == cat_id:
+                total += Decimal(str(it.get("amount") or 0))
+    return total
+
+
+def _dr_view(db: Session, r: DiscountRequest) -> dict:
+    from ..models import User
+    s = db.get(Student, r.student_id)
+    cat = db.get(FeeCategory, r.category_id) if r.category_id else None
+    u = db.get(User, r.requested_by) if r.requested_by else None
+    d = db.get(User, r.decided_by) if r.decided_by else None
+    fee_amt = _fee_on_bills(db, r.student_id, r.academic_year_id, r.category_id) if r.category_id else Decimal("0")
+    asked = (fee_amt * Decimal(str(r.percent)) / 100) if r.percent else money(r.amount or 0)
+    return {**to_dict(r), "student": s.full_name if s else "", "admission_number": s.admission_number if s else "",
+            "section": s.section.label if s and s.section else "", "fee_name": cat.name if cat else "",
+            "fee_amount": float(fee_amt), "asked_value": float(min(asked, fee_amt) if fee_amt else asked),
+            "requested_by_name": u.full_name if u else "", "decided_by_name": d.full_name if d else ""}
+
+
+def _admins(db: Session) -> list[int]:
+    from ..models import Role, UserRoleAssignment
+    out = set()
+    for uid, perms, code in db.execute(select(UserRoleAssignment.user_id, Role.permissions, Role.code).join(Role, Role.id == UserRoleAssignment.role_id)):
+        if code == "super_admin" or "discounts:write" in (perms or []):
+            out.add(uid)
+    return sorted(out)
+
+
+@router.post("/discount-requests", summary="Parent or student asks for a discount on the term fee or the IIT fee")
+def ask_discount(body: DiscountRequestIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    assert_student_access(db, p, body.student_id)
+    if not (p.has_role("parent") or p.has_role("student")):
+        raise HTTPException(403, "Discount requests come from the parent or student portal")
+    if (body.percent is None) == (body.amount is None):
+        raise HTTPException(422, "Give either a percent or an amount")
+    y = db.scalar(select(AcademicYear).where(AcademicYear.is_current.is_(True)))
+    cat = _fee_cat(db, body.fee)
+    if not y or not cat:
+        raise HTTPException(409, "Fees for this year are not set up yet")
+    fee_amt = _fee_on_bills(db, body.student_id, y.id, cat.id)
+    if not fee_amt:
+        raise HTTPException(422, f"There is no {cat.name} on this student's bills for {y.name}")
+    if body.amount is not None and money(body.amount) > fee_amt:
+        raise HTTPException(422, f"That is more than the {cat.name} for the year (Rs. {fee_amt})")
+    if db.scalar(select(DiscountRequest.id).where(DiscountRequest.student_id == body.student_id, DiscountRequest.category_id == cat.id,
+                                                  DiscountRequest.academic_year_id == y.id, DiscountRequest.status == "requested")):
+        raise HTTPException(409, "You already have a request waiting for this fee. Please wait for the school's answer.")
+    r = DiscountRequest(student_id=body.student_id, academic_year_id=y.id, category_id=cat.id, percent=body.percent,
+                        amount=money(body.amount) if body.amount is not None else None, reason=body.reason.strip(), requested_by=p.id, status="requested")
+    db.add(r)
+    db.flush()
+    s = db.get(Student, body.student_id)
+    ask = f"{body.percent:g}%" if body.percent else f"Rs. {money(body.amount)}"
+    notify(db, _admins(db), "Discount asked for", f"{s.full_name} ({s.admission_number}): {ask} off the {cat.name}. {r.reason}",
+           "fees", link="/accounts/discount-requests", channels=())
+    audit(db, p, "create", "discount_requests", r.id, after={"student_id": body.student_id, "fee": cat.name, "ask": ask}, request=request)
+    db.commit()
+    return _dr_view(db, r)
+
+
+@router.get("/discount-requests", summary="Discount requests: administrators see all, families their own")
+def list_discount_requests(status: str | None = None, student_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    stmt = select(DiscountRequest).where(DiscountRequest.is_archived.is_(False)).order_by(DiscountRequest.id.desc())
+    if status:
+        stmt = stmt.where(DiscountRequest.status == status)
+    if p.can("discounts:write") or p.can("fees:read"):
+        if student_id:
+            stmt = stmt.where(DiscountRequest.student_id == student_id)
+    else:
+        mine = set(parent_student_ids(db, p)) if p.has_role("parent") else set()
+        if p.has_role("student") and (s := student_for(db, p)):
+            mine.add(s.id)
+        stmt = stmt.where(DiscountRequest.student_id.in_(mine or {0}))
+    return [_dr_view(db, r) for r in db.scalars(stmt.limit(300))]
+
+
+class DiscountDecideIn(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=300)
+    category_id: int | None = None  # administrators may move it to another fee
+    percent: float | None = Field(default=None, ge=0, le=100)  # what is given, if different from what was asked
+    amount: Decimal | None = Field(default=None, ge=0)
+
+
+@router.post("/discount-requests/{rid}/decide", summary="Administrator approves (maybe changing it) or rejects a discount request")
+def decide_discount(rid: int, body: DiscountDecideIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("discounts:write"))):
+    r = db.get(DiscountRequest, rid) or _404()
+    if r.status != "requested":
+        raise HTTPException(409, "This request was already decided")
+    s = db.get(Student, r.student_id)
+    parents = list(guardian_user_ids(db, r.student_id))
+    kid = [s.user_id] if s and s.user_id else []
+    r.decided_by, r.decision_note, r.decided_at = p.id, body.note.strip(), datetime.now(timezone.utc)
+    if not body.approve:
+        r.status = "rejected"
+        for to, link in ((parents, "/parent/fees"), (kid, "/student/fees")):
+            notify(db, to, "Discount request not approved", body.note.strip() or "The school could not approve this request.", "fees",
+                   link=link, channels=())
+        audit(db, p, "reject", "discount_requests", r.id, after={"note": body.note}, request=request)
+        db.commit()
+        return _dr_view(db, r)
+    cat_id = body.category_id or r.category_id
+    if not db.get(FeeCategory, cat_id):
+        raise HTTPException(422, "Unknown fee")
+    pct = body.percent if body.percent is not None else (r.percent if body.amount is None else 0)
+    amt = money(body.amount) if body.amount is not None else (money(r.amount) if r.amount is not None and body.percent is None else Decimal("0"))
+    if not pct and not amt:
+        raise HTTPException(422, "Give a percent or an amount to approve")
+    c = Concession(student_id=r.student_id, academic_year_id=r.academic_year_id, category_id=cat_id, kind="concession",
+                   percent=pct or 0, fixed_amount=amt, reason=f"Asked from the portal: {r.reason}"[:200], approved_by=p.id)
+    db.add(c)
+    db.flush()
+    changed = reapply_concessions(db, r.student_id, r.academic_year_id)
+    r.status, r.concession_id = "approved", c.id
+    r.given_percent, r.given_amount, r.category_id = pct or None, amt or None, cat_id
+    give = f"{pct:g}%" if pct else f"Rs. {amt}"
+    msg = (f"{give} off the {db.get(FeeCategory, cat_id).name} for {s.full_name if s else ''}. "
+           f"Dues now: Rs. {student_outstanding(db, r.student_id)}." + (f" {body.note.strip()}" if body.note.strip() else ""))
+    for to, link in ((parents, "/parent/fees"), (kid, "/student/fees")):
+        notify(db, to, "Discount approved", msg, "fees", link=link, channels=())
+    audit(db, p, "approve", "discount_requests", r.id, after={"concession_id": c.id, "give": give, "invoices_updated": changed}, request=request)
+    db.commit()
+    return _dr_view(db, r)
+
+
+@router.post("/discount-requests/{rid}/cancel", summary="Family withdraws a request that is still waiting")
+def cancel_discount(rid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    r = db.get(DiscountRequest, rid) or _404()
+    assert_student_access(db, p, r.student_id)
+    if r.status != "requested":
+        raise HTTPException(409, "This request was already decided")
+    r.status = "cancelled"
+    db.commit()
+    return {"ok": True}

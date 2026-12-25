@@ -116,9 +116,10 @@ export function CollectPayment() {
           }} />
       </Modal>
       <Modal open={disc} title={student ? `Discount for ${student.full_name}` : 'Discount'} onClose={() => setDisc(false)}>
-        <p className="mb-3 text-sm text-slate-600">Discounts are only on the <b>IIT Foundation fee</b>. Give a percent or a fixed amount. The unpaid bills change at once; paid ones are never touched. For a staff member's child use “Staff child”.</p>
+        <p className="mb-3 text-sm text-slate-600">Choose the fee (term fee, IIT, bus, books… or all fees) and give a percent or a fixed amount. The unpaid bills change at once; paid ones are never touched. For a staff member's child use “Staff child”.</p>
         <RecordForm submitText="Give discount" initial={{ academic_year_id: st.data?.year?.id, kind: 'scholarship', percent: 0, fixed_amount: 0 }} fields={[
           { name: 'academic_year_id', label: 'Academic year', type: 'ref', ref: refs.year, required: true },
+          { name: 'category_id', label: 'On fee (empty = all fees)', type: 'ref', ref: refs.category },
           { name: 'kind', label: 'Type', type: 'select', options: [['scholarship', 'Scholarship'], ['concession', 'Concession'], ['merit', 'Merit'], ['sibling', 'Sibling']] },
           { name: 'percent', label: 'Percent off', type: 'number' }, { name: 'fixed_amount', label: 'Or fixed amount off (₹)', type: 'number' },
           { name: 'reason', label: 'Reason', required: true }]}
@@ -128,7 +129,7 @@ export function CollectPayment() {
             const after = Number((await acc.refetch()).data?.outstanding || 0)
             setDisc(false)
             if (before - after > 0.5) toast('success', `Discount given. Dues down by ${inr(before - after)}, now ${inr(after)}.`)
-            else toast('error', 'Discount saved, but this student has no unpaid IIT Foundation fee for that year, so nothing changed.')
+            else toast('error', 'Discount saved, but this student has no unpaid bill with that fee for that year, so nothing changed.')
           }} />
       </Modal>
       <Modal open={manual} title="One-off invoice" onClose={() => setManual(false)}>
@@ -288,5 +289,51 @@ export function UpiPayments() {
         { key: 'utr', label: 'UPI reference' }, { key: 'status', label: '', render: r => <Badge value={r.status} /> },
         { key: 'x', label: '', render: r => r.status === 'pending' && <span className="flex gap-2"><button className="btn-primary btn-sm" onClick={() => decide(r, true)}>Money received</button><button className="btn-ghost btn-sm" onClick={() => decide(r, false)}>Reject</button></span> }]} />}
     </Card>
+  </div>
+}
+
+
+export function DiscountRequests() {
+  const toast = useToast()
+  const [status, setStatus] = useState('requested')
+  const q = useQuery({ queryKey: ['discount-requests', status], queryFn: () => api.get('/api/fees/discount-requests' + qs({ status })) })
+  const cats = useQuery({ queryKey: ['fee-cats'], queryFn: () => api.get('/api/fees/categories') })
+  const [open, setOpen] = useState<any>(null)
+  const [form, setForm] = useState<any>({})
+  const start = (r: any) => { setOpen(r); setForm({ category_id: r.category_id, mode: r.percent ? 'percent' : 'amount', value: r.percent ?? r.amount, note: '' }) }
+  const decide = async (approve: boolean) => {
+    try {
+      const body: any = { approve, note: form.note || '' }
+      if (approve) { body.category_id = Number(form.category_id); if (form.mode === 'percent') body.percent = Number(form.value); else body.amount = Number(form.value) }
+      await api.post(`/api/fees/discount-requests/${open.id}/decide`, body)
+      toast('success', approve ? 'Approved. The unpaid bills are reduced and the parent is told.' : 'Rejected. The parent is told.')
+      setOpen(null); q.refetch()
+    } catch (e: any) { toast('error', e.message) }
+  }
+  const ask = (r: any) => r.percent ? `${r.percent}%` : inr(r.amount)
+  return <div>
+    <PageHeader title="Discount requests" subtitle="Parents and students ask for a discount on the term fee or the IIT fee. Only the administrator, chairman and directors can approve. You can change the fee or the amount before approving." />
+    <Card title="Requests" actions={<select className="input w-40" value={status} onChange={e => setStatus(e.target.value)}><option value="requested">Waiting</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="cancelled">Withdrawn</option><option value="">All</option></select>}>
+      {q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="No requests" columns={[{ key: 'created_at', label: 'Asked on', render: r => fmtDate(r.created_at) },
+        { key: 'student', label: 'Student' }, { key: 'admission_number', label: 'Adm. No' }, { key: 'section', label: 'Class' }, { key: 'fee_name', label: 'Fee' },
+        { key: 'fee_amount', label: 'Fee for the year', render: r => inr(r.fee_amount) },
+        { key: 'ask', label: 'Asked', render: r => <b>{ask(r)}{r.percent ? <span className="font-normal text-slate-500"> (≈ {inr(r.asked_value)})</span> : ''}</b> },
+        { key: 'reason', label: 'Reason' }, { key: 'requested_by_name', label: 'By' },
+        { key: 'status', label: '', render: r => <span><Badge value={r.status} />{r.status === 'approved' && <span className="ml-1 text-xs text-emerald-700">{r.given_percent ? `${r.given_percent}%` : inr(r.given_amount)} given</span>}</span> },
+        { key: 'x', label: '', render: r => r.status === 'requested' && <button className="btn-primary btn-sm" onClick={() => start(r)}>Decide</button> }]} />}
+    </Card>
+    <Modal open={!!open} title={open ? `Discount for ${open.student}` : ''} onClose={() => setOpen(null)}>
+      {open && <div className="space-y-3">
+        <p className="text-sm text-slate-600">Asked: <b>{ask(open)}</b> off the {open.fee_name} ({inr(open.fee_amount)} for the year). Reason: “{open.reason}”</p>
+        <Field label="On fee"><select className="input" value={form.category_id || ''} onChange={e => setForm({ ...form, category_id: e.target.value })}>
+          {(cats.data || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Give as"><select className="input" value={form.mode} onChange={e => setForm({ ...form, mode: e.target.value })}><option value="percent">Percent</option><option value="amount">Amount (₹)</option></select></Field>
+          <Field label={form.mode === 'percent' ? 'Percent off' : 'Amount off (₹)'}><input className="input" type="number" min={0} value={form.value ?? ''} onChange={e => setForm({ ...form, value: e.target.value })} /></Field>
+        </div>
+        <Field label="Note to the parent (optional)"><input className="input" value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} /></Field>
+        <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => decide(false)}>Reject</button><button className="btn-primary" disabled={!Number(form.value)} onClick={() => decide(true)}>Approve</button></div>
+      </div>}
+    </Modal>
   </div>
 }
