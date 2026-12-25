@@ -389,11 +389,12 @@ class RefundIn(BaseModel):
 @router.post("/refunds", summary="Request a refund")
 def request_refund(body: RefundIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
     pay = db.get(Payment, body.payment_id) or _404()
+    _desk_check(db, p, pay.student_id)
     if pay.status != "success":
         raise HTTPException(409, "Only successful payments can be refunded")
     already = sum((money(r.amount) for r in db.scalars(select(Refund).where(Refund.payment_id == pay.id, Refund.status.in_(["requested", "approved", "paid"])))), Decimal("0"))
     if money(body.amount) + already > money(pay.amount):
-        raise HTTPException(422, "Refund exceeds the payment amount")
+        raise HTTPException(422, f"Refund is more than what is left to refund on this payment (Rs. {money(pay.amount) - already})")
     r = Refund(payment_id=pay.id, amount=money(body.amount), reason=body.reason, method=body.method)
     db.add(r)
     db.flush()
@@ -423,11 +424,36 @@ def decide_refund(rid: int, body: RefundDecisionIn, request: Request, db: Sessio
 
 @router.get("/refunds")
 def list_refunds(db: Session = Depends(get_db), p: Principal = Depends(require("fees:read"))):
+    from ..models import User
+    from ..services.fee_desks import grade_of, my_grades
+    desk = my_grades(db, p)
     out = []
-    for r in db.scalars(select(Refund).order_by(Refund.id.desc()).limit(300)):
+    for r in db.scalars(select(Refund).order_by(Refund.id.desc()).limit(500)):
         pay = db.get(Payment, r.payment_id)
         s = db.get(Student, pay.student_id)
-        out.append(to_dict(r, extra={"student_name": s.full_name, "payment_amount": float(pay.amount)}))
+        if desk is not None and grade_of(db, s) not in desk:
+            continue
+        rc = db.scalar(select(Receipt).where(Receipt.payment_id == pay.id))
+        ap = db.get(User, r.approved_by) if r.approved_by else None
+        out.append(to_dict(r, extra={"student_name": s.full_name, "admission_number": s.admission_number,
+                                     "section": s.section.label if s.section else "", "payment_amount": float(pay.amount),
+                                     "paid_on": pay.paid_on.isoformat() if pay.paid_on else "", "receipt_no": rc.receipt_no if rc else "",
+                                     "paid_for": _pay_ser(db, pay)["paid_for"], "decided_by_name": ap.full_name if ap else ""}))
+    return out
+
+
+@router.get("/refunds/refundable/{student_id}", summary="A student's payments that can still be refunded, with how much is left")
+def refundable(student_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("fees:write"))):
+    _desk_check(db, p, student_id)
+    out = []
+    for pay in db.scalars(select(Payment).where(Payment.student_id == student_id, Payment.status == "success").order_by(Payment.paid_on.desc())):
+        used = sum((money(r.amount) for r in db.scalars(select(Refund).where(Refund.payment_id == pay.id, Refund.status.in_(["requested", "approved", "paid"])))), Decimal("0"))
+        left = money(pay.amount) - used
+        if left > 0:
+            rc = db.scalar(select(Receipt).where(Receipt.payment_id == pay.id))
+            out.append({"payment_id": pay.id, "paid_on": pay.paid_on.isoformat() if pay.paid_on else "", "amount": float(pay.amount),
+                        "refundable": float(left), "method": pay.method, "receipt_no": rc.receipt_no if rc else "",
+                        "paid_for": _pay_ser(db, pay)["paid_for"]})
     return out
 
 

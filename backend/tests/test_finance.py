@@ -80,7 +80,12 @@ def test_refund_reverses_allocation(client, school):
     _gen(client, h, school, student_ids=[school["st2"].id])
     pay = client.post("/api/fees/payments/record", headers=h, json={"student_id": school["st2"].id, "amount": 5000, "method": "cash"}).json()
     assert client.post("/api/fees/refunds", headers=h, json={"payment_id": pay["payment_id"], "amount": 6000, "reason": "too much"}).status_code == 422
+    left = client.get(f"/api/fees/refunds/refundable/{school['st2'].id}", headers=h).json()
+    assert left[0]["payment_id"] == pay["payment_id"] and left[0]["refundable"] == 5000
     rf = client.post("/api/fees/refunds", headers=h, json={"payment_id": pay["payment_id"], "amount": 1000, "reason": "excess"}).json()
+    assert client.get(f"/api/fees/refunds/refundable/{school['st2'].id}", headers=h).json()[0]["refundable"] == 4000
+    lst = client.get("/api/fees/refunds", headers=h).json()
+    assert lst[0]["receipt_no"] and lst[0]["admission_number"]
     client.post(f"/api/fees/refunds/{rf['id']}/decide", headers=h, json={"status": "paid"})
     acc = client.get(f"/api/fees/student/{school['st2'].id}", headers=h).json()
     assert acc["outstanding"] == 1000 and acc["invoices"][0]["status"] == "partial"

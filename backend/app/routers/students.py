@@ -498,3 +498,28 @@ def pro_summary(year_id: int | None = None, db: Session = Depends(get_db), p: Pr
     if p.can("fees:read") or p.can("discounts:write") or p.has_role("principal"):
         return summary(db, y)
     raise HTTPException(403, "Not allowed")
+
+
+
+@admissions_router.get("/my-students", summary="Admissions PRO: the students I admitted, their parents and their current class teacher")
+def my_students(year_id: int | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
+    from ..services.admission_pro import is_pro
+    me = staff_for(db, p)
+    if not me or not is_pro(me):
+        raise HTTPException(403, "Only admissions PROs have this list")
+    stmt = select(Student).where(Student.admitted_by_staff_id == me.id, Student.is_archived.is_(False)).order_by(Student.admission_date.desc(), Student.first_name)
+    if year_id:
+        y = db.get(AcademicYear, year_id)
+        if y:
+            stmt = stmt.where(Student.admission_date.between(y.start_date, y.end_date))
+    out = []
+    for s in db.scalars(stmt):
+        sec = s.section  # the student's current class: after promotion it is next year's class and class teacher
+        ct = db.get(Staff, sec.class_teacher_id) if sec and sec.class_teacher_id else None
+        gs = db.execute(select(Guardian, StudentGuardian.relationship_type).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
+                        .where(StudentGuardian.student_id == s.id, StudentGuardian.is_archived.is_(False))).all()
+        out.append({"id": s.id, "name": s.full_name, "admission_number": s.admission_number, "admission_date": s.admission_date.isoformat() if s.admission_date else "",
+                    "class": sec.label if sec else "", "status": s.status, "village": s.village,
+                    "class_teacher": ct.full_name if ct else "", "class_teacher_phone": ct.phone if ct else "",
+                    "parents": [{"name": g.full_name, "relation": rel, "phone": g.phone} for g, rel in gs]})
+    return out

@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react'
 import { api, download, fmtDate, inr, qs, today } from '../api'
 import { useAuth } from '../auth'
 import { RecordForm } from '../components/ResourcePage'
-import { Badge, Card, Empty, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, useConfirm, useToast } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, SimpleTable, Spinner, Stat, useConfirm, useToast } from '../components/ui'
 import { refs } from '../resources'
 import { useStructure } from './Academic'
 import { useDeskStructure } from '../components/useDesk'
+import { StudentPicker } from '../components/StudentPicker'
 
 export function GenerateInvoices() {
   const s = useStructure()
@@ -180,19 +181,49 @@ function LateFeeButton({ onDone }: { onDone: () => void }) {
 
 export function Refunds() {
   const q = useQuery({ queryKey: ['refunds'], queryFn: () => api.get('/api/fees/refunds') })
+  const { can } = useAuth()
   const [open, setOpen] = useState(false)
+  const [sid, setSid] = useState<number | null>(null)
+  const [pick, setPick] = useState<any>(null)
+  const [f, setF] = useState<any>({ amount: '', method: 'bank_transfer', reason: '' })
+  const pays = useQuery({ queryKey: ['refundable', sid], enabled: !!sid, queryFn: () => api.get<any[]>(`/api/fees/refunds/refundable/${sid}`) })
   const toast = useToast()
+  const reset = () => { setOpen(false); setSid(null); setPick(null); setF({ amount: '', method: 'bank_transfer', reason: '' }) }
+  const send = async () => {
+    try { await api.post('/api/fees/refunds', { payment_id: pick.payment_id, amount: Number(f.amount), method: f.method, reason: f.reason }); toast('success', 'Refund request saved. The accounts head marks it paid once the money is returned.'); reset(); q.refetch() }
+    catch (e: any) { toast('error', e.message) }
+  }
+  const decide = async (r: any, status: string) => {
+    try { await api.post(`/api/fees/refunds/${r.id}/decide`, { status }); toast('success', status === 'paid' ? 'Refund marked paid. The bill shows the refunded amount as due again.' : 'Refund rejected'); q.refetch() }
+    catch (e: any) { toast('error', e.message) }
+  }
   return (
     <div>
-      <PageHeader title="Refunds" actions={<button className="btn-primary" onClick={() => setOpen(true)}>+ Refund request</button>} />
-      <div className="card">{q.isLoading ? <Spinner /> : <SimpleTable rows={q.data || []} empty="No refunds" columns={[{ key: 'created_at', label: 'Requested', render: r => fmtDate(r.created_at) }, { key: 'student_name', label: 'Student' }, { key: 'payment_amount', label: 'Payment', render: r => inr(r.payment_amount) },
-        { key: 'amount', label: 'Refund', render: r => inr(r.amount) }, { key: 'reason', label: 'Reason' }, { key: 'status', label: 'Status', render: r => <Badge value={r.status} /> },
-        { key: 'x', label: '', render: r => r.status === 'requested' && <div className="flex gap-1"><button className="btn-primary btn-sm" onClick={async () => { await api.post(`/api/fees/refunds/${r.id}/decide`, { status: 'paid' }); toast('success', 'Refund paid; invoice balances updated'); q.refetch() }}>Mark paid</button>
-          <button className="btn-ghost btn-sm" onClick={async () => { await api.post(`/api/fees/refunds/${r.id}/decide`, { status: 'rejected' }); q.refetch() }}>Reject</button></div> }]} />}</div>
-      <Modal open={open} title="Refund request" onClose={() => setOpen(false)}>
-        <RecordForm fields={[{ name: 'payment_id', label: 'Payment', type: 'ref', required: true, ref: { url: '/api/fees/payments?status=success&page_size=200', label: (p: any) => `${p.receipt_no} · ${p.student_name} · ${inr(p.amount)}` } },
-          { name: 'amount', label: 'Refund amount (₹)', type: 'number', required: true }, { name: 'method', label: 'Refund method', type: 'select', options: [['bank_transfer', 'Bank transfer'], ['cash', 'Cash'], ['upi', 'UPI']] }, { name: 'reason', label: 'Reason', type: 'textarea', required: true }]}
-          initial={{ method: 'bank_transfer' }} onSubmit={async d => { await api.post('/api/fees/refunds', d); setOpen(false); q.refetch() }} />
+      <PageHeader title="Refunds" subtitle="Pick the student, then the payment to refund. Marking a refund paid takes the amount off that payment's bills." actions={<button className="btn-primary" onClick={() => setOpen(true)}>+ Refund request</button>} />
+      <div className="card">{q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : <SimpleTable rows={q.data || []} empty="No refunds" columns={[{ key: 'created_at', label: 'Requested', render: r => fmtDate(r.created_at) },
+        { key: 'student_name', label: 'Student', render: r => <span>{r.student_name}<div className="text-xs text-slate-500">{r.admission_number} · {r.section}</div></span> },
+        { key: 'receipt_no', label: 'Receipt', render: r => <span>{r.receipt_no}<div className="text-xs text-slate-500">{r.paid_for} · {inr(r.payment_amount)}</div></span> },
+        { key: 'amount', label: 'Refund', render: r => <b>{inr(r.amount)}</b> }, { key: 'method', label: 'By' }, { key: 'reason', label: 'Reason' },
+        { key: 'status', label: 'Status', render: r => <span><Badge value={r.status} />{r.decided_by_name && <div className="text-xs text-slate-500">{r.decided_by_name}{r.processed_on ? ` · ${fmtDate(r.processed_on)}` : ''}</div>}</span> },
+        { key: 'x', label: '', render: r => r.status === 'requested' && (can('fees:approve') ? <div className="flex gap-1"><button className="btn-primary btn-sm" onClick={() => decide(r, 'paid')}>Mark paid</button>
+          <button className="btn-ghost btn-sm" onClick={() => decide(r, 'rejected')}>Reject</button></div> : <span className="text-xs text-slate-500">Waiting for the accounts head</span>) }]} />}</div>
+      <Modal open={open} title="Refund request" onClose={reset}>
+        <div className="space-y-3">
+          <Field label="Student"><StudentPicker value={sid} onChange={id => { setSid(id); setPick(null) }} /></Field>
+          {sid && (pays.isLoading ? <Spinner /> : pays.error ? <ErrorBox error={pays.error} /> : !(pays.data || []).length ? <p className="text-sm text-slate-500">No payments of this student can be refunded.</p> :
+            <Field label="Payment to refund"><div className="max-h-56 space-y-1 overflow-auto">{pays.data!.map((x: any) => (
+              <label key={x.payment_id} className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-sm ${pick?.payment_id === x.payment_id ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
+                <span><input type="radio" className="mr-2" checked={pick?.payment_id === x.payment_id} onChange={() => { setPick(x); setF({ ...f, amount: String(x.refundable) }) }} />{x.receipt_no} · {fmtDate(x.paid_on)} · {x.paid_for || x.method}</span>
+                <span className="text-right">{inr(x.amount)}{x.refundable < x.amount && <div className="text-xs text-slate-500">{inr(x.refundable)} left</div>}</span></label>))}</div></Field>)}
+          {pick && <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Refund amount (max ${inr(pick.refundable)})`}><input className="input" type="number" min={1} max={pick.refundable} value={f.amount} onChange={e => setF({ ...f, amount: e.target.value })} /></Field>
+              <Field label="Refund by"><select className="input" value={f.method} onChange={e => setF({ ...f, method: e.target.value })}><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="upi">UPI</option></select></Field>
+            </div>
+            <Field label="Reason"><textarea className="input" rows={2} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} placeholder="e.g. paid twice, student left" /></Field>
+            <div className="flex justify-end"><button className="btn-primary" disabled={!Number(f.amount) || Number(f.amount) > pick.refundable || f.reason.trim().length < 3} onClick={send}>Save request</button></div>
+          </>}
+        </div>
       </Modal>
     </div>
   )

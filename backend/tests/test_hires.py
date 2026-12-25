@@ -46,6 +46,10 @@ def test_hires_pros_admission_fee_and_incentive(client, school, db):
     r = client.get("/api/admissions/pro-summary", headers=login(client, pro_user.username))
     assert r.status_code == 200 and len(r.json()) == 1 and r.json()[0]["admissions"] >= 1 and r.json()[0]["fee_collected"] == 2000
     assert len(client.get("/api/admissions/pro-summary", headers=login(client, "admin")).json()) == 5
+    assert "admissions_pro" in {r.role.code for r in pro_user.roles}
+    mine = client.get("/api/admissions/my-students", headers=login(client, pro_user.username)).json()
+    assert [m["id"] for m in mine] == [st1.id] and mine[0]["parents"]
+    assert client.get("/api/admissions/my-students", headers=login(client, "admin")).status_code == 403
 
 
 def test_fee_desks_split_classes(client, school, db):

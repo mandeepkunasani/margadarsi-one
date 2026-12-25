@@ -29,6 +29,7 @@ ROLES: dict[str, dict] = {
     "admissions": {"name": "Admissions Administrator", "permissions": [
         "admissions:*", "students:read", "students:write", "guardians:*", "academics:read", "fees:read",
         "fees:write", "reports:read", "certificates:*"]},
+    "admissions_pro": {"name": "Admissions PRO", "permissions": ["notices:read", "events:read", "messages:write"]},
     "teacher": {"name": "Teacher", "permissions": ["notices:read", "events:read", "messages:write"]},
     "student": {"name": "Student", "permissions": []},
     "parent": {"name": "Parent / Guardian", "permissions": ["messages:write"]},

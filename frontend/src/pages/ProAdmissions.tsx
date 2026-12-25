@@ -13,7 +13,7 @@ export function ProAdmissionsPage() {
   const year = y.year
   const q = useQuery({ queryKey: ['pro-summary', year], queryFn: () => api.get<any[]>('/api/admissions/pro-summary' + qs({ year_id: year || undefined })) })
   const rows = q.data || []
-  const mine = rows.length === 1 && hasRole('admissions')
+  const mine = hasRole('admissions_pro')
   const total = (k: string) => rows.reduce((a: number, r: any) => a + Number(r[k] || 0), 0)
   return <div>
     <PageHeader title={mine ? 'My admissions' : 'PRO admissions'} actions={<YearPicker y={y} />}
@@ -111,6 +111,25 @@ export function DeskDuesPage() {
         { key: 'bills', label: 'Bills', render: r => <span className="text-xs">{r.bills.join('; ')}</span> },
         { key: 'parents', label: 'Parents', render: r => <span className="text-xs">{r.parents.map((g: any) => <div key={g.phone + g.name}>{g.name} ({g.relation}) · <a className="text-brand-600" href={`tel:${g.phone}`}>{g.phone}</a></div>)}</span> },
         { key: 'class_teacher', label: 'Class teacher', render: r => <span className="text-xs">{r.class_teacher || '–'}{r.class_teacher_phone ? <div><a className="text-brand-600" href={`tel:${r.class_teacher_phone}`}>{r.class_teacher_phone}</a></div> : null}</span> }]} />}
+    </Card>
+  </div>
+}
+
+/** Admissions PRO: only the students they admitted, their parents and the class teacher of the class they are in now. */
+export function MyAdmittedStudentsPage() {
+  const y = useYear()
+  const [q, setQ] = useState('')
+  const r = useQuery({ queryKey: ['my-admitted', y.year], queryFn: () => api.get<any[]>('/api/admissions/my-students' + qs({ year_id: y.year || undefined })) })
+  const rows = (r.data || []).filter((s: any) => !q || `${s.name} ${s.admission_number} ${s.class} ${s.village}`.toLowerCase().includes(q.toLowerCase()))
+  return <div>
+    <PageHeader title="My students" actions={<YearPicker y={y} />} subtitle="Students you admitted, their parents and their class teacher. When a student is promoted, the new class and class teacher show here." />
+    <div className="card mb-3 p-3"><input className="input" placeholder="Search name, admission no, class or village…" value={q} onChange={e => setQ(e.target.value)} /></div>
+    <Card title={`${rows.length} students`}>
+      {r.isLoading ? <Spinner /> : r.error ? <ErrorBox error={r.error} /> : <SimpleTable rows={rows} empty="No admissions yet" columns={[
+        { key: 'name', label: 'Student', render: s => <span><b>{s.name}</b><div className="text-xs text-slate-500">{s.admission_number} · joined {s.admission_date}</div></span> },
+        { key: 'class', label: 'Class now' }, { key: 'village', label: 'Village' },
+        { key: 'parents', label: 'Parents', render: s => <span className="text-xs">{s.parents.map((g: any) => <div key={g.phone + g.name}>{g.name} ({g.relation}) · <a className="text-brand-600" href={`tel:${g.phone}`}>{g.phone}</a></div>)}</span> },
+        { key: 'class_teacher', label: 'Class teacher', render: s => <span className="text-xs">{s.class_teacher || '–'}{s.class_teacher_phone ? <div><a className="text-brand-600" href={`tel:${s.class_teacher_phone}`}>{s.class_teacher_phone}</a></div> : null}</span> }]} />}
     </Card>
   </div>
 }
