@@ -768,7 +768,45 @@ def finance_summary(start: date | None = None, end: date | None = None, db: Sess
         month_rows.append({"month": mm, "collected": i, "spent": e, "surplus": round(i - e, 2)})
     ti, te = round(sum(x["total"] for x in income), 2), round(sum(x["total"] for x in spending), 2)
     return {"start": start.isoformat(), "end": end.isoformat(), "months": months, "income": income, "expenses": spending,
-            "by_month": month_rows, "total_collected": ti, "total_spent": te, "surplus": round(ti - te, 2)}
+            "by_month": month_rows, "total_collected": ti, "total_spent": te, "surplus": round(ti - te, 2),
+            "discounts": _discounts_given(db, start, end)}
+
+
+KIND_LABEL = {"staff_child": "Staff children (free study)", "scholarship": "Scholarships", "concession": "Concessions",
+              "merit": "Merit discounts", "sibling": "Sibling discounts"}
+
+
+def _discounts_given(db: Session, start: date, end: date) -> dict:
+    """Fees not charged because of discounts, concessions, scholarships and staff-child waivers, for the school years in the range."""
+    years = [y.id for y in db.scalars(select(AcademicYear).where(AcademicYear.start_date.between(start - timedelta(days=31), end)))]
+    if not years:
+        return {"total": 0, "students": 0, "by_kind": [], "by_head": []}
+    conc: dict[tuple[int, int], list[Concession]] = {}
+    for c in db.scalars(select(Concession).where(Concession.academic_year_id.in_(years), Concession.is_archived.is_(False))):
+        conc.setdefault((c.student_id, c.academic_year_id), []).append(c)
+    by_kind: dict[str, list] = {}
+    by_head: dict[str, float] = {}
+    studs: set[int] = set()
+    total = 0.0
+    for inv in db.scalars(select(FeeInvoice).where(FeeInvoice.academic_year_id.in_(years), FeeInvoice.is_archived.is_(False),
+                                                   FeeInvoice.status != "cancelled", FeeInvoice.discount_amount > 0)):
+        for it in inv.items or []:
+            d = float(it.get("discount") or 0)
+            if d <= 0:
+                continue
+            cs = [c for c in conc.get((inv.student_id, inv.academic_year_id), []) if c.category_id in (None, it.get("category_id"))]
+            kind = "staff_child" if any(c.kind == "staff_child" for c in cs) else (cs[0].kind if cs else "other")
+            label = KIND_LABEL.get(kind, "Other discounts")
+            row = by_kind.setdefault(label, [0.0, set()])
+            row[0] += d
+            row[1].add(inv.student_id)
+            head = _fee_head(it.get("name", ""))
+            by_head[head] = by_head.get(head, 0) + d
+            studs.add(inv.student_id)
+            total += d
+    return {"total": round(total, 2), "students": len(studs),
+            "by_kind": sorted([{"kind": k, "amount": round(v[0], 2), "students": len(v[1])} for k, v in by_kind.items()], key=lambda r: -r["amount"]),
+            "by_head": sorted([{"head": k, "amount": round(v, 2)} for k, v in by_head.items()], key=lambda r: -r["amount"])}
 
 # ───────────── HR & Payroll ─────────────
 hr = APIRouter(prefix="/api/hr", tags=["hr"])

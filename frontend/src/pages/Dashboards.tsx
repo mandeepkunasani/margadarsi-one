@@ -250,6 +250,17 @@ export function FinanceSummary() {
         <Card title={`Money collected${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={inc} kind="income" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total collected</span><span className="tabular-nums">{inr(ti)}</span></div></Card>
         <Card title={`Money spent${month ? `, ${mLabel(month)}` : ''}`}><Lines rows={exp} kind="expense" /><div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total spent</span><span className="tabular-nums">{inr(te)}</span></div></Card>
       </div>
+      {d.discounts && <Card title="Discounts & concessions given" actions={<Link className="text-xs text-brand-700 underline" to="/accounts/concessions">See every discount</Link>}>
+        <p className="mb-3 text-sm text-slate-500">Fees the school did not charge (staff children, scholarships, concessions, approved discount requests). Not counted in collected or spent.</p>
+        <div className="mb-3 grid grid-cols-2 gap-3"><Stat label="Total discount given" value={inr(d.discounts.total)} icon="🎓" /><Stat label="Students with a discount" value={String(d.discounts.students)} icon="🎒" /></div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-1.5">Type</th><th className="py-1.5 text-right">Students</th><th className="py-1.5 text-right">Amount</th></tr></thead>
+            <tbody>{d.discounts.by_kind.map((r: any) => <tr key={r.kind} className="border-b border-slate-100"><td className="py-1.5">{r.kind}</td><td className="py-1.5 text-right">{r.students}</td><td className="py-1.5 text-right tabular-nums">{inr(r.amount)}</td></tr>)}
+              {!d.discounts.by_kind.length && <tr><td className="py-2 text-slate-500" colSpan={3}>No discounts given.</td></tr>}</tbody></table>
+          <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-1.5">On fee</th><th className="py-1.5 text-right">Amount</th></tr></thead>
+            <tbody>{d.discounts.by_head.map((r: any) => <tr key={r.head} className="border-b border-slate-100"><td className="py-1.5">{r.head}</td><td className="py-1.5 text-right tabular-nums">{inr(r.amount)}</td></tr>)}</tbody></table>
+        </div>
+      </Card>}
       <Card title="Month by month">
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead><tr className="border-b text-left text-slate-500"><th className="py-2">Head</th>{d.months.map((m: string) => <th key={m} className="py-2 text-right">{mLabel(m)}</th>)}<th className="py-2 text-right">Year</th></tr></thead>

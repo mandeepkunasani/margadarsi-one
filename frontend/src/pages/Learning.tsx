@@ -86,16 +86,16 @@ function StaffTests() {
   const [edit, setEdit] = useState<any>(null)
   const [results, setResults] = useState<number | null>(null)
   const open = async (id?: number) => {
-    if (!id) return setEdit({ title: '', pair: opts.pairs[0] ? pairKey(opts.pairs[0]) : '', instructions: '', opens_on: today(), due_on: '', minutes: '', status: 'draft', show_answers: true, proctored: true, questions: [blankQ()] })
+    if (!id) return setEdit({ title: '', pair: opts.pairs[0] ? pairKey(opts.pairs[0]) : '', instructions: '', opens_on: today(), due_on: '', minutes: '', status: 'draft', show_answers: true, proctored: true, all_sections: true, questions: [blankQ()] })
     const d = await api.get(`/api/learn/quizzes/${id}`)
     setEdit({ id, title: d.title, pair: pairKey(d), instructions: d.instructions || '', opens_on: d.opens_on || '', due_on: d.due_on || '', minutes: d.minutes || '', status: d.status,
-      show_answers: d.show_answers, proctored: d.proctored !== false, attempts: d.attempts, questions: d.items.map((x: any) => ({ text: x.text, options: [...x.options, '', '', ''].slice(0, Math.max(4, x.options.length)), answer: x.answer, topic: x.topic, marks: x.marks })) })
+      show_answers: d.show_answers, proctored: d.proctored !== false, all_sections: (d.sections || 1) > 1, attempts: d.attempts, questions: d.items.map((x: any) => ({ text: x.text, options: [...x.options, '', '', ''].slice(0, Math.max(4, x.options.length)), answer: x.answer, topic: x.topic, marks: x.marks })) })
   }
   const save = async (status?: string) => {
     const [section_id, subject_id] = String(edit.pair).split(':').map(Number)
     if (!section_id) return toast('error', 'Choose the class and subject')
     const body = { title: edit.title, section_id, subject_id, instructions: edit.instructions, opens_on: edit.opens_on || null, due_on: edit.due_on || null,
-      minutes: edit.minutes ? Number(edit.minutes) : null, status: status || edit.status, show_answers: edit.show_answers, proctored: !!edit.proctored,
+      minutes: edit.minutes ? Number(edit.minutes) : null, status: status || edit.status, show_answers: edit.show_answers, proctored: !!edit.proctored, all_sections: !!edit.all_sections,
       questions: edit.questions.filter((x: Q) => x.text.trim()).map((x: Q) => {
         const kept = x.options.map((o, i) => ({ o: o.trim(), i })).filter(r => r.o)
         return { text: x.text, options: kept.map(r => r.o), answer: Math.max(0, kept.findIndex(r => r.i === x.answer)), topic: x.topic, marks: Number(x.marks) || 1 }
@@ -140,6 +140,8 @@ function StaffTests() {
             <Field label="Last day"><input type="date" className="input" value={edit.due_on} onChange={e => setEdit({ ...edit, due_on: e.target.value })} /></Field>
             <Field label="Time allowed (minutes)" hint="Leave empty for no limit"><input type="number" min={1} className="input" value={edit.minutes} onChange={e => setEdit({ ...edit, minutes: e.target.value })} /></Field>
             <label className="flex items-center gap-2 pt-6 text-sm"><input type="checkbox" checked={edit.show_answers} onChange={e => setEdit({ ...edit, show_answers: e.target.checked })} /> Show the right answers after they finish</label>
+            <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-1" checked={!!edit.all_sections} disabled={edit.attempts > 0} onChange={e => setEdit({ ...edit, all_sections: e.target.checked })} />
+              <span>Same test for every section of this class (one test; each teacher sees only the sections they teach, administrators see all)</span></label>
             <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-1" checked={!!edit.proctored} onChange={e => setEdit({ ...edit, proctored: e.target.checked })} />
               <span>Watch students while they write: they must allow their webcam and share their screen, and teachers see them live (needs a laptop or desktop).</span></label>
           </div>
@@ -183,7 +185,7 @@ function ResultsModal({ id, onClose }: { id: number | null; onClose: () => void 
     {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : d && <div className="space-y-4">
       <div className="grid grid-cols-3 gap-3"><Stat label="Taken" value={`${done.length} of ${d.students.length}`} /><Stat label="Class average" value={avg === null ? '–' : `${avg}%`} tone="green" /><Stat label="Marks" value={d.total} tone="slate" /></div>
       {d.topics.length > 0 && <Section title="Topics, hardest first">{d.topics.map((t: any) => <div key={t.topic} className="space-y-1"><div className="flex justify-between text-sm"><span>{t.topic}</span><b>{t.percent ?? '–'}%</b></div><Bar value={t.percent} /></div>)}</Section>}
-      <SimpleTable rows={d.students} columns={[{ key: 'roll', label: 'Roll' }, { key: 'name', label: 'Student' },
+      <SimpleTable rows={d.students} columns={[{ key: 'section', label: 'Section' }, { key: 'roll', label: 'Roll' }, { key: 'name', label: 'Student' },
         { key: 'score', label: 'Score', render: r => r.score === null ? <span className="text-slate-400">Not taken</span> : `${r.score} / ${d.total}` },
         { key: 'percent', label: '%', render: r => r.percent === null ? '' : <span className={r.percent < 40 ? 'font-semibold text-red-600' : ''}>{r.percent}%</span> }]} />
       <Section title="Each question">{d.questions.map((x: any) => <div key={x.number} className="text-sm"><div className="flex justify-between gap-2"><span>{x.number}. {x.text}</span><span className="shrink-0 text-slate-500">{x.right}/{x.of} right</span></div><Bar value={x.of ? 100 * x.right / x.of : 0} /></div>)}</Section>

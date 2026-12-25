@@ -382,6 +382,8 @@ def test_upi_part_payment_and_discount_requests(client, school, db):
     assert out.status_code == 200 and out.json()["status"] == "approved"
     now = client.get(f"/api/fees/student/{sid}", headers=par).json()
     assert now["outstanding"] < after["outstanding"]
+    fs = client.get(f"/api/fees/finance-summary?start={y.start_date}&end={y.end_date}", headers=a).json()
+    assert fs["discounts"]["total"] > 0 and fs["discounts"]["students"] >= 1 and fs["discounts"]["by_kind"][0]["kind"] == "Concessions"
     mine = client.get("/api/fees/discount-requests", headers=par).json()
     assert mine and mine[0]["status"] == "approved"
     # IIT fee request for a non-IIT child is refused

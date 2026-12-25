@@ -74,3 +74,21 @@ def test_leaders_watch_and_cancel_any_test(client, school, db):
         assert any(x["id"] == q["id"] for x in client.get("/api/learn/quizzes", headers=h).json())
         assert client.get(f"/api/learn/quizzes/{q['id']}/proctor", headers=h).status_code == 200
     assert client.post(f"/api/learn/quizzes/{q['id']}/cancel", headers=login(client, "director"), json={"reason": "Re-test"}).status_code == 200
+
+
+def test_one_test_for_all_sections_teacher_sees_only_own(client, school, db):
+    from app.models import Section, Student
+    s10 = school["s10"]
+    b = Section(grade_id=s10.grade_id, academic_year_id=s10.academic_year_id, name="B")
+    db.add(b); db.flush()
+    other = Student(admission_number="B-1", first_name="Bala", last_name="B", section_id=b.id, academic_year_id=s10.academic_year_id, status="active")
+    db.add(other); db.commit()
+    h = login(client, "admin")
+    q = client.post("/api/learn/quizzes", headers=h, json={"title": "Class test", "section_id": s10.id, "all_sections": True, "subject_id": school["math"].id,
+                                                          "status": "open", "proctored": True, "questions": [{"text": "1+1?", "options": ["2", "3"], "answer": 0}]}).json()
+    assert q["sections"] == 2
+    admin_rows = {r["student_id"] for r in client.get(f"/api/learn/quizzes/{q['id']}/proctor", headers=h).json()["students"]}
+    assert other.id in admin_rows and school["st1"].id in admin_rows
+    t_rows = {r["student_id"] for r in client.get(f"/api/learn/quizzes/{q['id']}/proctor", headers=login(client, "teacher")).json()["students"]}
+    assert school["st1"].id in t_rows and other.id not in t_rows
+    assert len([x for x in client.get("/api/learn/quizzes", headers=h).json() if x["id"] == q["id"]]) == 1

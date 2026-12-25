@@ -97,6 +97,8 @@ class QIn(BaseModel):
 class QuizIn(BaseModel):
     title: str = Field(min_length=2)
     section_id: int
+    section_ids: list[int] | None = None  # write the test in these sections too (the whole class)
+    all_sections: bool = False  # every section of this class (IIT sections stay with IIT sections)
     subject_id: int
     instructions: str = ""
     opens_on: date | None = None
@@ -108,13 +110,37 @@ class QuizIn(BaseModel):
     questions: list[QIn] = []
 
 
+def qsecs(q: Quiz) -> list[int]:
+    return list(dict.fromkeys([q.section_id] + [int(x) for x in (q.section_ids or [])]))
+
+
+def _watch_secs(db: Session, p: Principal, q: Quiz) -> list[int]:
+    """Sections whose students this staff member sees for this test: leaders and the IIT admin see every section;
+    a teacher sees only the sections they teach this subject in (or are class teacher of)."""
+    from ..services.iit_scope import only_iit
+    secs = qsecs(q)
+    if _leader(p) or only_iit(p):
+        return [x for x in secs if _teaches(db, p, x, q.subject_id)]
+    mine = set(teacher_section_ids(db, p, q.subject_id)) | set(class_teacher_section_ids(db, p))
+    return [x for x in secs if x in mine or (q.subject_id and teacher_can_subject(db, p, x, q.subject_id))]
+
+
 def _quiz_visible(db: Session, p: Principal, q: Quiz) -> str:
     """'staff' when they can manage it, 'family' when they can take it, else ''."""
-    if _teaches(db, p, q.section_id, q.subject_id) or q.section_id in teacher_section_ids(db, p, q.subject_id):
+    if _watch_secs(db, p, q):
         return "staff"
-    if q.status != "draft" and q.section_id in _family_sections(db, p):
+    if q.status != "draft" and set(qsecs(q)) & set(_family_sections(db, p)):
         return "family"
     return ""
+
+
+def _secs_label(db: Session, q: Quiz) -> str:
+    secs = qsecs(q)
+    if len(secs) == 1:
+        return _sec_label(db, secs[0])
+    objs = [db.get(Section, x) for x in secs]
+    g = objs[0].grade.name if objs and objs[0] and objs[0].grade else ""
+    return f"{g} — {len(secs)} sections ({', '.join(o.name for o in objs if o)})"
 
 
 def _questions(db: Session, quiz_id: int) -> list[QuizQuestion]:
@@ -124,12 +150,12 @@ def _questions(db: Session, quiz_id: int) -> list[QuizQuestion]:
 
 def _quiz_row(db: Session, q: Quiz, fam: dict[int, list[Student]] | None = None) -> dict:
     qs = _questions(db, q.id)
-    d = to_dict(q, extra={"section": _sec_label(db, q.section_id), "subject": _sub_name(db, q.subject_id),
+    d = to_dict(q, extra={"section": _secs_label(db, q), "sections": len(qsecs(q)), "subject": _sub_name(db, q.subject_id),
                           "teacher": _staff_name(db.get(Staff, q.staff_id) if q.staff_id else None),
                           "questions": len(qs), "total": sum(x.marks for x in qs),
                           "attempts": len(list(db.scalars(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False)))))})
     if fam is not None:
-        kids = fam.get(q.section_id, [])
+        kids = [k for sid in qsecs(q) for k in fam.get(sid, [])]
         mine = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(QuizAttempt.is_archived.is_(False),
             QuizAttempt.quiz_id == q.id, QuizAttempt.student_id.in_([k.id for k in kids] or [0])))}
         d["children"] = [{"student_id": k.id, "name": k.full_name, "score": mine[k.id].score if k.id in mine else None,
@@ -150,10 +176,13 @@ def list_quizzes(section_id: int | None = None, year_id: int | None = None, db: 
     if only_iit(p):
         from ..services.iit_scope import iit_subject_ids_q
         return [_quiz_row(db, q) for q in db.scalars(stmt.where(Quiz.section_id.in_(iit_section_ids_q()), Quiz.subject_id.in_(iit_subject_ids_q())).limit(300))]
-    mine = teacher_section_ids(db, p)
+    mine = teacher_section_ids(db, p) | class_teacher_section_ids(db, p)
     fam = _family_sections(db, p)
+    want = mine | set(fam)
     out = []
-    for q in db.scalars(stmt.where(Quiz.section_id.in_((mine | set(fam)) or {0})).limit(300)):
+    cand = [q for q in db.scalars(stmt.where((Quiz.section_id.in_(want or {0})) | (Quiz.section_ids.is_not(None))).limit(3000))
+            if set(qsecs(q)) & want][:300]
+    for q in cand:
         kind = _quiz_visible(db, p, q)
         if kind == "staff":
             out.append(_quiz_row(db, q))
@@ -177,14 +206,14 @@ def _save_questions(db: Session, quiz: Quiz, qs: list[QIn]):
 
 @router.post("/quizzes")
 def create_quiz(body: QuizIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
-    if not (_teaches(db, p, body.section_id, body.subject_id)):
-        _403("You can set tests only for classes and subjects you teach")
+    secs = _pick_sections(db, p, body)
     if body.status not in ("draft", "open", "closed"):
         raise HTTPException(422, "Status must be draft, open or closed")
     if body.status == "open" and not body.questions:
         raise HTTPException(422, "Add at least one question before opening the test")
     st = staff_for(db, p)
-    q = Quiz(**body.model_dump(exclude={"questions"}), staff_id=st.id if st else None)
+    q = Quiz(**body.model_dump(exclude={"questions", "section_ids", "all_sections"}), section_ids=secs if len(secs) > 1 else None,
+             staff_id=st.id if st else None)
     db.add(q)
     db.flush()
     _save_questions(db, q, body.questions)
@@ -195,12 +224,28 @@ def create_quiz(body: QuizIn, request: Request, db: Session = Depends(get_db), p
     return _quiz_row(db, q)
 
 
+def _pick_sections(db: Session, p: Principal, body) -> list[int]:
+    """The sections writing the test: one section, a chosen list, or the whole class. Each must be one the person may set it for."""
+    base = db.get(Section, body.section_id) or _404()
+    if body.all_sections:
+        iit = (base.name or "").upper().startswith("IIT")
+        secs = [x.id for x in db.scalars(select(Section).where(Section.grade_id == base.grade_id, Section.academic_year_id == base.academic_year_id,
+                                                             Section.is_archived.is_(False)).order_by(Section.name))
+                if (x.name or "").upper().startswith("IIT") == iit]
+    else:
+        secs = list(dict.fromkeys([body.section_id] + list(body.section_ids or [])))
+    ok = [x for x in secs if _teaches(db, p, x, body.subject_id)]
+    if body.section_id not in ok:
+        _403("You can set tests only for classes and subjects you teach")
+    return [body.section_id] + [x for x in ok if x != body.section_id]
+
+
 def _announce_quiz(db: Session, q: Quiz, request: Request):
-    kids = list(db.scalars(select(Student.id).where(Student.section_id == q.section_id, Student.status == "active")))
+    kids = list(db.scalars(select(Student.id).where(Student.section_id.in_(qsecs(q)), Student.status == "active")))
     users = {u for k in kids for u in guardian_user_ids(db, k)} | set(db.scalars(select(Student.user_id).where(Student.id.in_(kids or [0]),
                                                                                              Student.user_id.is_not(None))))
     due = f" Due {q.due_on.strftime('%d %b')}." if q.due_on else ""
-    notify(db, users, f"New online test: {q.title}", f"{_sub_name(db, q.subject_id)} for {_sec_label(db, q.section_id)}.{due}",
+    notify(db, users, f"New online test: {q.title}", f"{_sub_name(db, q.subject_id)} for {_secs_label(db, q)}.{due}",
            "homework", link="/tests", channels=(), loop=getattr(request.app.state, "loop", None))
 
 
@@ -211,10 +256,13 @@ def update_quiz(qid: int, body: QuizIn, request: Request, db: Session = Depends(
         _403("Only the subject teacher, class teacher or school leaders can change this test")
     taken = db.scalar(select(QuizAttempt.id).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False))) is not None
     was = q.status
-    for k, v in body.model_dump(exclude={"questions"}).items():
+    for k, v in body.model_dump(exclude={"questions", "section_ids", "all_sections"}).items():
         if taken and k in ("section_id", "subject_id"):
             continue
         setattr(q, k, v)
+    if not taken and (body.all_sections or body.section_ids):
+        secs = _pick_sections(db, p, body)
+        q.section_ids = secs if len(secs) > 1 else None
     if body.questions and not taken:
         _save_questions(db, q, body.questions)
     elif body.questions and taken:
@@ -280,7 +328,7 @@ def take_quiz(qid: int, body: AttemptIn, request: Request, db: Session = Depends
     if q.is_archived or _quiz_visible(db, p, q) != "family":
         _403("This test isn't for your class")
     kid = _my_child(db, p, body.student_id)
-    if kid.section_id != q.section_id:
+    if kid.section_id not in qsecs(q):
         _403("This test is for another class")
     today = date.today()
     if q.status != "open" or (q.opens_on and today < q.opens_on):
@@ -316,8 +364,10 @@ def quiz_results(qid: int, db: Session = Depends(get_db), p: Principal = Depends
         _403()
     qs = _questions(db, q.id)
     attempts = {a.student_id: a for a in db.scalars(select(QuizAttempt).where(QuizAttempt.quiz_id == q.id, QuizAttempt.is_archived.is_(False)))}
-    kids = list(db.scalars(select(Student).where(Student.section_id == q.section_id, Student.status == "active")
-                           .order_by(Student.roll_number, Student.first_name)))
+    vis = _watch_secs(db, p, q)
+    kids = list(db.scalars(select(Student).where(Student.section_id.in_(vis or [0]), Student.status == "active")
+                           .order_by(Student.section_id, Student.roll_number, Student.first_name)))
+    attempts = {k: v for k, v in attempts.items() if k in {x.id for x in kids}}
     topic = defaultdict(lambda: [0, 0])
     per_q = []
     for x in qs:
@@ -327,7 +377,7 @@ def quiz_results(qid: int, db: Session = Depends(get_db), p: Principal = Depends
         topic[x.topic][1] += len(attempts)
     total = sum(x.marks for x in qs)
     return {"quiz": _quiz_row(db, q), "total": total,
-            "students": [{"student_id": k.id, "roll": k.roll_number, "name": k.full_name,
+            "students": [{"student_id": k.id, "roll": k.roll_number, "name": k.full_name, "section": _sec_label(db, k.section_id),
                           "score": attempts[k.id].score if k.id in attempts else None,
                           "percent": round(100 * attempts[k.id].score / total) if k.id in attempts and total else None}
                          for k in kids],
@@ -1227,18 +1277,20 @@ def proctor_watch(qid: int, db: Session = Depends(get_db), p: Principal = Depend
     frames = {(sid, kind): t for sid, kind, t in db.execute(select(ProctorFrame.session_id, ProctorFrame.kind, ProctorFrame.taken_at)
                                                                .where(ProctorFrame.session_id.in_([s.id for s in sess.values()] or [0])))}
     rows = []
-    for st in db.scalars(select(Student).where(Student.section_id == q.section_id, Student.status == "active").order_by(Student.roll_number, Student.first_name)):
+    vis = _watch_secs(db, p, q)
+    for st in db.scalars(select(Student).where(Student.section_id.in_(vis or [0]), Student.status == "active")
+                         .order_by(Student.section_id, Student.roll_number, Student.first_name)):
         s = sess.get(st.id)
         seen = _aware(s.last_seen_at) if s and s.last_seen_at else None
         online = bool(s and s.status == "live" and seen and now - seen < timedelta(seconds=45))
         warns = [f for f in (s.flags or []) if f.get("kind") in WARN] if s else []
-        rows.append({"student_id": st.id, "name": st.full_name, "roll": st.roll_number, "session_id": s.id if s else None,
+        rows.append({"student_id": st.id, "name": st.full_name, "roll": st.roll_number, "section": _sec_label(db, st.section_id), "session_id": s.id if s else None,
                      "status": "handed_in" if st.id in done else (s.status if s else "not_started"), "online": online,
                      "camera_ok": bool(s and s.camera_ok), "screen_ok": bool(s and s.screen_ok),
                      "last_seen": seen.isoformat() if seen else None, "warnings": len(warns), "flags": (s.flags or [])[-15:] if s else [],
                      "camera_at": frames.get((s.id, "camera")).isoformat() if s and frames.get((s.id, "camera")) else None,
                      "screen_at": frames.get((s.id, "screen")).isoformat() if s and frames.get((s.id, "screen")) else None})
-    return {"quiz": {"id": q.id, "title": q.title, "section": _sec_label(db, q.section_id), "subject": _sub_name(db, q.subject_id),
+    return {"quiz": {"id": q.id, "title": q.title, "section": _secs_label(db, q), "watching": [_sec_label(db, x) for x in vis], "subject": _sub_name(db, q.subject_id),
                      "minutes": q.minutes, "proctored": q.proctored, "status": q.status}, "students": rows}
 
 
@@ -1246,7 +1298,8 @@ def proctor_watch(qid: int, db: Session = Depends(get_db), p: Principal = Depend
 def proctor_frame_view(sid: int, kind: str, db: Session = Depends(get_db), p: Principal = Depends(current)):
     s = db.get(QuizSession, sid) or _404()
     q = db.get(Quiz, s.quiz_id)
-    if _quiz_visible(db, p, q) != "staff":
+    st = db.get(Student, s.student_id)
+    if _quiz_visible(db, p, q) != "staff" or not st or st.section_id not in _watch_secs(db, p, q):
         _403()
     f = db.scalar(select(ProctorFrame).where(ProctorFrame.session_id == sid, ProctorFrame.kind == kind)) or _404()
     return Response(f.data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -1259,6 +1312,9 @@ class ProctorStopIn(BaseModel):
 @router.post("/proctor/{sid}/stop", summary="Watcher: stop a student's test (e.g. caught cheating); they can no longer hand it in")
 def proctor_stop(sid: int, body: ProctorStopIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
     s = db.get(QuizSession, sid) or _404()
+    _st = db.get(Student, s.student_id)
+    if not _st or _st.section_id not in _watch_secs(db, p, db.get(Quiz, s.quiz_id)):
+        _403("This student is not in a section you teach for this test")
     if _quiz_visible(db, p, db.get(Quiz, s.quiz_id)) != "staff":
         _403()
     now = datetime.now(timezone.utc)
@@ -1301,7 +1357,7 @@ def cancel_quiz(qid: int, body: CancelIn, request: Request, db: Session = Depend
         s.status, s.stopped_by, s.is_archived = "stopped", p.id, True
         n_sess += 1
     q.status = "draft"
-    kids = list(db.scalars(select(Student.id).where(Student.section_id == q.section_id, Student.status == "active")))
+    kids = list(db.scalars(select(Student.id).where(Student.section_id.in_(qsecs(q)), Student.status == "active")))
     users = {u for k in kids for u in guardian_user_ids(db, k)} | set(db.scalars(select(Student.user_id).where(Student.id.in_(kids or [0]), Student.user_id.is_not(None))))
     notify(db, users, f"Online test cancelled: {q.title}", f"{body.reason}. It will be held again; you will get a message when it opens.", "homework",
            link="/tests", channels=(), loop=getattr(request.app.state, "loop", None))
@@ -1330,6 +1386,9 @@ def reconduct_quiz(qid: int, body: ReconductIn, request: Request, db: Session = 
 @router.post("/proctor/{sid}/allow-again", summary="Let one student write the test again (their stopped attempt is kept aside)")
 def proctor_allow_again(sid: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
     s = db.get(QuizSession, sid) or _404()
+    _st = db.get(Student, s.student_id)
+    if not _st or _st.section_id not in _watch_secs(db, p, db.get(Quiz, s.quiz_id)):
+        _403("This student is not in a section you teach for this test")
     _staff_quiz(db, p, s.quiz_id)
     now = datetime.now(timezone.utc)
     s.flags = list(s.flags or []) + [{"at": now.isoformat(), "kind": "allowed_again", "note": "Allowed to write again"}]

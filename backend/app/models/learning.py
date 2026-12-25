@@ -13,6 +13,7 @@ class Quiz(Entity):
     __tablename__ = "quizzes"
     title: Mapped[str] = mapped_column(String(200))
     section_id: Mapped[int] = mapped_column(ForeignKey("sections.id"), index=True)
+    section_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)  # every section writing it (one class, all its sections)
     subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
     staff_id: Mapped[int | None] = mapped_column(ForeignKey("staff.id"), nullable=True, index=True)
     instructions: Mapped[str] = mapped_column(Text, default="")

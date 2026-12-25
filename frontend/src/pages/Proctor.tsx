@@ -142,7 +142,7 @@ export function ProctorWatchPage() {
   const rows = (d.students as any[]).filter(r => show === 'all' || (show === 'live' ? r.online : r.warnings > 0))
   const count = (f: (r: any) => boolean) => (d.students as any[]).filter(f).length
   return <div>
-    <PageHeader title={`Watching: ${d.quiz.title}`} subtitle={`${d.quiz.subject} · ${d.quiz.section}${d.quiz.minutes ? ` · ${d.quiz.minutes} min` : ''} — pictures refresh every few seconds`}
+    <PageHeader title={`Watching: ${d.quiz.title}`} subtitle={`${d.quiz.subject} · ${d.quiz.section}${d.quiz.minutes ? ` · ${d.quiz.minutes} min` : ''} · you see: ${(d.quiz.watching || []).join(', ')} — pictures refresh every few seconds`}
       actions={<><select className="input w-44" value={show} onChange={e => setShow(e.target.value as any)}><option value="all">Everyone</option><option value="live">Writing now</option><option value="warn">With warnings</option></select>
         {d.quiz.status === 'draft' ? <button className="btn-primary" onClick={holdAgain}>Hold test again</button> : <button className="btn-ghost text-red-600" onClick={cancelAll}>Cancel whole test</button>}</>} />
     {!d.quiz.proctored && <div className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">This test does not ask for camera and screen. Edit the test and tick “Watch students” to watch it.</div>}
@@ -155,7 +155,7 @@ export function ProctorWatchPage() {
     </div>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{rows.map(r => (
       <div key={r.student_id} className={`card space-y-2 p-3 ${r.warnings > 0 ? 'ring-2 ring-red-300' : ''}`}>
-        <div className="flex items-center justify-between gap-2"><div><b>{r.roll ? `${r.roll}. ` : ''}{r.name}</b>
+        <div className="flex items-center justify-between gap-2"><div><b>{r.roll ? `${r.roll}. ` : ''}{r.name}</b> <span className="text-xs text-slate-500">{r.section}</span>
           <div className="text-xs text-slate-500">{r.online ? <span className="text-emerald-700">● live</span> : r.last_seen ? `last seen ${new Date(r.last_seen).toLocaleTimeString('en-IN')}` : ''}</div></div>
           <Badge value={r.status} /></div>
         {r.session_id ? <div className="grid grid-cols-3 gap-2"><LiveImg sid={r.session_id} kind="camera" at={r.camera_at} /><div className="col-span-2"><LiveImg sid={r.session_id} kind="screen" at={r.screen_at} /></div></div> : null}
