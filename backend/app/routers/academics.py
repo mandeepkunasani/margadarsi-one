@@ -1,5 +1,5 @@
 """Academic years, grades, sections, subjects, assignments, periods, timetable (with conflict detection), calendar."""
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -148,7 +148,7 @@ def current_structure(db: Session = Depends(get_db), p: Principal = Depends(curr
 
 @router.get("/timetable-grid", summary="Weekly timetable for a section or a teacher")
 def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool = False, year_id: int | None = None,
-         db: Session = Depends(get_db), p: Principal = Depends(current)):
+         week_of: date | None = None, db: Session = Depends(get_db), p: Principal = Depends(current)):
     if mine:
         st = staff_for(db, p)
         if not st:
@@ -167,8 +167,43 @@ def grid(section_id: int | None = None, staff_id: int | None = None, mine: bool 
     else:
         raise HTTPException(422, "section_id, staff_id or mine is required")
     periods_ = db.scalars(select(Period).where(Period.is_archived.is_(False)).order_by(Period.number)).all()
-    return {"periods": [to_dict(x) for x in periods_],
-            "entries": [to_dict(e, extra=_tt_ser(db, e)) for e in db.scalars(stmt)]}
+    out = {"periods": [to_dict(x) for x in periods_],
+           "entries": [to_dict(e, extra=_tt_ser(db, e)) for e in db.scalars(stmt)]}
+    if week_of:
+        out.update(_week_subs(db, week_of, section_id=section_id, staff_id=staff_id))
+    return out
+
+
+def _week_subs(db: Session, on: date, section_id: int | None = None, staff_id: int | None = None) -> dict:
+    """Substitutions in the week (Mon–Sat) of a date: periods a teacher takes for someone away, and their own periods someone else takes."""
+    from ..models import SubstituteAssignment
+    mon = on - timedelta(days=on.weekday())
+    dates = [mon + timedelta(days=i) for i in range(6)]
+    stmt = select(SubstituteAssignment).where(SubstituteAssignment.on_date.between(dates[0], dates[-1]), SubstituteAssignment.is_archived.is_(False),
+                                              SubstituteAssignment.cancel_status != "accepted")
+    rows = []
+    def nm(sid):
+        st = db.get(Staff, sid) if sid else None
+        return st.full_name if st else ""
+    def lab(secid):
+        sec = db.get(Section, secid) if secid else None
+        return sec.label if sec else ""
+    def sub(sid):
+        x = db.get(Subject, sid) if sid else None
+        return x.name if x else ""
+    if staff_id:
+        for a in db.scalars(stmt.where(SubstituteAssignment.substitute_staff_id == staff_id)):
+            rows.append({"date": a.on_date.isoformat(), "day_of_week": a.on_date.weekday(), "period_id": a.period_id, "kind": "taking",
+                         "section_label": lab(a.section_id), "subject_name": sub(a.subject_id), "other": nm(a.absent_staff_id)})
+        for a in db.scalars(stmt.where(SubstituteAssignment.absent_staff_id == staff_id)):
+            rows.append({"date": a.on_date.isoformat(), "day_of_week": a.on_date.weekday(), "period_id": a.period_id, "kind": "covered",
+                         "section_label": lab(a.section_id), "subject_name": sub(a.subject_id), "other": nm(a.substitute_staff_id)})
+    elif section_id:
+        for a in db.scalars(stmt.where(SubstituteAssignment.section_id == section_id)):
+            rows.append({"date": a.on_date.isoformat(), "day_of_week": a.on_date.weekday(), "period_id": a.period_id, "kind": "covered",
+                         "section_label": lab(a.section_id), "subject_name": sub(a.subject_id), "other": nm(a.substitute_staff_id),
+                         "absent": nm(a.absent_staff_id)})
+    return {"week": [d.isoformat() for d in dates], "subs": rows}
 
 
 class CheckIn(BaseModel):

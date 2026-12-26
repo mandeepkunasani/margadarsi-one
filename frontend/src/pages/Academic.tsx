@@ -127,30 +127,47 @@ export function StaffAttendanceRegister() {
 export function TimetableGrid({ mode }: { mode: 'mine' | 'section' }) {
   const s = useStructure()
   const [sec, setSec] = useState<number | ''>('')
-  const params = mode === 'mine' ? { mine: true } : { section_id: sec }
+  const [on, setOn] = useState(today())
+  const params = mode === 'mine' ? { mine: true, week_of: on } : { section_id: sec, week_of: on }
   const q = useQuery({ queryKey: ['tt', params], queryFn: () => api.get('/api/academics/timetable-grid' + qs(params)), enabled: mode === 'mine' || !!sec })
+  const shift = (days: number) => { const d = new Date(on); d.setDate(d.getDate() + days); setOn(d.toLocaleDateString('en-CA')) }
+  const taking = (q.data?.subs || []).filter((x: any) => x.kind === 'taking').length
   return (
     <div>
-      <PageHeader title={mode === 'mine' ? 'My weekly timetable' : 'Class timetable'} actions={mode === 'section' && <>
-        <select className="input w-44" value={sec} onChange={e => setSec(Number(e.target.value))}><option value="">Select class</option>{s.data?.sections.map((x: any) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
-        <Link to="/principal/timetable/edit" className="btn-ghost">Edit entries</Link></>} />
-      {q.isLoading ? <Spinner /> : !q.data ? <div className="card"><Empty title="Choose a class" /></div> : <TimetableTable data={q.data} showSection={mode === 'mine'} />}
+      <PageHeader title={mode === 'mine' ? 'My timetable' : 'Class timetable'}
+        subtitle={mode === 'mine' ? 'Pick a date: the week shows your own periods, the substitute periods you take that day, and your periods someone else takes.' : 'Pick a date to see that week with any substitute teachers.'}
+        actions={<>
+          {mode === 'section' && <select className="input w-44" value={sec} onChange={e => setSec(Number(e.target.value))}><option value="">Select class</option>{s.data?.sections.map((x: any) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>}
+          <button className="btn-ghost btn-sm" onClick={() => shift(-7)} aria-label="Previous week">◀</button>
+          <input type="date" className="input w-40" value={on} onChange={e => e.target.value && setOn(e.target.value)} aria-label="Date" />
+          <button className="btn-ghost btn-sm" onClick={() => shift(7)} aria-label="Next week">▶</button>
+          {on !== today() && <button className="btn-ghost btn-sm" onClick={() => setOn(today())}>Today</button>}
+          {mode === 'section' && <Link to="/principal/timetable/edit" className="btn-ghost">Edit entries</Link>}</>} />
+      {mode === 'mine' && taking > 0 && <div className="mb-3 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-900/30 dark:text-violet-200">You take <b>{taking}</b> substitute period{taking > 1 ? 's' : ''} this week (purple).</div>}
+      {q.isLoading ? <Spinner /> : !q.data ? <div className="card"><Empty title="Choose a class" /></div> : <TimetableTable data={q.data} showSection={mode === 'mine'} on={on} />}
     </div>
   )
 }
-export function TimetableTable({ data, showSection }: { data: any; showSection?: boolean }) {
-  const todayIdx = (new Date().getDay() + 6) % 7
+export function TimetableTable({ data, showSection, on }: { data: any; showSection?: boolean; on?: string }) {
+  const picked = on ? (new Date(on).getDay() + 6) % 7 : (new Date().getDay() + 6) % 7
+  const todayIdx = picked
   if (!data.periods.length) return <div className="card"><Empty title="No periods configured" hint="The headmaster configures periods under Classes & subjects." /></div>
   return (
     <div className="card overflow-x-auto">
       <table className="min-w-full border-collapse text-sm">
         <thead><tr className="bg-slate-50"><th className="th">Day</th>{data.periods.map((p: any) => <th key={p.id} className="th">P{p.number}<div className="font-normal normal-case">{String(p.start_time).slice(0, 5)}</div></th>)}</tr></thead>
         <tbody>{DAYS.map((d, i) => (
-          <tr key={d} className={i === todayIdx ? 'bg-saffron-50' : ''}><td className="td font-semibold">{d.slice(0, 3)}</td>
+          <tr key={d} className={i === todayIdx ? 'bg-saffron-50' : ''}><td className="td font-semibold">{d.slice(0, 3)}{data.week?.[i] && <div className="text-[11px] font-normal text-slate-500">{fmtDate(data.week[i])}</div>}</td>
             {data.periods.map((p: any) => {
               if (p.is_break) return <td key={p.id} className="td bg-slate-50 text-center text-xs text-slate-400">break</td>
               const e = data.entries.find((x: any) => x.day_of_week === i && x.period_id === p.id)
-              return <td key={p.id} className="td border-l border-slate-100">{e ? <div><b className="text-brand-800">{e.subject_name}</b><div className="text-xs text-slate-500">{showSection ? e.section_label : e.staff_name}{e.room && ` · ${e.room}`}</div></div> : ''}</td>
+              const take = (data.subs || []).find((x: any) => x.day_of_week === i && x.period_id === p.id && x.kind === 'taking')
+              const cov = (data.subs || []).find((x: any) => x.day_of_week === i && x.period_id === p.id && x.kind === 'covered')
+              if (take) return <td key={p.id} className="td border-l border-slate-100 bg-violet-50 dark:bg-violet-900/30"><b className="text-violet-800 dark:text-violet-200">{take.subject_name}</b>
+                <div className="text-xs text-violet-700 dark:text-violet-300">{take.section_label} · substitute for {take.other}</div></td>
+              return <td key={p.id} className="td border-l border-slate-100">{e ? <div className={cov ? 'opacity-60' : ''}><b className={`text-brand-800 ${cov && showSection ? 'line-through' : ''}`}>{e.subject_name}</b>
+                <div className="text-xs text-slate-500">{showSection ? e.section_label : (cov ? <span className="no-underline">{e.staff_name}</span> : e.staff_name)}{e.room && ` · ${e.room}`}</div>
+                {cov && <div className="text-[11px] font-medium text-amber-700">{showSection ? `Taken by ${cov.other}` : `Substitute: ${cov.other}`}</div>}</div> : ''}</td>
             })}
           </tr>))}
         </tbody>

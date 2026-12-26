@@ -41,3 +41,19 @@ def test_earned_leave_once_and_pay_moves_to_substitute(client, school, db):
     assert cut == 500.0 and got == 500.0  # 26,000 ÷ 26 days ÷ 4 periods × 2 covered
     info = client.get(f"/api/leave/my-pay?month={mon:%Y-%m}", headers=h).json()
     assert info["earned_leave_used"] and info["cut"] == 500.0
+
+
+def test_substitute_periods_show_in_the_timetable_of_that_week(client, school, db):
+    from app.models import Period, SubstituteAssignment
+    y = school["year"]; y.is_current = True
+    p = Period(number=9, start_time=time(15), end_time=time(15, 45)); db.add(p); db.flush()
+    d = _monday(date(2031, 5, 1)) + timedelta(days=2)
+    db.add(SubstituteAssignment(on_date=d, period_id=p.id, section_id=school["s10"].id, subject_id=school["math"].id,
+                                absent_staff_id=school["teacher"].id, substitute_staff_id=school["teacher2"].id))
+    db.commit()
+    g = client.get(f"/api/academics/timetable-grid?mine=true&week_of={d}", headers=login(client, "teacher2")).json()
+    assert [x["kind"] for x in g["subs"]] == ["taking"] and g["subs"][0]["day_of_week"] == 2 and len(g["week"]) == 6
+    other = client.get(f"/api/academics/timetable-grid?mine=true&week_of={d + timedelta(days=7)}", headers=login(client, "teacher2")).json()
+    assert other["subs"] == []
+    mine = client.get(f"/api/academics/timetable-grid?mine=true&week_of={d}", headers=login(client, "teacher")).json()
+    assert mine["subs"][0]["kind"] == "covered"
