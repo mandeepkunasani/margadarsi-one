@@ -1,4 +1,5 @@
-"""QR gate passes. A parent (or the student) makes a pass in the portal; the watchman scans it at the gate.
+"""QR gate passes. The office (admin, chairman, directors, headmaster, receptionist) or the child's class teacher makes a pass;
+parents and students only see it (and show its QR); the watchman, the office or the class teacher scans it.
 
 - pickup by a registered parent: the parent makes the pass in the parent portal; it names that parent.
 - pickup by anyone else (uncle, neighbour, driver...): the pass must be made in the student portal with the
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import Principal, audit, class_teacher_section_ids, current, guardian_for, parent_student_ids, staff_for, student_for, to_dict
+from ..deps import Principal, audit, class_teacher_section_ids, current, parent_student_ids, staff_for, student_for, to_dict
 from ..models import GatePass, GateToken, Guardian, MediaFile, Period, Student, StudentGuardian, TimetableEntry, Visitor
 from ..services.years import tt_in_year
 from ..services.notify import notify
@@ -66,50 +67,65 @@ class PassIn(BaseModel):
     valid_on: date | None = None
 
 
-@router.post("/passes", summary="Make a QR gate pass (parent portal: own child; student portal: self)")
+ISSUERS = ("super_admin", "chairman", "director")
+
+
+def _issue_sections(db: Session, p: Principal) -> set[int] | None:
+    """None = any class (office: admin, chairman, directors, headmaster, receptionist); else the class teacher's own classes."""
+    if p.can("gate:issue") or p.has_role(*ISSUERS):
+        return None
+    st = staff_for(db, p)
+    return set(class_teacher_section_ids(db, p, st)) if st else set()
+
+
+@router.get("/students", summary="Office / class teacher: students they can make a gate pass for, with registered parents")
+def issue_students(q: str = "", db: Session = Depends(get_db), p: Principal = Depends(current)):
+    secs = _issue_sections(db, p)
+    if secs is not None and not secs:
+        raise HTTPException(403, "Only the office, the administrators and class teachers make gate passes")
+    stmt = select(Student).where(Student.status == "active", Student.is_archived.is_(False))
+    if secs is not None:
+        stmt = stmt.where(Student.section_id.in_(secs))
+    for w in q.split():
+        like = f"%{w}%"
+        stmt = stmt.where(Student.first_name.ilike(like) | Student.last_name.ilike(like) | Student.admission_number.ilike(like))
+    if secs is None and not q.strip():
+        return []
+    rows = db.scalars(stmt.order_by(Student.section_id, Student.roll_number, Student.first_name).limit(60))
+    return [{"id": k.id, "name": k.full_name, "section": k.section.label if k.section else "", "admission_number": k.admission_number,
+             "guardians": [{"id": g.id, "name": g.full_name, "relation": _relation(db, k.id, g.id), "phone": g.phone or ""}
+                           for g in _guardians(db, k.id)]} for k in rows]
+
+
+@router.post("/passes", summary="Make a QR gate pass (office, administrators, the child's class teacher). Parents and students can't.")
 def make_pass(body: PassIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(current)):
     st = db.get(Student, body.student_id)
     if not st or st.status != "active":
         raise HTTPException(404, "Student not found")
-    me_student = student_for(db, p) if p.has_role("student") else None
-    as_student = bool(me_student and me_student.id == st.id)
-    as_parent = p.has_role("parent") and st.id in parent_student_ids(db, p)
-    if not (as_student or as_parent):
-        raise HTTPException(403, "You can make a pass only for your own child (parent portal) or yourself (student portal)")
+    secs = _issue_sections(db, p)
+    if secs is not None and st.section_id not in secs:
+        raise HTTPException(403, "Gate passes are made by the office, the administrators or the child's class teacher. "
+                                 "Parents and students can't make them.")
     today = now_local().date()
     valid_on = body.valid_on or today
     if valid_on < today or valid_on > today + timedelta(days=7):
         raise HTTPException(422, "A pass can be for today or the next 7 days")
     t = GateToken(code=secrets.token_urlsafe(12), kind=body.kind, student_id=st.id, issued_by=p.id, reason=body.reason.strip(),
-                  to_meet=body.to_meet.strip(), valid_on=valid_on, status="active")
-    if as_parent and (not as_student):
-        g = guardian_for(db, p)
+                  to_meet=body.to_meet.strip(), valid_on=valid_on, status="active", issued_as="office" if secs is None else "class teacher")
+    reg = {g.id: g for g in _guardians(db, st.id)}
+    if body.guardian_id:
+        g = reg.get(body.guardian_id)
         if not g:
-            raise HTTPException(409, "Your parent profile isn't linked yet; ask the school office")
-        if body.collector_name.strip() and body.collector_name.strip().lower() != (g.full_name or "").lower():
-            raise HTTPException(422, "Someone other than you is collecting? Make that pass in the student portal, "
-                                     "with the person's name and phone. The watchman will take their photo.")
-        t.issued_as, t.guardian_id, t.registered = "parent", g.id, True
+            raise HTTPException(422, "That person isn't a registered parent or guardian of this student")
+        t.guardian_id, t.registered = g.id, True
         t.collector_name, t.collector_phone = g.full_name, g.phone or ""
         t.collector_relation = _relation(db, st.id, g.id)
     else:
-        if body.kind == "visit":
-            raise HTTPException(422, "Visitor passes are made in the parent portal")
-        t.issued_as = "student"
-        reg = {g.id: g for g in _guardians(db, st.id)}
-        if body.guardian_id:
-            g = reg.get(body.guardian_id)
-            if not g:
-                raise HTTPException(422, "That person isn't a registered parent or guardian of this student")
-            t.guardian_id, t.registered = g.id, True
-            t.collector_name, t.collector_phone = g.full_name, g.phone or ""
-            t.collector_relation = _relation(db, st.id, g.id)
-        else:
-            name, phone = body.collector_name.strip(), re.sub(r"[^0-9+]", "", body.collector_phone)
-            if len(name) < 2 or not body.collector_relation.strip() or len(phone) < 10:
-                raise HTTPException(422, "Give the name, relation and mobile number of the person collecting you")
-            t.registered = False
-            t.collector_name, t.collector_relation, t.collector_phone = name, body.collector_relation.strip(), phone
+        name, phone = body.collector_name.strip(), re.sub(r"[^0-9+]", "", body.collector_phone)
+        if len(name) < 2 or not body.collector_relation.strip() or len(phone) < 10:
+            raise HTTPException(422, "Give the name, relation and mobile number of the person")
+        t.registered = False
+        t.collector_name, t.collector_relation, t.collector_phone = name, body.collector_relation.strip(), phone
     # one live pass per child, kind and day: a new one replaces the old
     for old in db.scalars(select(GateToken).where(GateToken.student_id == st.id, GateToken.kind == t.kind,
                                                   GateToken.valid_on == valid_on, GateToken.status == "active")):
@@ -117,10 +133,11 @@ def make_pass(body: PassIn, request: Request, db: Session = Depends(get_db), p: 
     db.add(t)
     db.flush()
     uids = [u for u in guardian_user_ids(db, st.id) if u != p.id]
-    if uids and t.issued_as == "student":
-        notify(db, uids, "Gate pass made", f"{st.full_name} made a pickup pass for {valid_on.strftime('%d %b')}: "
-               f"{t.collector_name} ({t.collector_relation}), {t.collector_phone}.", "attendance", link="/parent/gate-pass", channels=(),
-               loop=_loop(request))
+    if uids:
+        what = "visit pass" if t.kind == "visit" else "pickup pass"
+        notify(db, uids, "Gate pass from school", f"The school made a {what} for {st.full_name} on {valid_on.strftime('%d %b')}: "
+               f"{t.collector_name} ({t.collector_relation}). Show the QR in the Gate pass page at the gate.", "attendance",
+               link="/parent/gate-pass", channels=(), loop=_loop(request))
     audit(db, p, "create", "gate_tokens", t.id, after={"student_id": st.id, "kind": t.kind, "collector": t.collector_name,
                                                         "registered": t.registered, "valid_on": valid_on.isoformat()}, request=request)
     db.commit()
@@ -144,10 +161,9 @@ def my_passes(db: Session = Depends(get_db), p: Principal = Depends(current)):
 @router.post("/passes/{tid}/cancel", summary="Cancel a pass that hasn't been used")
 def cancel_pass(tid: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
     t = db.get(GateToken, tid)
-    mine = set(parent_student_ids(db, p)) if p.has_role("parent") else set()
-    if p.has_role("student") and (s := student_for(db, p)):
-        mine.add(s.id)
-    if not t or (t.student_id not in mine and not p.can("gate:write")):
+    secs = _issue_sections(db, p)
+    st = db.get(Student, t.student_id) if t else None
+    if not t or not st or (secs is not None and st.section_id not in secs):
         raise HTTPException(404, "Pass not found")
     if t.status != "active":
         raise HTTPException(409, "This pass was already used or cancelled")

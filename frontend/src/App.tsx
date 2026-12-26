@@ -109,7 +109,7 @@ export default function App() {
         <Route path="/office/certificates" element={<Allow perm="certificates:read"><CertificatesPage /></Allow>} />
         <Route path="/office/exam-papers" element={<Allow perm="exams:read"><ExamPrintPage /></Allow>} />
         <Route path="/office/gate" element={<Allow perm="gate:read"><GatePage /></Allow>} />
-        <Route path="/gate/scan" element={<Allow perm="gate:write" roles={['teacher', 'principal']}><GateScanner /></Allow>} />
+        <Route path="/gate/scan" element={<Allow perm="gate:write" roles={['teacher', 'principal', 'chairman', 'director']}><GateScanner /></Allow>} />
         <Route path="/parent/gate-pass" element={<Allow roles={['parent']}><MyGatePasses /></Allow>} />
         <Route path="/student/gate-pass" element={<Allow roles={['student']}><MyGatePasses /></Allow>} />
         <Route path="/staff-attendance" element={<Allow perm="staff_checkin:approve"><StaffAttendanceBoard /></Allow>} />

@@ -10,15 +10,20 @@ def _png():
 def test_parent_pass_scanned_by_watchman(client, school, db):
     make_user(db, "watch1", "watchman")
     db.commit()
+    w0 = login(client, "watch1")
     par = login(client, "9000000201")
-    r = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "reason": "Doctor"})
+    # parents and students can't make passes any more; the office or the class teacher does
+    assert client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "guardian_id": school["g1"].id}).status_code == 403
+    assert client.post("/api/gate/passes", headers=login(client, "student1"), json={"student_id": school["st1"].id,
+                       "guardian_id": school["g1"].id}).status_code == 403
+    assert client.post("/api/gate/passes", headers=w0, json={"student_id": school["st1"].id, "guardian_id": school["g1"].id}).status_code == 403
+    r = client.post("/api/gate/passes", headers=login(client, "admin"), json={"student_id": school["st1"].id, "guardian_id": school["g1"].id, "reason": "Doctor"})
     assert r.status_code == 200, r.text
     t = r.json()
     assert t["registered"] and t["collector_name"] == "Venkata" and t["qr_text"].startswith("MOGATE:") and "<svg" in t["qr_svg"]
-    # a parent can't name someone else: that goes through the student portal
-    assert client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "collector_name": "Uncle Raju"}).status_code == 422
-    # not their child
-    assert client.post("/api/gate/passes", headers=par, json={"student_id": school["st3"].id}).status_code == 403
+    # the parent sees it (with the QR) in their portal, but can't cancel it
+    assert any(x["id"] == t["id"] and x["qr_svg"] for x in client.get("/api/gate/passes/mine", headers=par).json()["passes"])
+    assert client.post(f"/api/gate/passes/{t['id']}/cancel", headers=par).status_code == 404
     w = login(client, "watch1")
     s = client.get("/api/gate/scan", headers=w, params={"code": t["qr_text"]}).json()
     assert s["ok"] and not s["needs_photo"] and s["student"]
@@ -39,8 +44,11 @@ def test_parent_pass_scanned_by_watchman(client, school, db):
 def test_student_pass_for_someone_else_needs_photo(client, school, db):
     make_user(db, "watch2", "watchman")
     db.commit()
-    stu = login(client, "student1")
+    stu = login(client, "teacher")  # class teacher of st1
     assert client.post("/api/gate/passes", headers=stu, json={"student_id": school["st1"].id, "collector_name": "Raju"}).status_code == 422
+    assert client.get("/api/gate/students", headers=stu).json()
+    assert client.post("/api/gate/passes", headers=login(client, "teacher2"), json={"student_id": school["st1"].id,
+                       "guardian_id": school["g1"].id}).status_code == 403
     t = client.post("/api/gate/passes", headers=stu, json={"student_id": school["st1"].id, "collector_name": "Raju Kumar",
                                                           "collector_relation": "Uncle", "collector_phone": "9876543210"}).json()
     assert not t["registered"] and t["needs_photo"]
@@ -61,7 +69,7 @@ def test_visitor_pass_writes_visitor_log(client, school, db):
     make_user(db, "watch3", "watchman")
     db.commit()
     par = login(client, "9000000201")
-    t = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "kind": "visit", "to_meet": "Class teacher",
+    t = client.post("/api/gate/passes", headers=login(client, "admin"), json={"student_id": school["st1"].id, "guardian_id": school["g1"].id, "kind": "visit", "to_meet": "Class teacher",
                                                           "reason": "Meet about marks"}).json()
     w = login(client, "watch3")
     assert client.post("/api/gate/scan/admit", headers=w, json={"code": t["qr_text"]}).status_code == 200
@@ -75,8 +83,8 @@ def test_class_teacher_and_current_period_teacher_can_scan(client, school, db):
     from datetime import datetime, timedelta
     from app.models import Period, TimetableEntry
     from app.routers.checkins import now_local
-    par = login(client, "9000000201")
-    t = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id}).json()
+    par = login(client, "admin")
+    t = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "guardian_id": school["g1"].id}).json()
     other = login(client, "teacher2")   # teaches another class, not now
     assert client.get("/api/gate/scan", headers=other, params={"code": t["qr_text"]}).status_code == 403
     assert client.post("/api/gate/scan/admit", headers=other, json={"code": t["qr_text"]}).status_code == 403
@@ -96,5 +104,5 @@ def test_class_teacher_and_current_period_teacher_can_scan(client, school, db):
     assert client.post("/api/gate/scan/admit", headers=ct, json={"code": t["qr_text"]}).status_code == 200
     assert client.get("/api/gate/today", headers=ct).status_code == 200
     # visitor passes stay with the gate
-    v = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "kind": "visit"}).json()
+    v = client.post("/api/gate/passes", headers=par, json={"student_id": school["st1"].id, "kind": "visit", "guardian_id": school["g1"].id}).json()
     assert client.get("/api/gate/scan", headers=ct, params={"code": v["qr_text"]}).status_code == 403

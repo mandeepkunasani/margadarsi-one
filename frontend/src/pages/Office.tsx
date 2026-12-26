@@ -1,4 +1,5 @@
 // Office tools: substitute teachers, certificates, exam hall tickets and seating, gate passes and visitors.
+import { IssuePass } from './Gate'
 import { YearPicker, useYear } from '../components/YearPicker'
 import { QrScanButton } from '../components/QrScanner'
 import { useQuery } from '@tanstack/react-query'
@@ -365,6 +366,7 @@ export function GatePage() {
     <div>
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'pickup', label: 'Early pickups' }, { key: 'visitors', label: 'Visitors' }]} />
       {tab === 'pickup' && <div>
+        <div className="mb-4"><IssuePass /></div>
         <PageHeader title="Early pickups" subtitle="Record who took a child home before school ended. The child's parents are told in the app straight away."
           actions={can('gate:write') && <><Link to="/gate/scan" className="btn-ghost">📷 Scan QR pass</Link><button className="btn-primary" onClick={() => setOpen(true)}>+ Gate pass</button></>} />
         <input type="date" className="input mb-3 w-44" value={d} onChange={e => setD(e.target.value || today())} />

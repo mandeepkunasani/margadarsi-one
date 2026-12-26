@@ -1,5 +1,5 @@
-// QR gate passes. Parents and students make a pass in their portal; the watchman scans it at the gate.
-// A registered parent collecting: parent portal. Anyone else collecting: student portal, and the watchman takes their photo.
+// QR gate passes. The office, administrators or the class teacher make a pass; parents and students only see it.
+// The watchman, the office or the class teacher scans it. Someone not registered collecting: the watchman takes their photo.
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api, fmtDate, today } from '../api'
@@ -13,65 +13,79 @@ const STATUS: Record<string, string> = { active: 'Ready to scan', used: 'Used', 
 export function MyGatePasses() {
   const { hasRole } = useAuth()
   const asStudent = hasRole('student') && !hasRole('parent')
-  const toast = useToast()
   const q = useQuery({ queryKey: ['gate-mine'], queryFn: () => api.get<any>('/api/gate/passes/mine') })
-  const kids: any[] = q.data?.students || []
-  const [f, setF] = useState<any>({ kind: 'pickup', who: 'me', valid_on: today() })
-  const sid = f.student_id || kids[0]?.id
-  const kid = kids.find(k => k.id === sid)
-  const make = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const body: any = { student_id: sid, kind: f.kind, reason: f.reason || '', to_meet: f.to_meet || '', valid_on: f.valid_on }
-    if (asStudent) {
-      if (f.who === 'other') Object.assign(body, { collector_name: f.name || '', collector_relation: f.relation || '', collector_phone: f.phone || '' })
-      else body.guardian_id = Number(f.who) || undefined
-    }
-    try { await api.post('/api/gate/passes', body); toast('success', 'Pass ready. Show the QR code to the watchman.'); setF({ ...f, reason: '', to_meet: '' }); q.refetch() }
-    catch (err: any) { toast('error', err.message) }
-  }
   if (q.isLoading) return <Spinner />
   if (q.error) return <ErrorBox error={q.error} />
   return (
     <div className="space-y-4">
       <PageHeader title="Gate pass" subtitle={asStudent
-        ? 'Going home early? Make a pass for the person collecting you. If it is not your registered parent, give their name and phone: the watchman will take their photo at the gate.'
-        : 'Make a QR pass to collect your child early, or to come into the school. Show it to the watchman; it works once, on its day. Someone else collecting? Make the pass from the student portal.'} />
-      <Card title="New pass">
-        <form onSubmit={make} className="grid gap-3 md:grid-cols-2">
-          {kids.length > 1 && <Field label="Child"><select className="input" value={sid} onChange={e => setF({ ...f, student_id: Number(e.target.value) })}>
-            {kids.map(k => <option key={k.id} value={k.id}>{k.name} · {k.section}</option>)}</select></Field>}
-          {!asStudent && <Field label="Pass for"><select className="input" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>
-            <option value="pickup">Taking my child home early</option><option value="visit">Visiting the school</option></select></Field>}
-          {asStudent && <Field label="Who is collecting you?"><select className="input" value={f.who} onChange={e => setF({ ...f, who: e.target.value })}>
-            <option value="me" disabled>Choose…</option>
-            {(kid?.guardians || []).map((g: any) => <option key={g.id} value={g.id}>{g.name} ({g.relation}, registered)</option>)}
-            <option value="other">Someone else (photo at the gate)</option></select></Field>}
-          {asStudent && f.who === 'other' && <>
-            <Field label="Their name"><input className="input" required value={f.name || ''} onChange={e => setF({ ...f, name: e.target.value })} /></Field>
-            <Field label="Relation to you"><input className="input" required placeholder="Uncle, aunt, grandfather…" value={f.relation || ''} onChange={e => setF({ ...f, relation: e.target.value })} /></Field>
-            <Field label="Their mobile"><input className="input" type="tel" required value={f.phone || ''} onChange={e => setF({ ...f, phone: e.target.value })} /></Field>
-          </>}
-          {f.kind === 'visit' && <Field label="To meet"><input className="input" placeholder="Class teacher, headmaster, office…" value={f.to_meet || ''} onChange={e => setF({ ...f, to_meet: e.target.value })} /></Field>}
-          <Field label="Date"><input className="input" type="date" min={today()} value={f.valid_on} onChange={e => setF({ ...f, valid_on: e.target.value || today() })} /></Field>
-          <Field label="Reason"><input className="input" placeholder={f.kind === 'visit' ? 'Why you are coming' : 'Doctor, function at home…'} value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
-          <div className="md:col-span-2"><button className="btn-primary" disabled={!sid || (asStudent && f.who === 'me')}>Make pass</button></div>
-        </form>
-      </Card>
+        ? 'Passes are made by the school office or your class teacher. When one is made for you it shows here; show the QR at the gate.'
+        : 'Need to take your child home early or visit the school? Ask the office or the class teacher: they make the pass and it shows here. Show the QR to the watchman; it works once, on its day.'} />
       {(q.data?.passes || []).length === 0 ? <div className="card"><Empty title="No passes yet" /></div> :
-        <div className="grid gap-3 md:grid-cols-2">{q.data.passes.map((t: any) => (
-          <div key={t.id} className={`card flex gap-4 p-4 ${t.status !== 'active' ? 'opacity-70' : ''}`}>
-            {t.qr_svg ? <div className="h-32 w-32 shrink-0 rounded-lg bg-white p-1 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: t.qr_svg }} />
-              : <div className="grid h-32 w-32 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs text-slate-500">{STATUS[t.status]}</div>}
-            <div className="min-w-0 text-sm">
-              <div className="font-semibold text-slate-800">{t.kind === 'visit' ? 'Visit' : 'Early pickup'} · {fmtDate(t.valid_on)}</div>
-              <div>{t.student} · {t.section}</div>
-              <div className="text-slate-600">{t.kind === 'visit' ? 'Visitor' : 'Collected by'}: <b>{t.collector_name}</b>{t.collector_relation ? ` (${t.collector_relation})` : ''}</div>
-              {t.needs_photo && <div className="text-xs text-amber-700">Not a registered parent: the watchman will take a photo</div>}
-              <div className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${t.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{STATUS[t.status] || t.status}</div>
-              {t.status === 'active' && <button className="ml-2 text-xs text-red-600 underline" onClick={async () => { await api.post(`/api/gate/passes/${t.id}/cancel`); q.refetch() }}>Cancel</button>}
-            </div>
-          </div>))}</div>}
+        <div className="grid gap-3 md:grid-cols-2">{q.data.passes.map((t: any) => <PassCard key={t.id} t={t} />)}</div>}
     </div>
+  )
+}
+
+function PassCard({ t, onCancel }: { t: any; onCancel?: () => void }) {
+  return (
+    <div className={`card flex gap-4 p-4 ${t.status !== 'active' ? 'opacity-70' : ''}`}>
+      {t.qr_svg ? <div className="h-32 w-32 shrink-0 rounded-lg bg-white p-1 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: t.qr_svg }} />
+        : <div className="grid h-32 w-32 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs text-slate-500">{STATUS[t.status]}</div>}
+      <div className="min-w-0 text-sm">
+        <div className="font-semibold text-slate-800">{t.kind === 'visit' ? 'Visit' : 'Early pickup'} · {fmtDate(t.valid_on)}</div>
+        <div>{t.student} · {t.section}</div>
+        <div className="text-slate-600">{t.kind === 'visit' ? 'Visitor' : 'Collected by'}: <b>{t.collector_name}</b>{t.collector_relation ? ` (${t.collector_relation})` : ''}</div>
+        {t.needs_photo && <div className="text-xs text-amber-700">Not a registered parent: the watchman will take a photo</div>}
+        <div className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${t.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{STATUS[t.status] || t.status}</div>
+        {onCancel && t.status === 'active' && <button className="ml-2 text-xs text-red-600 underline" onClick={onCancel}>Cancel</button>}
+      </div>
+    </div>
+  )
+}
+
+/** Office, administrators and class teachers make the pass; it appears in the parent and student portals. */
+export function IssuePass() {
+  const toast = useToast()
+  const [qs, setQs] = useState('')
+  const kids = useQuery({ queryKey: ['gate-students', qs], queryFn: () => api.get<any[]>(`/api/gate/students?q=${encodeURIComponent(qs)}`), retry: false })
+  const [f, setF] = useState<any>({ kind: 'pickup', who: '', valid_on: today() })
+  const [made, setMade] = useState<any>(null)
+  if (kids.error) return null  // not allowed to make passes
+  const list: any[] = kids.data || []
+  const kid = list.find(k => k.id === f.student_id)
+  const make = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const body: any = { student_id: f.student_id, kind: f.kind, reason: f.reason || '', to_meet: f.to_meet || '', valid_on: f.valid_on }
+    if (f.who === 'other') Object.assign(body, { collector_name: f.name || '', collector_relation: f.relation || '', collector_phone: f.phone || '' })
+    else body.guardian_id = Number(f.who) || undefined
+    try { const t = await api.post('/api/gate/passes', body); setMade(t); toast('success', 'Pass made. The parents see it in their portal.'); setF({ kind: 'pickup', who: '', valid_on: today() }) }
+    catch (err: any) { toast('error', err.message) }
+  }
+  return (
+    <Card title="Make a gate pass">
+      <form onSubmit={make} className="grid gap-3 md:grid-cols-2">
+        <Field label="Find student (name or admission no.)"><input className="input" value={qs} onChange={e => setQs(e.target.value)} placeholder="Type to search" /></Field>
+        <Field label="Student"><select className="input" required value={f.student_id || ''} onChange={e => setF({ ...f, student_id: Number(e.target.value), who: '' })}>
+          <option value="">Choose…</option>{list.map(k => <option key={k.id} value={k.id}>{k.name} · {k.section} · {k.admission_number}</option>)}</select></Field>
+        <Field label="Pass for"><select className="input" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>
+          <option value="pickup">Taking the child home early</option><option value="visit">Parent visiting the school</option></select></Field>
+        <Field label={f.kind === 'visit' ? 'Who is visiting?' : 'Who is collecting?'}><select className="input" required value={f.who} onChange={e => setF({ ...f, who: e.target.value })}>
+          <option value="">Choose…</option>
+          {(kid?.guardians || []).map((g: any) => <option key={g.id} value={g.id}>{g.name} ({g.relation}, registered)</option>)}
+          <option value="other">Someone else (photo at the gate)</option></select></Field>
+        {f.who === 'other' && <>
+          <Field label="Their name"><input className="input" required value={f.name || ''} onChange={e => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Relation to the child"><input className="input" required placeholder="Uncle, aunt, grandfather…" value={f.relation || ''} onChange={e => setF({ ...f, relation: e.target.value })} /></Field>
+          <Field label="Their mobile"><input className="input" type="tel" required value={f.phone || ''} onChange={e => setF({ ...f, phone: e.target.value })} /></Field>
+        </>}
+        {f.kind === 'visit' && <Field label="To meet"><input className="input" placeholder="Class teacher, headmaster, office…" value={f.to_meet || ''} onChange={e => setF({ ...f, to_meet: e.target.value })} /></Field>}
+        <Field label="Date"><input className="input" type="date" min={today()} value={f.valid_on} onChange={e => setF({ ...f, valid_on: e.target.value || today() })} /></Field>
+        <Field label="Reason"><input className="input" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
+        <div className="md:col-span-2"><button className="btn-primary" disabled={!f.student_id || !f.who}>Make pass</button></div>
+      </form>
+      {made && <div className="mt-4"><PassCard t={made} onCancel={async () => { await api.post(`/api/gate/passes/${made.id}/cancel`); setMade({ ...made, status: 'cancelled', qr_svg: '' }) }} /></div>}
+    </Card>
   )
 }
 
@@ -109,6 +123,7 @@ export function GateScanner() {
       <PageHeader title="Gate scanner" subtitle={gate
         ? "Scan the QR pass on the parent's or student's phone. Let the child go only when it says OK. Not a registered parent? Take their photo first."
         : 'Parent at your classroom door with a QR pass? Scan it here. You can let a child go from your own class, or the class you are teaching right now. Not a registered parent? Take their photo first.'} />
+      <IssuePass />
       {scanning && <Card title="Scan a pass"><QrScanner onCode={check} /><p className="mt-2 text-xs text-slate-500">Hold the phone's QR code inside the box.</p></Card>}
       {err && <div className="card border-2 border-red-400 p-4"><div className="text-lg font-bold text-red-700">✗ {err}</div>
         <button className="btn-ghost mt-3" onClick={reset}>Scan again</button></div>}
