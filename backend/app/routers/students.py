@@ -518,7 +518,8 @@ def my_students(year_id: int | None = None, db: Session = Depends(get_db), p: Pr
     out = []
     for s in db.scalars(stmt):
         sec = s.section  # the student's current class: after promotion it is next year's class and class teacher
-        ct = db.get(Staff, sec.class_teacher_id) if sec and sec.class_teacher_id else None
+        from ..deps import class_teacher_for_student
+        ct = class_teacher_for_student(db, s)
         gs = db.execute(select(Guardian, StudentGuardian.relationship_type).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
                         .where(StudentGuardian.student_id == s.id, StudentGuardian.is_archived.is_(False))).all()
         out.append({"id": s.id, "name": s.full_name, "admission_number": s.admission_number, "admission_date": s.admission_date.isoformat() if s.admission_date else "",

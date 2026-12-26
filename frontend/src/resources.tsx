@@ -45,10 +45,11 @@ export const RESOURCES: Record<string, ResourceDef> = {
   },
   sections: {
     title: 'Sections', endpoint: '/api/academics/sections', module: 'academics',
-    columns: [{ key: 'label', label: 'Section' }, { key: 'year_name', label: 'Year' }, { key: 'capacity', label: 'Capacity' }, { key: 'room', label: 'Room' }, { key: 'class_teacher_name', label: 'Class teacher' }],
+    columns: [{ key: 'label', label: 'Section' }, { key: 'year_name', label: 'Year' }, { key: 'capacity', label: 'Capacity' }, { key: 'room', label: 'Room' }, { key: 'class_teacher_name', label: 'Class teacher (roll 1st half)' }, { key: 'class_teacher2_name', label: 'Class teacher (2nd half)' }],
     fields: [f('grade_id', 'Grade', 'ref', { ref: refs.grade, required: true }), f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, required: true }),
       f('name', 'Section name (A, B…)', 'text', { required: true }), f('capacity', 'Capacity', 'number', { default: 40 }), f('room', 'Room'),
-      f('class_teacher_id', 'Class teacher', 'ref', { ref: refs.teacher })],
+      f('class_teacher_id', 'Class teacher — first half by roll number', 'ref', { ref: refs.teacher }),
+      f('class_teacher2_id', 'Second class teacher — second half by roll number', 'ref', { ref: refs.teacher })],
     filters: [f('academic_year_id', 'Academic year', 'ref', { ref: refs.year, default: 'current_year' }), f('grade_id', 'Grade', 'ref', { ref: refs.grade })],
   },
   subjects: {

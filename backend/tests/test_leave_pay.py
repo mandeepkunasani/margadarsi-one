@@ -57,3 +57,23 @@ def test_substitute_periods_show_in_the_timetable_of_that_week(client, school, d
     assert other["subs"] == []
     mine = client.get(f"/api/academics/timetable-grid?mine=true&week_of={d}", headers=login(client, "teacher")).json()
     assert mine["subs"][0]["kind"] == "covered"
+
+
+def test_two_class_teachers_each_get_half(client, school, db):
+    from datetime import date as _d
+    from app.models import Section, Student
+    s10 = db.get(Section, school["s10"].id)
+    for i in range(3):
+        db.add(Student(admission_number=f"H-{i}", student_code=f"SC-H{i}", first_name=f"Kid{i}", last_name="H", section_id=s10.id, academic_year_id=s10.academic_year_id,
+                       status="active", roll_number=10 + i))
+    db.commit()
+    s10.class_teacher_id, s10.class_teacher2_id = school["teacher"].id, school["teacher2"].id
+    db.commit()
+    from app.deps import section_halves
+    a, b = section_halves(db, s10.id)
+    r1 = client.get(f"/api/attendance/register?section_id={s10.id}&on={_d.today()}", headers=login(client, "teacher")).json()["rows"]
+    r2 = client.get(f"/api/attendance/register?section_id={s10.id}&on={_d.today()}", headers=login(client, "teacher2")).json()["rows"]
+    assert {r["student_id"] for r in r1} == set(a) and {r["student_id"] for r in r2} == set(b) and not set(a) & set(b)
+    bad = client.post("/api/attendance/mark", headers=login(client, "teacher2"), json={"section_id": s10.id, "date": str(_d.today()),
+                                                                                        "records": [{"student_id": a[0], "status": "present"}]})
+    assert bad.status_code == 422

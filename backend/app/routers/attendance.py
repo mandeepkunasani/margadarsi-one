@@ -34,6 +34,10 @@ def register(section_id: int, on: date, period_number: int = 0, db: Session = De
         raise HTTPException(403, "You are not assigned to this class")
     studs = db.scalars(select(Student).where(Student.section_id == section_id, Student.status == "active",
                                              Student.is_archived.is_(False)).order_by(Student.roll_number, Student.first_name)).all()
+    from ..deps import my_half
+    half = None if (p.can("attendance:read") or period_number) else my_half(db, staff_for(db, p), section_id)
+    if half is not None:
+        studs = [s for s in studs if s.id in half]  # each class teacher marks their half of the class
     marks = {a.student_id: a for a in db.scalars(select(Attendance).where(Attendance.section_id == section_id, Attendance.date == on,
                                                                            Attendance.period_number == period_number))}
     approved_leave = {lr.student_id for lr in db.scalars(select(LeaveRequest).where(
@@ -69,6 +73,10 @@ def mark(body: BulkIn, request: Request, db: Session = Depends(get_db), p: Princ
     if not is_privileged and body.date < date.today() - timedelta(days=2):
         raise HTTPException(403, "Teachers can edit attendance only for the last 2 days; ask the headmaster for older corrections")
     valid_ids = set(db.scalars(select(Student.id).where(Student.section_id == body.section_id)))
+    from ..deps import my_half
+    half = None if (p.can("attendance:write") or body.period_number) else my_half(db, staff_for(db, p), body.section_id)
+    if half is not None:
+        valid_ids &= half
     existing = {a.student_id: a for a in db.scalars(select(Attendance).where(
         Attendance.section_id == body.section_id, Attendance.date == body.date, Attendance.period_number == body.period_number))}
     newly_absent, created, corrected = [], 0, 0
@@ -260,8 +268,10 @@ def apply_leave(body: LeaveIn, request: Request, db: Session = Depends(get_db), 
     if lr.student_id:
         s = db.get(Student, lr.student_id)
         sec = db.get(Section, s.section_id) if s and s.section_id else None
-        ct_ids = {sec.class_teacher_id} if sec and sec.class_teacher_id else set()
-        if sec:
+        from ..deps import class_teacher_for_student
+        ctx = class_teacher_for_student(db, s) if s else None
+        ct_ids = {ctx.id} if ctx else set()
+        if sec and not sec.class_teacher2_id:
             ct_ids |= set(db.scalars(select(TeacherAssignment.staff_id).where(TeacherAssignment.section_id == sec.id,
                                                                             TeacherAssignment.is_class_teacher.is_(True),
                                                                             TeacherAssignment.is_archived.is_(False))))

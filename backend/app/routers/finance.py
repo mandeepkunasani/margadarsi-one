@@ -1567,7 +1567,8 @@ def desk_dues(section_id: int | None = None, grade_id: int | None = None, overdu
             continue
         gs = db.execute(select(Guardian, StudentGuardian.relationship_type).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
                         .where(StudentGuardian.student_id == sid, StudentGuardian.is_archived.is_(False))).all()
-        ct = db.get(Staff, s.section.class_teacher_id) if s.section.class_teacher_id else None
+        from ..deps import class_teacher_for_student
+        ct = class_teacher_for_student(db, s)
         out.append({"student_id": sid, "name": s.full_name, "admission_number": s.admission_number, "section": s.section.label,
                     "section_id": s.section_id, "due": float(r["due"]), "overdue": float(r["overdue"]), "bills": r["bills"],
                     "oldest_due": r["oldest"].isoformat() if r["oldest"] else "",
@@ -1612,8 +1613,10 @@ def desk_remind(body: DeskRemindIn, request: Request, db: Session = Depends(get_
                    + (f" {note}" if note else ""))
             notify(db, guardian_user_ids(db, sid), "Fee reminder", msg, "fees", link="/parent/fees")
             sent_parents += 1
-        if body.to in ("class_teacher", "both") and s.section and s.section.class_teacher_id:
-            teacher_lists.setdefault(s.section.class_teacher_id, []).append(f"{s.full_name}: Rs. {due}" + (f" (overdue Rs. {overdue})" if overdue else ""))
+        from ..deps import class_teacher_for_student
+        ctx = class_teacher_for_student(db, s) if body.to in ("class_teacher", "both") else None
+        if ctx:
+            teacher_lists.setdefault(ctx.id, []).append(f"{s.full_name}: Rs. {due}" + (f" (overdue Rs. {overdue})" if overdue else ""))
     for tid, lines in teacher_lists.items():
         t = db.get(Staff, tid)
         if t and t.user_id:

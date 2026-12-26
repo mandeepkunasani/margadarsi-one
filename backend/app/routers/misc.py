@@ -146,8 +146,8 @@ def _fine_people(db, l: LibraryLoan) -> list[int]:
         if s and s.user_id:
             ids.add(s.user_id)
         ids.update(guardian_user_ids(db, l.student_id))
-        sec = db.get(Section, s.section_id) if s and s.section_id else None
-        ct = db.get(Staff, sec.class_teacher_id) if sec and sec.class_teacher_id else None
+        from ..deps import class_teacher_for_student
+        ct = class_teacher_for_student(db, s) if s else None
         if ct and ct.user_id:
             ids.add(ct.user_id)
     elif l.staff_id:
@@ -201,9 +201,10 @@ def fines(db: Session = Depends(get_db), p: Principal = Depends(current)):
         st = staff_for(db, p)
         if st:
             conds.append(LibraryLoan.staff_id == st.id)
-            secs = [s.id for s in db.scalars(select(Section).where(Section.class_teacher_id == st.id))]
-            if secs:
-                ids |= set(db.scalars(select(Student.id).where(Student.section_id.in_(secs))))
+            from ..deps import my_half
+            for sec_ in db.scalars(select(Section).where((Section.class_teacher_id == st.id) | (Section.class_teacher2_id == st.id))):
+                h = my_half(db, st, sec_.id)
+                ids |= h if h is not None else set(db.scalars(select(Student.id).where(Student.section_id == sec_.id)))
         if ids:
             conds.append(LibraryLoan.student_id.in_(ids))
         if not conds:
@@ -428,8 +429,16 @@ def _broadcast_scope(db: Session, p: Principal, grade_ids: list[int], section_id
     return secs
 
 
-def _broadcast_targets(db: Session, secs: set[int]) -> dict:
+def _broadcast_targets(db: Session, secs: set[int], p: Principal | None = None) -> dict:
     studs = list(db.scalars(select(Student.id).where(Student.section_id.in_(secs or [-1]), Student.is_archived.is_(False))))
+    if p is not None and not p.can("notices:write"):
+        from ..deps import my_half
+        st = staff_for(db, p)
+        keep = set()
+        for sid in secs:
+            h = my_half(db, st, sid)
+            keep |= h if h is not None else set(db.scalars(select(Student.id).where(Student.section_id == sid)))
+        studs = [x for x in studs if x in keep]  # a class teacher messages the parents of their half
     gs = db.execute(select(Guardian.id, Guardian.user_id, Guardian.phone).join(StudentGuardian, StudentGuardian.guardian_id == Guardian.id)
                     .where(StudentGuardian.student_id.in_(studs or [-1]), Guardian.is_archived.is_(False))).all()
     phones, seen = [], set()
@@ -452,7 +461,7 @@ def _section_labels(db: Session, secs: set[int]) -> str:
 def broadcast_preview(grade_ids: str = "", section_ids: str = "", db: Session = Depends(get_db), p: Principal = Depends(current)):
     ints = lambda v: [int(x) for x in v.split(",") if x.strip().isdigit()]
     secs = _broadcast_scope(db, p, ints(grade_ids), ints(section_ids))
-    t = _broadcast_targets(db, secs)
+    t = _broadcast_targets(db, secs, p)
     return {"classes": _section_labels(db, secs), "students": t["students"], "families": len(t["phones"]),
             "parents_with_login": len(t["user_ids"]), "whatsapp": channel_status()["whatsapp"],
             "can_message_all": p.can("notices:write"),
@@ -477,7 +486,7 @@ def _whatsapp_batch(phones: list[str], text: str, notice_id: int, actor_id: int)
 def broadcast(body: BroadcastIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db),
               p: Principal = Depends(current)):
     secs = _broadcast_scope(db, p, body.grade_ids, body.section_ids)
-    t = _broadcast_targets(db, secs)
+    t = _broadcast_targets(db, secs, p)
     grade_ids = sorted(set(db.scalars(select(Section.grade_id).where(Section.id.in_(secs)))))
     n = SchoolNotice(title=body.title, body=body.body, kind="announcement", audience_roles=["parent"], section_ids=sorted(secs),
                      grade_ids=[], published_by=p.id, publish_at=datetime.now(timezone.utc))

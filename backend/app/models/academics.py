@@ -32,6 +32,7 @@ class Section(Entity):
     capacity: Mapped[int] = mapped_column(Integer, default=40)
     room: Mapped[str] = mapped_column(String(30), default="")
     class_teacher_id: Mapped[int | None] = mapped_column(ForeignKey("staff.id"), nullable=True)
+    class_teacher2_id: Mapped[int | None] = mapped_column(ForeignKey("staff.id"), nullable=True)  # second class teacher: the second half by roll number
     grade: Mapped[Grade] = relationship(back_populates="sections", lazy="joined")
 
     @property

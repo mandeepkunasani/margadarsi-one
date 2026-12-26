@@ -76,6 +76,13 @@ def init():
     except Exception as e:
         db.rollback()
         print("Class-wise online tests setup skipped:", repr(e))
+    try:
+        from .services.setup_20261226 import run as setup_d
+        if (done := setup_d(db)):
+            print("One-time setup:", done)
+    except Exception as e:
+        db.rollback()
+        print("Balanced timetable setup skipped:", repr(e))
     db.close()
     print("Database ready.")
 

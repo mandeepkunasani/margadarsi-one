@@ -264,8 +264,12 @@ def teacher_dash(db: Session = Depends(get_db), p: Principal = Depends(current))
 def teacher_students(section_id: int, db: Session = Depends(get_db), p: Principal = Depends(current)):
     if not (p.can("students:read") or section_id in teacher_section_ids(db, p)):
         raise HTTPException(403, "Not your class")
+    from ..deps import my_half
+    half = None if p.can("students:read") else my_half(db, staff_for(db, p), section_id)
     out = []
     for s in db.scalars(select(Student).where(Student.section_id == section_id, Student.status == "active").order_by(Student.roll_number, Student.first_name)):
+        if half is not None and s.id not in half:
+            continue  # two class teachers: each sees their half of the class
         att = Counter(db.scalars(select(Attendance.status).where(Attendance.student_id == s.id, Attendance.period_number == 0)))
         tot = sum(att.values())
         last = db.scalar(select(ReportCard).where(ReportCard.student_id == s.id).order_by(ReportCard.id.desc()))

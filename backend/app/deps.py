@@ -105,7 +105,8 @@ def class_teacher_section_ids(db: Session, p: Principal, st: Staff | None = None
     st = st or staff_for(db, p)
     if not st:
         return set()
-    ids = set(db.scalars(select(Section.id).where(Section.class_teacher_id == st.id, Section.is_archived.is_(False))))
+    ids = set(db.scalars(select(Section.id).where((Section.class_teacher_id == st.id) | (Section.class_teacher2_id == st.id),
+                                                  Section.is_archived.is_(False))))
     ids |= set(db.scalars(select(TeacherAssignment.section_id).where(TeacherAssignment.staff_id == st.id,
                                                                      TeacherAssignment.is_class_teacher.is_(True),
                                                                      TeacherAssignment.is_archived.is_(False))))
@@ -199,3 +200,35 @@ def to_dict(obj, exclude: Iterable[str] = (), extra: dict | None = None) -> dict
     if extra:
         d.update(jsonable(extra))
     return d
+
+
+# ── two class teachers: each looks after half the class, by roll number ──
+def section_halves(db: Session, section_id: int) -> tuple[list[int], list[int]]:
+    """Students of a section split in two by roll number: the first half is the first class teacher's, the rest the second's."""
+    ids = list(db.scalars(select(Student.id).where(Student.section_id == section_id, Student.status == "active", Student.is_archived.is_(False))
+                          .order_by(Student.roll_number.is_(None), Student.roll_number, Student.first_name, Student.id)))
+    cut = (len(ids) + 1) // 2
+    return ids[:cut], ids[cut:]
+
+
+def my_half(db: Session, st: Staff | None, section_id: int) -> set[int] | None:
+    """For a class teacher of a two-teacher class: the students they look after. None = no split applies (the whole class)."""
+    sec = db.get(Section, section_id)
+    if not st or not sec or not sec.class_teacher2_id or not sec.class_teacher_id or sec.class_teacher_id == sec.class_teacher2_id:
+        return None
+    a, b = section_halves(db, section_id)
+    if st.id == sec.class_teacher_id:
+        return set(a)
+    if st.id == sec.class_teacher2_id:
+        return set(b)
+    return None
+
+
+def class_teacher_for_student(db: Session, student) -> Staff | None:
+    """The class teacher who looks after this student (their half of the class)."""
+    sec = db.get(Section, student.section_id) if student and student.section_id else None
+    if not sec:
+        return None
+    if sec.class_teacher2_id and sec.class_teacher_id and student.id in set(section_halves(db, sec.id)[1]):
+        return db.get(Staff, sec.class_teacher2_id)
+    return db.get(Staff, sec.class_teacher_id) if sec.class_teacher_id else None

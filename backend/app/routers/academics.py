@@ -28,8 +28,9 @@ def _year_save(db, p, obj, data, is_new):
 def _section_ser(db, s: Section):
     t = db.get(Staff, s.class_teacher_id) if s.class_teacher_id else None
     y = db.get(AcademicYear, s.academic_year_id) if s.academic_year_id else None
+    t2 = db.get(Staff, s.class_teacher2_id) if s.class_teacher2_id else None
     return {"label": s.label, "grade_name": s.grade.name if s.grade else "", "class_teacher_name": t.full_name if t else "",
-            "year_name": y.name if y else ""}
+            "class_teacher2_name": t2.full_name if t2 else "", "year_name": y.name if y else ""}
 
 
 def _assign_ser(db, a: TeacherAssignment):
